@@ -13,13 +13,15 @@ on:
   workflow_dispatch:
 
 jobs:
-  gates:
-    name: specification gates (shard ${{ matrix.shard }})
+  # Build the formal layer once and share tools/formal/.lake across all eight
+  # shards instead of compiling Provisiond eight times in parallel. Pull requests
+  # may restore a cached .lake (still verified by check_formal.sh); push and
+  # workflow_dispatch always build fresh.
+  build-formal:
+    name: build formal layer
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    outputs:
+      inputs: ${{ steps.proof_inputs.outputs.inputs }}
     steps:
       - uses: actions/checkout@v4
 
@@ -35,8 +37,6 @@ jobs:
       # output. A changed workflow also invalidates its row and step allocation.
       - name: Compute proof cache keys
         id: proof_inputs
-        env:
-          SHARD: ${{ matrix.shard }}
         run: |
           python3 - <<'PY'
           import hashlib
@@ -53,10 +53,9 @@ jobs:
           assert set(members[1:]) <= paths, 'missing named proof input'
           assert any(path.startswith('tools/formal/') for path in paths), 'empty formal inputs'
           inputs = hashlib.sha256(b'\0'.join(entries) + b'\0').hexdigest()
-          marker = f"proofs-pass-{os.environ['SHARD']}-{inputs}"
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f'inputs={inputs}\nmarker={marker}\n')
-          print(f'Proof Inputs: {inputs}; marker key: {marker}')
+              output.write(f'inputs={inputs}\n')
+          print(f'Proof Inputs: {inputs}')
           PY
 
       # Build artifacts may use a prefix; a proof verdict never may. Push and
@@ -79,6 +78,68 @@ jobs:
           (steps.build_cache.outcome != 'success' || steps.build_cache.outputs.cache-matched-key == '')
         run: rm -rf tools/formal/.lake
 
+      - name: Build the formal layer the controls copy
+        id: formal_build
+        run: nix develop --command bash tools/check_formal.sh
+
+      # Save pristine build output before any controls mutate their scratch
+      # copies. This is a build artifact, never a recorded proof pass.
+      - name: Save the formal build cache
+        if: steps.build_cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: tools/formal/.lake
+          key: ${{ runner.os }}-lake-${{ steps.proof_inputs.outputs.inputs }}
+
+      - name: Pack the formal build artifact
+        run: tar -C tools/formal -cf - .lake | gzip -1 > "${{ runner.temp }}/formal-lake.tar.gz"
+
+      - name: Upload the formal build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: formal-lake
+          path: ${{ runner.temp }}/formal-lake.tar.gz
+          retention-days: 1
+          compression-level: 0
+
+  gates:
+    name: specification gates (shard ${{ matrix.shard }})
+    needs: build-formal
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: cachix/install-nix-action@v31
+
+      - name: Download the formal build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: formal-lake
+          path: ${{ runner.temp }}
+
+      - name: Restore the formal build artifact
+        run: tar -C tools/formal -xzf "${{ runner.temp }}/formal-lake.tar.gz" && rm -f "${{ runner.temp }}/formal-lake.tar.gz"
+
+      - name: Compute shard proof marker key
+        id: proof_inputs
+        env:
+          INPUTS: ${{ needs.build-formal.outputs.inputs }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          marker="proofs-pass-${SHARD}-${INPUTS}"
+          echo "inputs=${INPUTS}" >> "$GITHUB_OUTPUT"
+          echo "marker=${marker}" >> "$GITHUB_OUTPUT"
+          echo "Proof Inputs: ${INPUTS}; marker key: ${marker}"
+
       - name: Look up the exact proof pass marker
         id: proof_marker
         if: github.event_name == 'pull_request'
@@ -92,7 +153,7 @@ jobs:
       - name: Resolve the proof cache verdict
         id: proof_cache
         env:
-          EXACT_PASS: ${{ github.event_name == 'pull_request' && steps.proof_marker.outcome == 'success' && steps.proof_marker.outputs.cache-hit == 'true' && steps.build_cache.outcome == 'success' && steps.build_cache.outputs.cache-matched-key != '' }}
+          EXACT_PASS: ${{ github.event_name == 'pull_request' && steps.proof_marker.outcome == 'success' && steps.proof_marker.outputs.cache-hit == 'true' }}
           MARKER_KEY: ${{ steps.proof_inputs.outputs.marker }}
         run: |
           echo "skip=$EXACT_PASS" >> "$GITHUB_OUTPUT"
@@ -112,23 +173,6 @@ jobs:
         id: all_gates
         if: matrix.shard == 0
         run: nix develop --command bash tools/check-all.sh
-
-      # Every shard needs a successful build AND the published index/regions
-      # before controls copy or read tools/formal/.lake.
-      - name: Build the formal layer the controls copy
-        id: formal_build
-        if: matrix.shard != 0
-        run: nix develop --command bash tools/check_formal.sh
-
-      # Save pristine build output before any controls mutate their scratch
-      # copies. This is a build artifact, never a recorded proof pass.
-      - name: Save the formal build cache
-        if: steps.all_gates.outcome == 'success' || steps.formal_build.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: tools/formal/.lake
-          key: ${{ runner.os }}-lake-${{ steps.proof_inputs.outputs.inputs }}
 
       - name: Exercise complete inline JSON selection and validation
         if: matrix.shard == 3
@@ -198,7 +242,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           printf '\n**API-9999** A citation to `DOM-9999`, which does not exist.\n' >> 00-overview.md
           if python3 tools/check_ids.py; then
@@ -212,7 +256,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           printf '\n**PRV-46** A reused identifier.\n' >> 02-provider-contract.md
           if python3 tools/check_ids.py > ids.log 2>&1; then
@@ -238,7 +282,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           sed -i 's/^- \[ \] \*\*CNF-1\*\* — /- [ ] **CNF-1** **BLOCKING** — /' \
             10-conformance-checklist.md
@@ -258,7 +302,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           printf '\n**OVR-9998** The store `DOM-1` MUST record `a_column_dom1_never_mentions`.\n' \
             >> 00-overview.md
@@ -276,7 +320,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           printf '\n`OVR-1` says "a phrase OVR-1 has never contained anywhere".\n' \
             >> 00-overview.md
@@ -361,7 +405,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
           # Since 2026-10-08 (ADR-0033) the predicate reads LDG-33's derivation from now and the
           # mark, so the signature stays and only the body is swapped for the withdrawn form.
@@ -371,7 +415,7 @@ jobs:
             Provisiond/Runway.lean
           grep -q '^def abortDate (_p : Params) (_now : Nat) (_mark : Option Nat) (reserved prot _rate : Nat) : Bool :=$' Provisiond/Runway.lean
           grep -q '^  usableSats reserved prot > 0$' Provisiond/Runway.lean
-          if nix develop --command lake build > build.log 2>&1; then
+          if nix develop --command lake build Provisiond > build.log 2>&1; then
             echo "::error::lake build passed with the withdrawn predicate in abortDate"
             exit 1
           fi
@@ -387,11 +431,11 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
           sed -i 's/^    grind$/    sorry/' Provisiond/Meter.lean
           grep -q '^    sorry$' Provisiond/Meter.lean
-          nix develop --command lake build
+          nix develop --command lake build Provisiond gate
           if nix develop --command lake exe gate > index.jsonl 2> gate.err; then
             echo "::error::axiom gate passed a proof that uses sorry"
             exit 1
@@ -404,7 +448,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
           cat >> Provisiond/Witnesses.lean <<'EOF'
 
@@ -415,7 +459,7 @@ jobs:
           theorem not_allowed_here : Provisiond.Meter.postedDebit (2/5) 0 = 1 := by native_decide
           end Provisiond.Witnesses
           EOF
-          nix develop --command lake build
+          nix develop --command lake build Provisiond gate
           if nix develop --command lake exe gate > index.jsonl 2> gate.err; then
             echo "::error::axiom gate passed native_decide outside Provisiond.Explore"
             exit 1
@@ -434,7 +478,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           sed -i '/^import Provisiond.Witnesses$/d' tools/formal/Provisiond.lean
           if nix develop --command bash tools/check_formal.sh > formal.log 2>&1; then
@@ -449,7 +493,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           sed -i '0,/^\/-! /s//\/-! CNF-1 is a conformance item and has no business here.\n/' \
             tools/formal/Provisiond/Wire.lean
@@ -471,12 +515,12 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
           sed -i 's/^def current : Guards := { claimTerm := true, repeatBranch := true }$/def current : Guards := { claimTerm := false, repeatBranch := true }/' \
             Provisiond/Claim.lean
           grep -q 'claimTerm := false, repeatBranch := true' Provisiond/Claim.lean
-          if nix develop --command lake build > build.log 2>&1; then
+          if nix develop --command lake build Provisiond > build.log 2>&1; then
             echo "::error::lake build passed with the claim term removed from the guard"
             exit 1
           fi
@@ -497,12 +541,12 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
           sed -i 's/^  | insufficientBalance | notActivated | halted | gone | suspended | ceilingExceeded | overloaded$/&\n  | unclassifiedKind/' \
             Provisiond/Tables.lean
           grep -q '^  | unclassifiedKind$' Provisiond/Tables.lean
-          if nix develop --command lake build > build.log 2>&1; then
+          if nix develop --command lake build Provisiond > build.log 2>&1; then
             echo "::error::lake build passed with an error kind no table row classifies"
             exit 1
           fi
@@ -521,12 +565,12 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
           sed -i 's/^def currentRules : Rules := { goalStateRow := true, markerRule := true, acceptanceRule := true, preStep9Rule := true }$/def currentRules : Rules := { goalStateRow := false, markerRule := true, acceptanceRule := true, preStep9Rule := true }/' \
             Provisiond/Tables.lean
           grep -q 'goalStateRow := false, markerRule := true, acceptanceRule := true, preStep9Rule := true' Provisiond/Tables.lean
-          if nix develop --command lake build > build.log 2>&1; then
+          if nix develop --command lake build Provisiond > build.log 2>&1; then
             echo "::error::lake build passed with the goal-state row removed from the classification"
             exit 1
           fi
@@ -541,7 +585,7 @@ jobs:
           set -euo pipefail
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
           python3 - <<'PY'
           from pathlib import Path
@@ -551,7 +595,7 @@ jobs:
           assert source.count(old) == 1
           path.write_text(source.replace(old, '  | [] => { unfinished := false }'))
           PY
-          if nix develop --command lake build < /dev/null > build.log 2>&1; then
+          if nix develop --command lake build Provisiond < /dev/null > build.log 2>&1; then
             echo "::error::an empty event list passed as a finished exit"
             exit 1
           fi
@@ -617,7 +661,7 @@ jobs:
                   try:
                       path.write_bytes(original.replace(old.encode(), new.encode()))
                       result = subprocess.run(['nix', 'develop', '--command', 'bash', '-c',
-                                               'cd "$1" && lake build', 'acceptance-control', str(formal)],
+                                               'cd "$1" && lake build Provisiond', 'acceptance-control', str(formal)],
                                               cwd=root, capture_output=True, text=True)
                       output = result.stdout + result.stderr
                       print(output)
@@ -638,7 +682,7 @@ jobs:
                       path.write_bytes(original)
                       assert path.read_bytes() == original
               subprocess.run(['nix', 'develop', '--command', 'bash', '-c',
-                              'cd "$1" && lake build', 'acceptance-control', str(formal)],
+                              'cd "$1" && lake build Provisiond', 'acceptance-control', str(formal)],
                              cwd=root, check=True)
           PYCONTROL
 
@@ -650,7 +694,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
           cat >> Provisiond/Witnesses.lean <<'EOF2'
 
@@ -660,7 +704,7 @@ jobs:
             .transactional [.createIndex true] (by decide)
           end Provisiond.Explore
           EOF2
-          if nix develop --command lake build > build.log 2>&1; then
+          if nix develop --command lake build Provisiond > build.log 2>&1; then
             echo "::error::lake build accepted a CONCURRENTLY build inside a transactional migration"
             exit 1
           fi
@@ -1137,13 +1181,13 @@ jobs:
           passed=0
           while IFS='|' read -r file field from to token; do
             tmp="$(mktemp -d)"
-            cp -r . "$tmp/repo"
+            mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
             pushd "$tmp/repo/tools/formal" > /dev/null
             # One field per line; the last closes the brace instead of taking a comma.
             sed -i "s/^    ${field} *:= ${from}\(,\| }\)\$/    ${field} := ${to}\1/" "Provisiond/${file}.lean"
             if ! grep -q "^    ${field} := ${to}\(,\| }\)\$" "Provisiond/${file}.lean"; then
               echo "::error::${field}: the mutation did not apply"; fail=1
-            elif nix develop --command lake build < /dev/null > build.log 2>&1; then
+            elif nix develop --command lake build Provisiond < /dev/null > build.log 2>&1; then
               echo "::error::lake build passed with ${field} := ${to}"; fail=1
             elif [ "$(grep -c '^error: Provisiond/' build.log)" -ne 1 ]; then
               echo "::error::${field}: more than one red"; grep '^error: Provisiond/' build.log; fail=1
@@ -1209,7 +1253,7 @@ jobs:
                   assert declaration is not None, witness
                   first = mutated[:declaration.start()].count('\n') + 1
                   last = mutated[:declaration.end()].count('\n') + 1
-                  result = subprocess.run(['lake', 'build'], cwd=formal,
+                  result = subprocess.run(['lake', 'build', 'Provisiond'], cwd=formal,
                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                           text=True)
                   log = result.stdout
@@ -1240,7 +1284,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
           python3 - <<'PY'
           from pathlib import Path
@@ -1250,7 +1294,7 @@ jobs:
           assert source.count(old) == 1
           path.write_text(source.replace(old, 'sweepInterval ≤ window'))
           PY
-          if nix develop --command lake build < /dev/null > build.log 2>&1; then
+          if nix develop --command lake build Provisiond < /dev/null > build.log 2>&1; then
             echo "::error::the old one-sweep minimum passed"
             exit 1
           fi
@@ -1266,7 +1310,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
           python3 - <<'PY'
           from pathlib import Path
@@ -1278,7 +1322,7 @@ jobs:
           path.write_text(source.replace(fixed, broken))
           assert path.read_text().count(broken) == 1
           PY
-          if nix develop --command lake build < /dev/null > build.log 2>&1; then
+          if nix develop --command lake build Provisiond < /dev/null > build.log 2>&1; then
             echo "::error::the former single-source host-key permission passed"
             exit 1
           fi
@@ -1294,7 +1338,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
           python3 - <<'PY'
           from pathlib import Path
@@ -1306,7 +1350,7 @@ jobs:
           path.write_text(source.replace(fixed, broken))
           assert path.read_text().count(broken) == 1
           PY
-          if nix develop --command lake build < /dev/null > build.log 2>&1; then
+          if nix develop --command lake build Provisiond < /dev/null > build.log 2>&1; then
             echo "::error::the former overlap host-key permission passed"
             exit 1
           fi
@@ -1325,7 +1369,7 @@ jobs:
           set -euo pipefail
           src="$PWD"
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           sed -i 's/^| machine deleted at that increment end, commitment closed | 71,900 | 0 | 71,900 |$/| machine deleted at that increment end, commitment closed | 71,900 | 0 | 71,901 |/' \
             12-billing-and-ledger.md
@@ -1336,7 +1380,7 @@ jobs:
           fi
           grep -q 'Provisiond.Render.ldg31Table drifted' regions.log
           test "$(grep -c ' drifted\| declaration says' regions.log)" -eq 1
-          cd "$src" && rm -rf "$tmp/repo" && cp -r . "$tmp/repo" && cd "$tmp/repo"
+          cd "$src" && rm -rf "$tmp/repo" && mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} + && cd "$tmp/repo"
           printf '\n\n**LDG-9999** is a sentence outside every marked region.\n' >> 12-billing-and-ledger.md
           python3 tools/check_regions.py
           echo "rendering gate correctly rejected the edit inside the region and passed the one outside"
@@ -1348,7 +1392,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           sed -i 's/^| Resolved `abandoned` — nobody established what happened | `closed`, `close_reason: abandoned`, in the resolution transaction | \*\*Cleared\*\*, same transaction/| Resolved `abandoned` — nobody established what happened | `closed`, `close_reason: abandoned`, in the resolution transaction | **Unchanged**, same transaction/' \
             03-operation-lifecycle.md
@@ -1368,7 +1412,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           sed -i 's/`Provisiond.Witnesses.period_reset_witness`/`Provisiond.Witnesses.period_reset_witnes`/' \
             11-open-findings.md
@@ -1389,7 +1433,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           # One word and its closing quote, so a docstring reflow cannot split the pattern
           # across lines. The file quotes that sentence more than once, so the mutation takes
@@ -1469,7 +1513,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           sed -i 's/with a byte-equivalent request MUST return/with a byte-identical request MUST return/' \
             tools/formal/Provisiond/Wire.lean
@@ -1498,7 +1542,7 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          cp -r . "$tmp/repo"
+          mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           printf '\n`OVR-1` says "The promise was in prose and absent from the predicate".\n' \
             >> 00-overview.md
