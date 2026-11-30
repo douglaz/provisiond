@@ -93,14 +93,16 @@ jobs:
           key: ${{ runner.os }}-lake-${{ steps.proof_inputs.outputs.inputs }}
 
       - name: Pack the formal build artifact
-        run: tar -C tools/formal -cf - .lake | gzip -1 > "${{ runner.temp }}/formal-lake.tar.gz"
+        run: |
+          set -euo pipefail
+          tar -C tools/formal -cf - .lake | gzip -1 > "${{ runner.temp }}/formal-lake.tar.gz"
 
       - name: Upload the formal build artifact
         uses: actions/upload-artifact@v4
         with:
           name: formal-lake
           path: ${{ runner.temp }}/formal-lake.tar.gz
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
 
   gates:
