@@ -415,7 +415,7 @@ jobs:
             Provisiond/Runway.lean
           grep -q '^def abortDate (_p : Params) (_now : Nat) (_mark : Option Nat) (reserved prot _rate : Nat) : Bool :=$' Provisiond/Runway.lean
           grep -q '^  usableSats reserved prot > 0$' Provisiond/Runway.lean
-          if nix develop --command lake build Provisiond > build.log 2>&1; then
+          if nix develop "${{ github.workspace }}" --command lake build Provisiond > build.log 2>&1; then
             echo "::error::lake build passed with the withdrawn predicate in abortDate"
             exit 1
           fi
@@ -435,8 +435,8 @@ jobs:
           cd "$tmp/repo/tools/formal"
           sed -i 's/^    grind$/    sorry/' Provisiond/Meter.lean
           grep -q '^    sorry$' Provisiond/Meter.lean
-          nix develop --command lake build Provisiond gate
-          if nix develop --command lake exe gate > index.jsonl 2> gate.err; then
+          nix develop "${{ github.workspace }}" --command lake build Provisiond gate
+          if nix develop "${{ github.workspace }}" --command lake exe gate > index.jsonl 2> gate.err; then
             echo "::error::axiom gate passed a proof that uses sorry"
             exit 1
           fi
@@ -459,8 +459,8 @@ jobs:
           theorem not_allowed_here : Provisiond.Meter.postedDebit (2/5) 0 = 1 := by native_decide
           end Provisiond.Witnesses
           EOF
-          nix develop --command lake build Provisiond gate
-          if nix develop --command lake exe gate > index.jsonl 2> gate.err; then
+          nix develop "${{ github.workspace }}" --command lake build Provisiond gate
+          if nix develop "${{ github.workspace }}" --command lake exe gate > index.jsonl 2> gate.err; then
             echo "::error::axiom gate passed native_decide outside Provisiond.Explore"
             exit 1
           fi
@@ -481,7 +481,7 @@ jobs:
           mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo"
           sed -i '/^import Provisiond.Witnesses$/d' tools/formal/Provisiond.lean
-          if nix develop --command bash tools/check_formal.sh > formal.log 2>&1; then
+          if nix develop "${{ github.workspace }}" --command bash tools/check_formal.sh > formal.log 2>&1; then
             echo "::error::formal gate passed with Witnesses.lean unimported"
             exit 1
           fi
@@ -497,7 +497,7 @@ jobs:
           cd "$tmp/repo"
           sed -i '0,/^\/-! /s//\/-! CNF-1 is a conformance item and has no business here.\n/' \
             tools/formal/Provisiond/Wire.lean
-          if nix develop --command bash tools/check_formal.sh > formal.log 2>&1; then
+          if nix develop "${{ github.workspace }}" --command bash tools/check_formal.sh > formal.log 2>&1; then
             echo "::error::formal gate passed with a CNF identifier in Wire.lean"
             exit 1
           fi
@@ -520,7 +520,7 @@ jobs:
           sed -i 's/^def current : Guards := { claimTerm := true, repeatBranch := true }$/def current : Guards := { claimTerm := false, repeatBranch := true }/' \
             Provisiond/Claim.lean
           grep -q 'claimTerm := false, repeatBranch := true' Provisiond/Claim.lean
-          if nix develop --command lake build Provisiond > build.log 2>&1; then
+          if nix develop "${{ github.workspace }}" --command lake build Provisiond > build.log 2>&1; then
             echo "::error::lake build passed with the claim term removed from the guard"
             exit 1
           fi
@@ -546,7 +546,7 @@ jobs:
           sed -i 's/^  | insufficientBalance | notActivated | halted | gone | suspended | ceilingExceeded | overloaded$/&\n  | unclassifiedKind/' \
             Provisiond/Tables.lean
           grep -q '^  | unclassifiedKind$' Provisiond/Tables.lean
-          if nix develop --command lake build Provisiond > build.log 2>&1; then
+          if nix develop "${{ github.workspace }}" --command lake build Provisiond > build.log 2>&1; then
             echo "::error::lake build passed with an error kind no table row classifies"
             exit 1
           fi
@@ -570,7 +570,7 @@ jobs:
           sed -i 's/^def currentRules : Rules := { goalStateRow := true, markerRule := true, acceptanceRule := true, preStep9Rule := true }$/def currentRules : Rules := { goalStateRow := false, markerRule := true, acceptanceRule := true, preStep9Rule := true }/' \
             Provisiond/Tables.lean
           grep -q 'goalStateRow := false, markerRule := true, acceptanceRule := true, preStep9Rule := true' Provisiond/Tables.lean
-          if nix develop --command lake build Provisiond > build.log 2>&1; then
+          if nix develop "${{ github.workspace }}" --command lake build Provisiond > build.log 2>&1; then
             echo "::error::lake build passed with the goal-state row removed from the classification"
             exit 1
           fi
@@ -595,7 +595,7 @@ jobs:
           assert source.count(old) == 1
           path.write_text(source.replace(old, '  | [] => { unfinished := false }'))
           PY
-          if nix develop --command lake build Provisiond < /dev/null > build.log 2>&1; then
+          if nix develop "${{ github.workspace }}" --command lake build Provisiond < /dev/null > build.log 2>&1; then
             echo "::error::an empty event list passed as a finished exit"
             exit 1
           fi
@@ -704,7 +704,7 @@ jobs:
             .transactional [.createIndex true] (by decide)
           end Provisiond.Explore
           EOF2
-          if nix develop --command lake build Provisiond > build.log 2>&1; then
+          if nix develop "${{ github.workspace }}" --command lake build Provisiond > build.log 2>&1; then
             echo "::error::lake build accepted a CONCURRENTLY build inside a transactional migration"
             exit 1
           fi
@@ -1187,7 +1187,7 @@ jobs:
             sed -i "s/^    ${field} *:= ${from}\(,\| }\)\$/    ${field} := ${to}\1/" "Provisiond/${file}.lean"
             if ! grep -q "^    ${field} := ${to}\(,\| }\)\$" "Provisiond/${file}.lean"; then
               echo "::error::${field}: the mutation did not apply"; fail=1
-            elif nix develop --command lake build Provisiond < /dev/null > build.log 2>&1; then
+            elif nix develop "${{ github.workspace }}" --command lake build Provisiond < /dev/null > build.log 2>&1; then
               echo "::error::lake build passed with ${field} := ${to}"; fail=1
             elif [ "$(grep -c '^error: Provisiond/' build.log)" -ne 1 ]; then
               echo "::error::${field}: more than one red"; grep '^error: Provisiond/' build.log; fail=1
@@ -1294,7 +1294,7 @@ jobs:
           assert source.count(old) == 1
           path.write_text(source.replace(old, 'sweepInterval ≤ window'))
           PY
-          if nix develop --command lake build Provisiond < /dev/null > build.log 2>&1; then
+          if nix develop "${{ github.workspace }}" --command lake build Provisiond < /dev/null > build.log 2>&1; then
             echo "::error::the old one-sweep minimum passed"
             exit 1
           fi
@@ -1322,7 +1322,7 @@ jobs:
           path.write_text(source.replace(fixed, broken))
           assert path.read_text().count(broken) == 1
           PY
-          if nix develop --command lake build Provisiond < /dev/null > build.log 2>&1; then
+          if nix develop "${{ github.workspace }}" --command lake build Provisiond < /dev/null > build.log 2>&1; then
             echo "::error::the former single-source host-key permission passed"
             exit 1
           fi
@@ -1350,7 +1350,7 @@ jobs:
           path.write_text(source.replace(fixed, broken))
           assert path.read_text().count(broken) == 1
           PY
-          if nix develop --command lake build Provisiond < /dev/null > build.log 2>&1; then
+          if nix develop "${{ github.workspace }}" --command lake build Provisiond < /dev/null > build.log 2>&1; then
             echo "::error::the former overlap host-key permission passed"
             exit 1
           fi
