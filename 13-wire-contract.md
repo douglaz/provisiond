@@ -76,7 +76,7 @@ out.
 **WIR-5** **AMENDED 2026-08-13 — one scheme, not two.** Every authenticated request carries
 `Authorization: Bearer <token>` (`API-3`, `API-39`). The token is an opaque high-entropy string;
 the server hashes it and compares in constant time against the stored hash — the operator token's
-from the environment (`API-4`), a customer token's from the `tenants` table (`STO-21`). The token
+taken at startup (`API-4`), a customer token's from the `tenants` table (`STO-21`). The token
 maps to exactly one principal and an admin flag (`API-5`); nothing in the request body or path
 selects the principal. *The withdrawn version specified an Ed25519 signed-request scheme for
 customers; `API-39`'s reversal deleted it, and with it ~30 interoperability hazards the review had

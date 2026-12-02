@@ -82,8 +82,9 @@ path this system *writes* to a provider, this one guards the path a caller write
 ## Authentication and tenancy
 
 **API-3** **AMENDED twice; the history matters.** Operator **and** customer requests both
-authenticate with a bearer token — `Authorization: Bearer <token>` — held only as a **hash** and
-compared in constant time. The operator token is environment-supplied and static (`API-4`); the
+authenticate with a bearer token — `Authorization: Bearer <token>` — held by the server only as a
+**hash** and compared in constant time; the operator token's hash is derived at startup from input
+the deployment holds (`API-4`). The operator token is supplied at startup and static (`API-4`); the
 customer token is server-issued at enrolment and its hash persists in the `tenants` table
 (`STO-21`), so "held in memory" is true only of the operator's. The first amendment (2026-08-12)
 switched customer auth to a caller-supplied public key; the second (2026-08-13) reversed it back
@@ -92,8 +93,9 @@ to a token — see `API-39` for why.
 **API-39** **AMENDED 2026-08-13 — customer authentication is a server-issued bearer token,
 stored hashed. The earlier caller-supplied-key decision is reversed, and the reversal is the more
 interesting record.** Enrolment mints a high-entropy token, returns it once, and persists only its
-hash (`STO-21`), exactly as the operator token is handled (`API-3`). A customer sends it as
-`Authorization: Bearer <token>`; the server hashes what arrives and compares in constant time.
+hash (`STO-21`), just as only the operator token's hash is kept for comparison (`API-3`). A
+customer sends it as `Authorization: Bearer <token>`; the server hashes what arrives and compares
+in constant time.
 
 The key scheme was adopted (2026-08-12, on both audit models' recommendation) to keep every
 secret off the wire and out of the store. Reconsidered against this product it did not earn its
@@ -130,20 +132,31 @@ running infrastructure. `API-37`'s rule is narrowed accordingly: losing *both* t
 and the recovery credential is a lost balance, because `ADR-0005` leaves no identity to recover
 against — losing only the spending token is not.
 
-**API-4** **AMENDED — it now applies to operator credentials only.** Operator tokens MUST be
-supplied through the environment, named — not valued — by the configuration. A minimum length
-MUST be enforced at startup (24 bytes is a reasonable floor) and duplicate tokens across
-identities MUST fail startup.
+**API-4** **AMENDED — it now applies to operator credentials only. AMENDED 2026-12-01 — a
+credential file is a second source.** Operator tokens MUST be supplied through the environment or
+as a credential file that the deployment's supervisor delivers to the process without parsing its
+content, and in either case named — not valued — by the configuration. Each token MUST come from
+exactly one source: a name present in both MUST fail startup. A minimum length MUST be enforced at
+startup (24 bytes is a reasonable floor) and duplicate tokens across identities MUST fail startup,
+whichever source each came from. Either source is startup input the deployment holds, not
+storage (`SEC-2`).
 
 The original text applied this to every token, which `ADR-0002` made impossible: a self-serve
 tenant appears at runtime and cannot have been named in an environment variable at startup.
 This was `F2`, recorded as unbuildable, and the split resolves it. **Customer credentials are
 issued at runtime and governed by `API-32`–`API-37`.** Operator credentials remain static,
-environment-supplied, and outside the tenant model entirely.
+supplied at startup, and outside the tenant model entirely.
+
+*The second source exists because a supervisor that reads an environment file itself can refuse a
+malformed line and repeat it, token included, in its own log before the process starts, where
+nothing the process does can redact it. A file the supervisor delivers without parsing has no line
+for it to refuse. That does not keep the token out of everything the supervisor logs: what the
+process writes, including output the supervisor captures, stays under `SEC-3`. A deployment whose
+supervisor delivers no credential files uses the environment.*
 
 **API-5** **AMENDED 2026-09-02.** Each token maps to exactly one **principal** and an admin flag. A
 customer token's principal is exactly one tenant (`STO-21`); **the operator token's principal is the
-operator, which is no tenant at all** (`API-4`) — it is environment-supplied, outside the tenant
+operator, which is no tenant at all** (`API-4`) — it is supplied at startup, outside the tenant
 model, and names its subject per request through the override header instead. An admin token MAY act
 for another tenant by sending that header (`WIR-33`); a non-admin token MUST NOT, and
 the header MUST be ignored rather than honoured for it.

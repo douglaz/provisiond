@@ -725,7 +725,7 @@ product survived three audits before failing. **The negative window in `OPS-33` 
 and it is the part a real transaction would calibrate.*
 
 **F2. The registry branch of `DOM-1a` was not buildable.** → `API-4` split. Operator credentials
-stay environment-supplied and static; customer credentials are runtime-issued (`API-32`–`API-37`)
+stay static and supplied at startup; customer credentials are runtime-issued (`API-32`–`API-37`)
 against a `tenants` table (`STO-21`). The self-serve product this set was extracted for is now
 specifiable.
 

@@ -596,8 +596,16 @@ not optional hardening — they are the only structural defence there is.
       argued with.* *Withdrawn text:* The `tenants` table holds no column beyond those specified. Asserted by a schema
       test that **fails when a column is added**, because the way a privacy policy dies is one
       harmless-looking column. (`STO-21`)
-- [ ] **CNF-81** — Operator credentials still come only from the environment, and no runtime-issued
-      customer credential can become one. (`API-4`)
+- [ ] **CNF-81** — **AMENDED 2026-12-01 — a credential file is a second source.** Operator
+      credentials still come only from the environment or from a credential file the deployment's
+      supervisor delivers unparsed, each named — not valued — by the configuration, and no
+      runtime-issued customer credential can become one. A token supplied through the environment
+      authenticates, and separate startups each fail, with a message that names the setting and
+      never the token, for a token below the length floor and for a token duplicated across
+      identities. Where the deployment's supervisor delivers credential files, the same holds for
+      tokens supplied as files; one startup that mixes the two sources authenticates a token from
+      each; and separate startups also fail for a name present in both sources and for a token
+      duplicated across identities across the two sources. (`API-4`, `SEC-3`)
 
 ## Reconciliation and correlators
 
