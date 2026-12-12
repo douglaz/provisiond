@@ -288,7 +288,9 @@ refuses a tag; the cut changed nothing any item asserts, and the two items whose
 change that day are the fixes above. The panel's per-item reasoning is not kept: it argued tiers,
 and there are none. *Two readers then hunted the withdrawal and found the stragglers, the
 misdated origin (the tiers are in the first commit, 2026-08-09, not 2026-08-11), and three
-documents still describing the old gate as current; all fixed.* *The finding as it stood follows,
+documents still describing the old gate as current; all fixed.* *Amended 2026-12-12 (`ADR-0049`):
+`OVR-20` answers the timing question once, for one constrained pilot, without restoring a tier; every
+item still gates customer money and a second machine.* *The finding as it stood follows,
 for the record of what the tags preserved.* On 2026-09-09
 every checkbox item in `10-conformance-checklist.md` received its tier inline, copied from the
 assignment paragraphs as they stood; `tools/check_ids.py` prints the count and refuses an untiered

@@ -117,6 +117,7 @@ that followed from them.** They live in `docs/adr/`, and each records what was r
 | `0046` | Existing-machine failures before the write-started marker settle `failed` |
 | `0047` | A lost startup-lock connection is a stop the engine records, and every engine write checks a startup generation that a later startup pass replaces; a mismatch exits. Adopts the option `0019` rejected; amends `0022` |
 | `0048` | One designated synchronous standby, ordinary pools with accepted saturation outages, every promotion entering recovery, and offline releases; replica safety and startup-generation fencing remain; `STO-6` keeps "`api` MAY run as any number of replicas against the shared store."; `OPS-50` keeps "Where the values differ, the transaction MUST roll back" |
+| `0049` | One constrained pilot may touch a real provider account before every conformance item is demonstrated: one dedicated provider account, one machine, a spending cap the operator states that also sets each resource's latest cancellation date, no customer money, and independent reads of the provider's record with every surviving resource released. `OVR-20` owns its conditions and its gate; it is not a launch tier, and every item still gates customer money and a second machine |
 
 **Read `ADR-0002` through `ADR-0004` before `12-billing-and-ledger.md`**, and read `ADR-0003`'s
 dissent before treating satoshi denomination as settled. The credential question is settled:
@@ -184,7 +185,9 @@ A conformance item carries no launch tier. From 2026-08-09 to 2026-09-12 each ca
 **BLOCKING**, **PRE-SCALE** or **DEFERRED** — in prose, and from 2026-09-09 as a tag on the item
 line; the tiers were withdrawn whole on 2026-09-12
 (`F50`) because an item is a property the system has or does not have, and when to demonstrate
-which is a launch plan's question, not this set's. `tools/check_ids.py` refuses a tag on an item.
+which is a launch plan's question, not this set's. `tools/check_ids.py` refuses a tag on an item. *Amended
+2026-12-12 (`ADR-0049`): `OVR-20` answers that question once, for one constrained pilot, without
+listing or tagging items.*
 
 ### Identifiers are append-only. Text is not.
 

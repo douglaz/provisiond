@@ -333,7 +333,9 @@ credentials, and any persisted recovery key.
 provider, so that an account-level termination takes a fraction of the customer base rather than
 all of it. This is the purpose `API-17b`'s account assignment serves — it is not merely an
 authorization rule, it is the blast-radius control, and an assignment policy that puts every
-tenant in one account satisfies `API-17b` while defeating this requirement.
+tenant in one account satisfies `API-17b` while defeating this requirement. *Amended 2026-12-12
+(`ADR-0049`): `OVR-20`'s pilot, which has no customers, is outside this requirement from its
+go-ahead until it ends or admits its first customer.*
 
 **SEC-44** **[verify]** Whether a provider treats separately-registered accounts as genuinely
 separate MUST be checked before relying on `SEC-43`. Providers commonly link accounts sharing a
@@ -360,7 +362,10 @@ Two things bound it, and the deployment MUST rely on both rather than on either 
   was lost.
 - **Blast radius.** `SEC-43` already distributes tenants across multiple provider accounts, which
   reduces how many customers share any one catalogue — a control that was written for account
-  termination and turns out to bound this too.
+  termination and turns out to bound this too. *Amended 2026-12-12 (`ADR-0049`): for as long as
+  `SEC-43`'s exception for `OVR-20`'s pilot lasts, the pilot's one tenant is the operator's and no
+  customer shares its catalogue, so this bound has nothing to reduce and the time bound stands
+  alone.*
 
 **A provider account per tenant is not the remedy**, and the reason is `ADR-0002`: account or team
 creation is not a self-serve API act, and enrolment has no operator step by design. A separate

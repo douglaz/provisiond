@@ -1,7 +1,9 @@
 # 10 — Conformance checklist
 
 What an implementation must demonstrate before it touches a real provider account. Each
-item names the requirement it proves and is written so it can become a test.
+item names the requirement it proves and is written so it can become a test. *Amended 2026-12-12
+(`ADR-0049`): `OVR-20` permits one constrained pilot before then and owns what it must
+demonstrate first; every item still gates customer money and a second machine.*
 
 The reference implementation shipped with a CI job that ran a test suite containing zero
 tests, and a green check next to it. Treat any unchecked box below as that same green
@@ -18,7 +20,9 @@ document inside this one — the reasons drifted from the items (`F16`, `F30`, `
 stale four times, and the last review found two readers disagreeing on what the rule's own third
 question meant. `11-open-findings.md`'s `F50` holds the withdrawal; the panel's per-item verdicts
 argued tiers and are not kept. `tools/check_ids.py` now refuses a tag on an item. Nothing an item
-asserts was changed by the cut.
+asserts was changed by the cut. *Amended 2026-12-12 (`ADR-0049`): `OVR-20`'s pilot is not a tier.
+It lists no set of items and tags none; each item it leaves waiting carries one of the three
+reasons in `OVR-20`, recorded for that item in one pilot's admission record.*
 
 **Seeds in the items below** (2026-10-08, `ADR-0033`): eligibility and seed value belong to
 `LDG-38`: "A machine's first seed is eligible for an offset only if its first unit was actually
@@ -4877,3 +4881,38 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       complete pass, complete machine attachment listing and direct confirmation
       before each `released_at`. Retain `STO-18`'s tombstone and `LDG-32`'s
       commitment rules. (`PRV-12`, `DOM-8`, `OPS-32`, `PRV-45`, `STO-18`, `LDG-32`)
+
+## The constrained pilot (`ADR-0049`, added 2026-12-12)
+
+- [ ] **CNF-374** — **A pilot's admission record holds up before its first real call.** Only for a
+      deployment that runs `OVR-20`'s pilot, and demonstrated last before its first call to the
+      real provider account and again after any change to the pilot's configuration. Read the
+      record against this checklist: every item but this one is either demonstrated or listed as
+      waiting with exactly one of `OVR-20`'s reasons. For each item waiting as unreachable, start
+      the pilot's configuration and drive the item's path: assert it is refused or absent because
+      of what the record names. For each item waiting as customers only, assert the record names
+      the party it protects. With the pilot's configuration, attempt an enrolment from a host that
+      is not the operator's and assert it cannot reach the API; separately, as the operator's
+      tenant, request a deposit and assert both destinations it issues belong to a test network
+      or fixture. For each item waiting for a real account, assert every assertion of the item but
+      the ones the record names is demonstrated, and that the record says for each named
+      assertion why no simulator or fixture can reach it. Assert no item that bounds provider
+      spend, cleanup of the machine or of an attachment that can survive it, the provider
+      credential, or crash, restart or failover recovery waits as unreachable or as customers only.
+      Assert the record holds the review of someone other than its author, the stated spending
+      cap, the dedicated provider account, and the worst case under `OVR-20`'s condition 3 computed
+      for the first intended order, and assert that worst case plus its reserve is within the
+      stated cap. Against a simulated provider and with the same funded tenant and fixture state in
+      every run, start the pilot's configuration with the provider account's `allow_orders` true
+      and assert an approved, acknowledged paid create reaches the provider; start it again with
+      `allow_orders` false and assert a create under a fresh idempotency key is refused with
+      `unsupported` naming that provider account and the ordering capability, and does not reach
+      the provider. Separately, with `allow_orders` true, admit an approved paid create and, while
+      it is queued and unclaimed, restart with only `allow_orders` changed to false: assert it is
+      refused at `OPS-43`'s claim with no provider request. Before the first real call, simulate
+      an order whose worst case plus reserve exceeds the cap and assert the operator withholds
+      approval and sends no order. Separately, simulate late allocation and late attachment
+      release so a required read puts the recomputed worst case plus reserve over cap. Assert the
+      operator counts the unresolved order and unreleased resources, pauses paid and test-mode
+      approvals, cancels or releases each resource as soon as possible, and requires provider
+      confirmation of an empty account before ending. (`OVR-20`, `DOM-16`)

@@ -483,6 +483,8 @@ threat, not a bystander**, and it is bounded by different controls than this one
 runs the caller's chosen OS moments later and can reach whatever that OS can reach, so an
 address filter on its `curl` protects nothing an install does not immediately undo. What actually
 bounds it is `SEC-41`'s account-level segregation and `SEC-43`'s distribution across accounts.
+*Amended 2026-12-12 (`ADR-0049`): in `OVR-20`'s pilot there are no other tenants' servers to
+reach, and `SEC-43`'s distribution does not apply while its exception lasts.*
 *Recorded rather than asserted, because the obvious sentence — "it only reaches the customer's own
 machine" — is false, and a reviewer who believes it will not go looking for the control that is
 really doing the work.*

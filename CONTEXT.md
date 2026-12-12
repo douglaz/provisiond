@@ -45,6 +45,12 @@ One set of the operator's credentials at one provider. A global resource: naming
 nothing (`DOM-3`).
 _Avoid_: account (bare — see flagged ambiguities), project, credential
 
+**Constrained pilot**:
+The one run `OVR-20` permits against a real **provider account** before every conformance item is
+demonstrated, bounded by what it can lose rather than by a count of items (`ADR-0049`). It is not
+conformance and not a launch tier.
+_Avoid_: beta, soft launch, pilot tier, phase one
+
 ### Things that are bought and managed
 
 **Machine**:
