@@ -116,9 +116,11 @@ because a reservation is no longer a ledger entry (`LDG-30`), and `expiry` is wi
 the closing section of this document prohibits the only behaviour it could have described.
 *Amended 2026-12-12 (`ADR-0049`): in `OVR-20`'s pilot the ledger records test-network or
 test-fixture units that carry no value: units funded while that requirement's condition 4 held, and
-the debits, settlements and cleanup postings against them until the pilot ends; such entries never
-authorize a create or count toward solvency once the pilot ends, and the pilot's ledger is not
-carried into a deployment whose rails take funds of value.*
+the debits, settlements and cleanup postings against them until the pilot ends; once the pilot
+ends, its test-unit balances authorize no create and count toward no float or stress check, while
+required closing postings may still be made and the native provider costs on its debits accrue
+under `LDG-75`; and the pilot's ledger is not carried into a deployment whose rails take funds of
+value.*
 
 A setup fee MUST be its own kind and MUST NOT be folded into usage, because it is a
 non-refundable component (the prepaid first unit below is another, `ADR-0033`; *reworded
