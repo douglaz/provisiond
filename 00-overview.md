@@ -361,6 +361,115 @@ password helper for SSH.
 storage. Both contain material that grants access to customer machines: signed image
 URLs in the former, recovery private keys in the latter.
 
+**OVR-20** **One constrained pilot MAY touch a real provider account before every conformance item
+is demonstrated** (added 2026-12-12, `ADR-0049`). `10-conformance-checklist.md` is otherwise what
+an implementation must demonstrate before it touches a real provider account. The pilot is bounded
+by what it can lose, not by a count of items. It starts only on the operator's recorded go-ahead,
+given after its gate below is met and its admission record reviewed, and it is permitted only while
+all five of these conditions hold:
+
+1. **One dedicated provider account.** The pilot uses one provider account at one provider, which
+   holds no machine, address or other billable resource the pilot did not create and which no
+   other deployment uses. Where the provider may link it to another account (`SEC-44`) that holds
+   resources the operator relies on, the operator records that link and accepts in writing that a
+   termination of the pilot's provider account may reach them.
+2. **One machine.** At most one create is submitted or outstanding, and at most one machine exists
+   in that provider account at any time, counting a create whose outcome is not yet resolved and a
+   machine whose cancellation the provider has not yet confirmed effective. An order request in the
+   provider's test mode counts as a create here and under condition 3 until the provider's record
+   shows it bought nothing. In this requirement an outcome is resolved only by the provider's
+   record showing that order delivered, cancelled or refused, or by a read under condition 5, made
+   once the provider's records would show any pending order, machine or billable attachment the
+   request could have produced and after the process that claimed or sent it has stopped, that
+   finds neither the order pending nor any machine or attachment from it; an
+   operator's abandonment (`OPS-31`) resolves the attempt locally but frees neither the slot nor
+   the pilot's end.
+3. **A spending cap the operator states** before the first paid create (`DOM-16`), in the provider
+   account's billing currency (`OVR-19`). Every paid create, and every order request in the
+   provider's test mode, needs the operator's explicit approval of that order, given only when the
+   pilot's worst case, plus a reserve of one further provider billing period for every resource
+   that is or could be open, stays within the cap. The worst case is
+   the spend already incurred, billed or not, plus, for every billable resource that is or could
+   be open — each machine, each create whose outcome is not yet resolved, the new order, and each
+   address or other attachment that could survive its machine — its setup fee and its charges
+   through the later of two dates: `PRV-31`'s declared worst-case cancellation bound, counting the
+   provider's delay between a permitted cancellation and an effective one (`PRV-13`); and the end
+   of the provider billing period that follows the next read due under condition 5. Charges are
+   rounded up to whole provider billing units. A new order is priced at the highest price
+   `OPS-43`'s claim re-check would still dispatch — what the create's reserve covers — not at the
+   price listed when it was approved. The worst case sets each resource's latest cancellation
+   date: the operator cancels each machine and attachment early enough that its cancellation is
+   effective no later than the last date its approval's worst case counted. At every read under
+   condition 5 the operator recomputes the worst case, counting each resource still open — an
+   unresolved order, a machine billing past its effective date, an attachment not yet released —
+   again from that read; when the recomputed worst case plus the reserve would exceed the cap, the
+   operator cancels or releases everything open at once through the provider, and approves nothing
+   until the provider's record shows it gone. A cancellation that is not effective by its counted
+   date breaks this condition, and the operator then cancels or releases the resource through the
+   provider. A charge the provider makes after its own record shows the resource gone is outside
+   what the operator can bound; it breaks condition 5 and stops the pilot.
+4. **No customer money.** The API is reachable only from the operator's own hosts, so no customer
+   can enrol; the one tenant is the operator's own; and every rail is configured on a test network
+   or a test fixture whose units carry no value, so no destination it issues can receive funds of
+   value.
+5. **Independent evidence, and every resource released.** The operator reads the provider's own
+   record of the provider account — its console, order listing or invoice, not the
+   implementation's view of it — and records every order, machine and billable attachment it
+   holds: before each approval; after each paid create, once the provider's listing can show it;
+   once each cancellation is effective; and at least once in every provider billing period while
+   the provider account holds anything. A billable resource that the implementation does not
+   account for, or that survives its machine, the operator cancels or releases through the
+   provider at once; it breaks this condition until the provider's record shows it gone. The
+   pilot ends only when every create and cancellation it submitted has a resolved outcome and a
+   read made once the provider's records would show any pending order, machine or billable
+   attachment those requests could have produced finds the provider account holding no pending
+   order, no machine and no billable attachment.
+
+When any condition stops holding, the operator approves no further paid create or test-mode order
+request and restarts the
+process with the provider account's `allow_orders` false (`OVR-19`), so a create still queued and
+unclaimed is refused at its claim (`OPS-43`); the pilot resumes only after the condition holds
+again and is recorded. A create already claimed is not stopped by either step and can still send
+its order, before or after the restart; it counts under conditions 2 and 3 until its outcome is
+resolved, and the pilot does not resume while it is unresolved.
+
+The distribution of tenants across provider accounts (`SEC-43`, `API-57`), whose purpose is "so
+that an account-level termination takes a fraction of the customer base rather than all of it",
+has no customer base to protect in the pilot. It does not apply from the pilot's go-ahead until the
+pilot ends or its first customer, whichever comes first.
+
+**The pilot's gate.** Before the pilot's first call to the real provider account, every item in
+`10-conformance-checklist.md` other than `CNF-374` is demonstrated except an item that the pilot's
+admission record shows waiting for exactly one of three reasons, and then `CNF-374` is
+demonstrated:
+
+- **(a) unreachable:** no path the item exercises is reachable in the pilot, and the record names
+  what makes it so — a driver, rail or offer the deployment does not configure, or an operation
+  the configured driver does not declare;
+- **(b) customers only:** the item protects only customers, customer money or other tenants, the
+  pilot has none, and the record says which of them the item protects;
+- **(c) real account:** some assertions of the item cannot be demonstrated without a real provider
+  account — a real order, the live provider API, or a provider invoice. Every other assertion of
+  the item is demonstrated before the first call, and the record names each assertion that waits
+  and why no simulator or fixture can reach it. Those assertions are demonstrated during the
+  pilot, each real order under its own approval under condition 3, and the item stays open until
+  they are. Until then the pilot uses the item's own
+  fall-back where the item states one, such as `CNF-180`'s "Failing that, the driver declares no
+  correlator". `CNF-182`'s live test-mode assertion, if it waits, is demonstrated before the first
+  paid create.
+
+No item that bounds the pilot's provider spend, the cleanup of its machine and of every billable
+attachment that can survive it (`PRV-49`, `CNF-354`), the protection of the provider credential,
+or recovery from a crash, a restart or a failover waits under reason (a) or (b). The record lists
+every waiting item with its reason and, for each approved order, the worst case under condition 3;
+someone other than its author reviews it before the pilot starts, and again before the pilot goes
+on after any change to its configuration.
+
+**What the pilot does not change.** A waiting item is not demonstrated, the pilot is not
+conformance, and no set of items it leaves waiting is a launch tier (`F50`). Every item, waiting
+ones included, is demonstrated before the deployment accepts customer money, admits a customer,
+has a second machine in any provider account, or uses a second provider account.
+
 ## Deployment parameters
 
 **OVR-19** **A parameter is on this register or it is not a parameter.** Every value the set
@@ -444,6 +553,7 @@ refresh freshness has a two-sweep minimum. Amended 2026-10-18 (`pv-tst`; panels 
 | Reconciliation rota | `OPS-26` | human | no |
 | Recovery directory | `RSC-20` | absolute path | yes |
 | Recovery-key inventory procedure | `RSC-21` | human | no |
+| Pilot spending cap, in the pilot account's billing currency, only while `OVR-20`'s pilot runs | `OVR-20` | human | no |
 
 **The deployment MUST state and enforce a finite, positive provider-call deadline**, measured
 from dispatch for each provider call, including a call that never replies. The deployment MUST

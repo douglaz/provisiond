@@ -384,7 +384,9 @@ Known open items, in the set's own terms:
   in.
 - The conformance set is counted by `tools/check_ids.py` on every run — the
   `conformance items:` line `bash tools/check-all.sh` prints — and every item gates: the launch
-  tiers were withdrawn on 2026-09-12 (`F50`). None has been executed. *This bullet said 135 until 2026-09-02 and
+  tiers were withdrawn on 2026-09-12 (`F50`). Since 2026-12-12 `OVR-20` lets one constrained pilot
+  touch a real provider account first, with each item it leaves waiting recorded and every item
+  still required before customer money or a second machine (`ADR-0049`). None has been executed. *This bullet said 135 until 2026-09-02 and
   "approximately 182 of 271" until 2026-09-09, each stale within a week of being written; no figure
   is kept here now.*
 - Two questions are explicitly for a lawyer, not an engineer: the satoshi-custody characterisation

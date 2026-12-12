@@ -639,7 +639,9 @@ path. Both reviewers found it independently.
 
 Assignment MUST follow a stated configured policy over the accounts flagged assignable, MUST
 distribute tenants across accounts rather than filling one (`SEC-43`), and MUST be recorded
-durably (`STO-34`). **It cannot be an operator step**: `ADR-0002` chose self-serve enrolment, and
+durably (`STO-34`). *Amended 2026-12-12 (`ADR-0049`): `OVR-20`'s pilot, with one provider
+account and no customers, is outside the distribution duty for as long as `SEC-43`'s exception
+lasts.* **It cannot be an operator step**: `ADR-0002` chose self-serve enrolment, and
 an agent enrolling at 3am has no human to wait for.
 
 **API-58** **A funded tenant MUST be suspended, never deleted.** Suspension is an operator action
