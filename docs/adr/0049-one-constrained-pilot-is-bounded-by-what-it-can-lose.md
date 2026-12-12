@@ -37,16 +37,10 @@ did.
 `OVR-20` permits one constrained pilot against a real provider account before every item is
 demonstrated. Its bound is exposure: one dedicated account, one machine, a spending cap the operator
 states, no customer money, and independent reads of the provider's own record, with every
-surviving or unaccounted resource released through the provider. The cap bounds spend, not only
-approvals: an order is priced at the highest price the claim re-check would still dispatch, each
-approval's worst case sets the date by which its resources' cancellations must be effective, and
-the operator recomputes the worst case at every read, counting whatever is still open again from
-that read, and cancels everything open while one billing period of reserve per open resource
-still fits under the cap. A test-mode order request counts as an order until the provider shows it
-bought nothing, and an outcome counts as resolved only on the provider's evidence, never on a local
-abandonment. Leaving any condition stops new paid creates and refuses a queued one at its claim
-after a restart; a create already claimed can still send its order and counts until its outcome is
-resolved. The pilot starts only on the
+surviving or unaccounted resource released through the provider. The cap is meant to bound spend,
+not only approvals. `OVR-20` owns the conditions, how the worst case is priced and recomputed,
+what resolves an outcome, and what the operator does when a condition stops holding; this record
+gives the reasons and does not restate the procedure. The pilot starts only on the
 operator's recorded go-ahead after its gate is met.
 
 Its gate lists no set of items. Every item is demonstrated first except one the pilot's admission
@@ -97,9 +91,7 @@ machine and a second provider account.
   create and cancellation it submitted is resolved and the provider's record shows the provider
   account empty.
 - `allow_orders` is startup-validated (`OVR-19`), so setting it false takes effect at the next
-  start of the process; the immediate stop is the operator withholding approval, and a create
-  already claimed can still send its order and counts as the one machine until its outcome is
-  resolved.
+  start of the process; `OVR-20` owns what the operator does until then.
 - The distribution of tenants across provider accounts (`SEC-43`, `API-57`) does not apply to the
   pilot, which has one provider account and no customers, from its go-ahead until it ends or
   admits a first customer. `SEC-55` and the rescue strategies' boundary in `06-rescue-install.md`
