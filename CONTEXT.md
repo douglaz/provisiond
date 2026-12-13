@@ -51,6 +51,12 @@ demonstrated, bounded by what it can lose rather than by a count of items (`ADR-
 conformance and not a launch tier.
 _Avoid_: beta, soft launch, pilot tier, phase one
 
+**Pay-first order**:
+An order a provider accepts unpaid and provisions only after the operator pays its invoice, through
+a payer outside the deployment (`PRV-51`, `ADR-0050`). Credit the provider returns for unused time
+is not a refund.
+_Avoid_: prepaid order (taken: a customer's balance is the prepaid thing), postpaid
+
 ### Things that are bought and managed
 
 **Machine**:

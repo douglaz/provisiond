@@ -256,6 +256,10 @@ failure classification. Asynchronous surface: `API-7`; result bodies: `WIR-10`.
 
 *Amended 2026-10-23 (`pv-9j6`; panel r64b; owner decision “Yes, settle failed (Recommended)”; `ADR-0046`): made the last row read the write-started marker for recorded failures below goal-state success and except known-accepted mutations, with ambiguity in the fallback branch.*
 
+*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel a failure after an invoice is recorded is
+ambiguous until `PRV-51`'s step 6 shows that invoice unable to settle, and a failure after the
+provider's record shows it paid is always ambiguous; `PRV-51` owns which outcomes settle `failed`.*
+
 **The table MUST be total, and seven kinds added later were missing.** `insufficient_balance`,
 `not_activated`, `halted`, `gone`, `suspended`, — added 2026-09-02 — `ceiling_exceeded`
 (`DOM-20`, `DOM-21`, `SEC-39`) and — added 2026-09-12 — `overloaded` (`STO-55`) are
@@ -952,6 +956,9 @@ on the error and the operation view.*
 *Amended 2026-10-22 (`pv-p3k`; panel r62, `docs/research/panels-2026-10/r62/`; owner decision 2026-10-22): applied the reviewed ordering-capability change.*
 
 *Amended 2026-10-22 (`pv-009`; panel r62, `docs/research/panels-2026-10/r62/`): applied the reviewed claim-time capability gate and refusal checks.*
+
+*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the price this re-check dispatches is also
+the most a recorded invoice may ask; `PRV-51`'s step 3 refuses an invoice above it.*
 
 **OPS-28** Automatic resolution MUST be restricted to searching and MUST NOT mutate. Discovering
 that nothing exists does not authorize creating it; that is a new decision by the caller, and a
@@ -1749,6 +1756,11 @@ MUST still be released on it, but the search it bounds is an **operator** search
 one. The release rule does not weaken: a customer's satoshis are not held hostage to how quickly a
 human looks.
 
+*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the window releases the customer's
+commitment as above and resolves nothing about the operator's payment, which stays open in the
+payer's record until the provider's record shows the invoice paid or `PRV-51`'s step 6 shows it
+unable to settle.*
+
 **The window MUST be derived per provider from that provider's own allocation behaviour.** An
 earlier version said "on the order of hours", which is wrong for the product that matters:
 robot-style dedicated orders poll through an `in process` state with no documented bound, and
@@ -2058,6 +2070,9 @@ advance goes out — step 9 after step 8 (`OPS-43`: "Step 9 MUST begin only afte
 transaction is acknowledged"), an install's destructive phase after one marker, end-rescue,
 `PRV-9`/`PRV-18` temporary-key deletion, `OPS-32` after its read. Nor does it fence two writable
 copies of the database; its guarantee covers one writable database history.
+*Amended 2026-12-13 (`ADR-0050`): nor does it fence a pay-first payment, which is made outside the
+deployment; after a restart between a recorded invoice and its payment, `PRV-51`'s steps 5 and 6
+account for that invoice before any replacement.*
 
 **OPS-51** A refresh pass MUST read every account declaring `list_offers` at least once per stated offer-listing refresh interval, except while that credential is subject to the authentication stop. `PRV-41` says “A driver MUST therefore treat an `authentication` failure as terminal for that credential, MUST NOT re-attempt it on a schedule, and MUST surface it for an operator (`OPS-26`).”
 

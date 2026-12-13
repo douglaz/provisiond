@@ -555,6 +555,10 @@ whatever the watch-only node hands it, so key material is off the box while spen
 A requirement that cannot be met is not a control; it is a belief, which is what `SEC-44` says about
 unverified controls generally.*
 
+*Amended 2026-12-13 (`ADR-0050`): a pay-first provider's invoice is paid by a payer the operator
+runs outside the deployment, never through this credential, and the deployment holds no credential
+that can make that payer pay. The prohibition above is unchanged; `PRV-51` owns the payment rule.*
+
 **SEC-49** **Lightning is necessarily hot, so it MUST be bounded. AMENDED 2026-08-31 — the bound
 covers two pots, and the sweep is a manual operator action.**
 

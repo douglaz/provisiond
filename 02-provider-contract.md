@@ -54,6 +54,8 @@ raise a monitorable alarm naming the provider account and request path, for read
 writes alike.** An absorbed read-back failure still raises this alarm; it does not change
 the accepted mutation's outcome.
 The status and redaction obligations above and in `PRV-7` still apply.
+*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the ordering request is the unpaid order,
+and its acceptance alone establishes no purchase; `PRV-51` owns the later steps.*
 
 **PRV-6** A driver MUST NOT interpolate a caller-controlled value into a provider URL
 path without encoding it. Path segments MUST be percent-encoded, and the driver MUST
@@ -78,7 +80,8 @@ check and on every `GET /v1/providers`.
 
 **PRV-44** The descriptor is a typed, immutable value: `account`, `kind`, `capabilities`,
 `ordering_channels` (each with `correlator: operation_id | per_order_key | none`, `PRV-32`,
-`PRV-33`, `PRV-38`, `offer_is_resource: true | false` (whether the offer names one machine, `PRV-42`), and
+`PRV-33`, `PRV-38`, `offer_is_resource: true | false` (whether the offer names one machine, `PRV-42`),
+`provider_payment: invoiced_later | pay_first` (`PRV-51`), and
 `order_budget: {limit, per}`, `PRV-40`), `evidence_sources` per mutation kind in descending strength (`PRV-36`),
 `visibility_window` `{declared_seconds, sample_size, measured_on | unmeasured}` (`PRV-36`),
 `cancellation_bound` per offer (`PRV-31`) — which MAY be reported on the offer instead —
@@ -107,6 +110,7 @@ Amended 2026-10-09 (`ADR-0039`): the per-offer traffic bound is added. An allowa
 declaration alone does not make an offer sellable; the live-evidence condition is below.*
 *Amended 2026-10-09 (`ADR-0036`): `order_budget` is declared within each
 `ordering_channels[]` entry, not once at descriptor top level.*
+*Amended 2026-12-13 (`ADR-0050`): `provider_payment` is added; `PRV-51` owns the pay-first rule.*
 
 ### List offers
 
@@ -220,6 +224,59 @@ details carry the transaction identifier. *Amended 2026-10-08 (`ADR-0035`): afte
 is an instance of `OPS-11`'s "the operation's mutating request was accepted by the provider",
 with `details.accepted` from `PRV-5`.*
 
+**PRV-51** **Added 2026-12-13 (`ADR-0050`) — a pay-first ordering channel.** A channel is
+*pay-first* where the provider accepts an order unpaid, issues an invoice for it, and provisions
+only once that invoice is paid. The driver declares it as that channel's `provider_payment:
+pay_first` in `ordering_channels` (`PRV-44`); every other channel declares `invoiced_later`. On a
+pay-first channel the create MUST follow these steps in order, recording each outcome on the
+operation before the next step begins:
+
+1. **Order.** Step 9's order request is the unpaid order, and `PRV-5`'s `details.accepted` refers
+   to it. An accepted unpaid order has bought nothing: it licenses no customer debit. A channel with
+   no verified correlator declares `correlator: none`, and an ambiguous order resolves under
+   `PRV-33`.
+2. **Renewal off, read back.** Before any invoice is requested, the driver MUST turn off every
+   automatic renewal or charge the provider offers for the order and read the provider's record
+   back. A reading that does not show it off fails the create before any invoice is requested. The
+   provider account MUST hold no saved payment method.
+3. **One invoice.** The driver requests one invoice and MUST NOT repeat a request whose reply was
+   lost. It records the invoice's payment hash, amount, currency, network and expiry, decoded from
+   the invoice itself, and refuses an invoice whose amount exceeds the price `OPS-43`'s claim
+   re-check dispatched or whose network the deployment does not configure.
+4. **Payment is outside the deployment.** No code path in the deployment may pay the invoice. A
+   payer the operator runs outside the deployment, holding its own balance and no credential the
+   deployment holds, pays a recorded, unexpired invoice whose renewal reading is recorded, and only
+   on an authorization made outside the engine. The deployment applies no cap or approval of its
+   own to that payment; the payer's balance and the authorization are the bound. The payment and
+   its routing fee are the operator's provider cost, never paid from the float.
+5. **Paid.** The create treats the invoice as paid only on the provider's record showing it paid;
+   the payer's report alone does not.
+6. **Replacement.** Before a replacement invoice is requested for the same order, the earlier one
+   MUST be shown unable to settle: a provider read made after its decoded expiry shows it unpaid
+   and expired or cancelled, and the payer's record shows no payment to its hash pending or
+   succeeded. Until both hold the create is not settled `failed`.
+7. **Paid but unavailable.** Where the provider's record shows the invoice paid and no machine is
+   delivered, the create MUST NOT be paid again; it takes `needs_reconciliation` and resolves
+   observed if the machine is delivered, otherwise absent or abandoned with the amount paid as an
+   operator deficiency (`LDG-39`). A provider action that delivers the machine without a new
+   payment MAY be used.
+
+**Customer settlement.** Only a create whose invoice the provider's record shows paid, and whose
+machine settle-time verification finds delivered, settles with `LDG-39`'s debit. An unpaid order
+whose invoice step 6 shows unable to settle settles `failed` with the commitment released in full;
+the driver deletes that order where the provider's API can. Any other unresolved outcome is
+ambiguous.
+
+**Entitlement end.** A pay-first machine's paid period ends at the expiry the provider records for
+it, and with renewal off nothing more is charged for it. The offer's `billing_unit.seconds` is that
+paid period, since `PRV-44` defines the unit as "the provider's smallest charged span of machine
+time". The driver reports the expiry as the effective cancellation date of `PRV-13`'s scheduled
+cancellation, and a deleted machine is recorded gone only on a read showing it absent. Extending a
+paid period is a new payment under steps 2 to 6.
+
+**Credit on delete.** Unused paid time a provider returns as account credit is not a refund. It
+MUST NOT reduce a recorded provider cost, credit a tenant, or be spent by the deployment.
+
 ### Get machine
 
 **Input** — `external_id`.
@@ -262,6 +319,10 @@ A driver in the second category MUST surface the effective cancellation date in 
 result, because "deleted" does not mean "billing stopped" there. A driver in the third
 category MUST NOT declare `delete_machine`; modelling a contract termination as a synchronous
 API call is a business error, not a missing feature.
+
+*Amended 2026-12-13 (`ADR-0050`): a pay-first machine's paid expiry is its effective cancellation
+date in the second shape, and a provider that queues a delete has not completed it until a read
+shows the machine absent; `PRV-51` owns both, and its credit-on-delete rule.*
 
 **Amended 2026-10-11 (`ADR-0037`, Q22).** After an accepted cancellation returns an effective
 date, the driver MUST read that machine once on its known provider account and external identity.
@@ -625,6 +686,9 @@ cancellation bound in both the descriptor and the offer is an unsellable offer. 
 not sellable under `PRV-13b` or `PRV-31`". This does not move a provider failure or a term
 learned after ordering into admission. *Amended 2026-10-09 (`ADR-0039`, Q12).*
 *Amended 2026-10-12 (`ADR-0037`, Q25): the v1 sale bound is provider-local today.*
+*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the whole paid period is charged at the
+one payment `PRV-51` allows for it and nothing after, so a cancellation can follow the payment at
+once and the declared bound is provider-local today; the paid period is the billing unit.*
 
 **PRV-13c** **A deployment MUST NOT encode any provider's current commercial terms as
 constants.** Minimum term, notice period, cancellation immediacy, billing granularity,
