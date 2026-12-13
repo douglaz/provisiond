@@ -68,6 +68,21 @@ private key in a result, an error, a log or a persisted record; handing a rescue
 engine in-process (`DOM-11`) is not exposure. Where it captures a provider response into an
 error, it MUST redact first (`DOM-18`).
 
+**PRV-52** **Added 2026-12-13 (`ADR-0051`) — a provider may create the caller's own account
+record on first contact.** Some providers create an account record for a credential the first
+time they receive an authenticated request from it, whatever that request is. Where that creation
+is idempotent (every later request from the credential leaves the record as it was) and creates or
+changes nothing else (no order, machine, payment, invoice, attachment, key, or any other account or
+tenant), and where the first-contact request below has no effect at the provider but that
+creation, neither the creation nor that request counts as a side effect, a mutation or a provider
+mutation under any requirement of this set, including `PRV-12`, `PRV-45`, `PRV-50`, `OPS-28` and
+`OPS-43`'s claim checks. A request with any other effect gets no exemption. The driver may send
+that request at whatever point in the call sequence its first other request on the credential
+would be sent. A driver for such a provider MUST make that first contact itself, as a
+request of its own, before its first other request on that credential in each process, and MUST
+NOT leave it to a read or an order; repeating it is harmless because the creation is idempotent. A failure of that request is the failure of the operation that needed it, mapped
+under `PRV-5` with `details.accepted: false`. Every other effect of a read stays forbidden.
+
 ## Operations
 
 ### Describe capabilities
@@ -306,6 +321,9 @@ throttling, authentication rejection, a network error or deadline expiry, MUST r
 from provider-mapped absence of the known machine on the known provider account. A generic HTTP
 error or a response for another identity is not evidence that this machine is gone.
 *Amended 2026-10-11 (`ADR-0037`, Q22).*
+*Amended 2026-12-13 (`ADR-0051`): a provider's creation of the caller's own account record on
+first contact is not a side effect of this read; `PRV-52` owns the exception and has the driver
+make that contact before any read.*
 
 *`PRV-28` — adoption as get-machine plus a local row — is withdrawn with adopt (`ADR-0020`). What
 it said about attachment survives here because it is about resolution, not adoption:*
