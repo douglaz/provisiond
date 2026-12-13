@@ -256,7 +256,8 @@ operation before the next step begins:
    the payer's report alone does not.
 6. **No second invoice.** The engine never requests a second invoice for an order. After step 1's
    acceptance every failure, refusal, lost reply or unpaid expiry is ambiguous under `OPS-11` and
-   takes `needs_reconciliation`; nothing after acceptance settles `failed`. A create whose invoices
+   takes `needs_reconciliation`; no such failure is classified `failed`, and the create reaches
+   `failed` only through resolution `absent` or `abandoned` (`OPS-3`). A create whose invoices
    the provider's record does not show paid is resolved `absent` (`OPS-31`) only once every invoice
    the provider's record lists for the order is shown unable to settle: a provider read made after
    the latest expiry any of them carries shows each unpaid and expired or cancelled, and the
@@ -270,8 +271,10 @@ operation before the next step begins:
    operator deficiency (`LDG-39`). A provider action that delivers the machine without a new
    payment MAY be used.
 
-**Customer settlement.** A create posts `LDG-39`'s customer debit, at settlement or at resolution
-`observed`, only where the provider's record shows its invoice paid and the machine is delivered.
+**Customer settlement.** A create resolves `observed`, by `OPS-27`'s automatic resolution or by
+`OPS-31`'s operator verb, only where the provider's record shows its invoice paid and the machine
+delivered; until then a machine read for the order resolves nothing. A create posts `LDG-39`'s
+customer debit, at settlement or at resolution `observed`, only on that same evidence.
 A create resolved `absent` under step 6 is released in full. Every other outcome after acceptance
 is ambiguous until resolved.
 
