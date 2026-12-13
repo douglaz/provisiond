@@ -1278,6 +1278,13 @@ with the existing release and deficiency paths below and no new debit from avail
 | Resolved *absent* | **Released in full**; no fee was incurred at the provider — **except where the provider's own transaction shows the order landed and a fee was charged for a machine that is nonetheless gone** (`OPS-27`'s direct read past the visibility window), in which case the fee is an **operator deficiency** (`LDG-66`, cause `unrecoverable_setup_fee`) and the customer is not charged (*row added 2026-09-05*) — *and the prepaid unit the same, on its own evidence, as its own record, cause `unrecoverable_first_unit` (`ADR-0033`)* |
 | Resolved *abandoned* (`OPS-31`) | **Never debited to the customer.** The commitment is closed and released in full (`LDG-32`), the parked obligations are cleared, and the fee becomes an **operator deficiency** (`LDG-66`, `LDG-67`) — *the prepaid unit its own, cause `unrecoverable_first_unit` (`ADR-0033`)* — the operator gave up establishing whether the order landed, and charging a customer for an outcome nobody established is not defensible |
 
+*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel (`PRV-51`) the first row and the
+resolved-observed row debit only where the provider's record shows the invoice paid as well as the
+machine delivered; a create resolved absent under `PRV-51`'s step 6 takes the resolved-absent row's
+full release, no fee having been incurred; and a paid order
+whose machine is never delivered is the absent row's exception, with the amount paid as the
+operator deficiency and the customer not charged.*
+
 *Amended 2026-10-04 (`pv-gip.39`, J2; ownership consolidated for U2):* setup-fee — and, since
 2026-10-08, first-unit — deficiency `provider_account` production and durable account attribution
 follow `STO-37`.
@@ -1836,6 +1843,9 @@ why the seed reads that copy and neither the live offer nor this record.
 latest attempt's fee" — a second representation of a figure the entries already held, and the same
 shape `LDG-73` was withdrawn for. They are gone; nothing needed a scalar that a read of the latest
 entry does not answer.*
+*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the parked amounts are the customer's
+side only. The operator's payment of the provider's invoice is never parked here or posted as an
+entry; it is recorded in the payer's record outside the deployment (`PRV-51`).*
 
 Each parked obligation — the fee's and the unit's — is settled **on every resolution**, and on
 resolved-observed the settlement MUST

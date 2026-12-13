@@ -237,6 +237,10 @@ system out of. What must stay away from the credential-holding side is the mater
 **receive or move money** — which is precisely `SEC-48`'s boundary, stated here in dependency terms:
 `engine` reaches the money through `ledger`, and `ledger` holds no rail credential either.*
 
+*Amended 2026-12-13 (`ADR-0050`): a provider's invoice for a pay-first order is not rail material
+in this sense. It is derived from none of the deployment's credentials and cannot receive money for
+it, so `engine` may record it; nothing in the deployment may pay it (`PRV-51`).*
+
 **OVR-10c** **Provider credentials MUST be read from the environment exactly once, at startup, by
 the credential-owning module — and then removed from the process environment.** `OVR-7` puts
 secrets in the environment to keep them out of configuration files, but an environment variable
