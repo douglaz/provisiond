@@ -4938,3 +4938,16 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       record shows the invoice paid and the machine delivered; that the settled machine is
       `cancellation_scheduled` at its paid expiry and its meter stops there; and that credit
       returned on delete reduces no recorded cost and credits no tenant. (`PRV-51`, `LDG-39`)
+
+## First-contact account record (`ADR-0051`, added 2026-12-13)
+
+- [ ] **CNF-376** — **A first-contact account record is the driver's own request and creates
+      nothing else.** Only for a driver whose provider creates the caller's account record on first
+      contact. Against the provider's software with a credential it has never seen, start the
+      process and have the engine read a machine: assert the driver's first request on that
+      credential is its own first-contact request, not the read, and that afterwards the provider
+      holds exactly one new account record and no new or changed order, machine, payment, invoice,
+      attachment, key or other account. Restart the process and repeat: assert the provider's
+      records are unchanged. Make the first-contact request fail and assert the operation that
+      needed it fails with `details.accepted: false` and sends no other request. (`PRV-52`,
+      `PRV-12`)
