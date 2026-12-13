@@ -36,8 +36,12 @@ Four things in the set do not fit that shape as written:
   invoice on an authorization made outside the engine. The deployment holds no credential that can
   make it pay and applies no cap of its own: the payer's balance and the operator's approval bound
   the spend.
-- A replacement invoice is requested only after the earlier one is shown unable to settle, on the
-  provider's record and on the payer's.
+- The engine never requests a second invoice. After the order is accepted every failure is
+  ambiguous, and an unpaid create is resolved absent only once every invoice issued for the order
+  is shown unable to settle, on the provider's record and on the payer's. A new invoice comes only
+  from a new create.
+- The machine is recorded with its paid expiry as a scheduled cancellation, so the customer's meter
+  stops at the end of the paid period.
 - A paid order with no machine is never paid again and never charged to a customer; the amount
   paid is an operator deficiency under `LDG-39`'s existing causes.
 - Only a create whose invoice the provider's record shows paid, and whose machine settle-time
@@ -55,6 +59,9 @@ Four things in the set do not fit that shape as written:
   a debit at that point charges a customer for an outcome that has not happened.
 - **Request a fresh invoice whenever one expires or its reply is lost.** Rejected: an invoice that
   is still payable, or a payment still in flight, can settle beside the new one.
+- **Settle a create `failed` once its unpaid invoice is shown unable to settle.** Rejected: the
+  order was accepted, and `OPS-11` keeps every accepted create out of `failed`; resolution
+  `absent` reaches the same release without that exception.
 - **Count returned credit as a refund.** Rejected: credit at one provider pays no customer and no
   other cost, and counting it would understate what the operator spent.
 

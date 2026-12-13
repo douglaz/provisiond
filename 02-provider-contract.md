@@ -237,12 +237,15 @@ operation before the next step begins:
    `PRV-33`.
 2. **Renewal off, read back.** Before any invoice is requested, the driver MUST turn off every
    automatic renewal or charge the provider offers for the order and read the provider's record
-   back. A reading that does not show it off fails the create before any invoice is requested. The
-   provider account MUST hold no saved payment method.
+   back. Where the reading does not show it off, no invoice is requested. The provider account MUST
+   hold no saved payment method.
 3. **One invoice.** The driver requests one invoice and MUST NOT repeat a request whose reply was
    lost. It records the invoice's payment hash, amount, currency, network and expiry, decoded from
-   the invoice itself, and refuses an invoice whose amount exceeds the price `OPS-43`'s claim
-   re-check dispatched or whose network the deployment does not configure.
+   the invoice itself. It refuses an invoice whose currency is not the offer's price currency, whose
+   network the deployment does not configure, or whose amount exceeds the offer's provider-native
+   price for one paid period plus its setup fee as `OPS-43`'s claim re-check last accepted them,
+   with no margin, runway or wind-down added. A refused invoice is recorded as refused, and step 4
+   never pays it.
 4. **Payment is outside the deployment.** No code path in the deployment may pay the invoice. A
    payer the operator runs outside the deployment, holding its own balance and no credential the
    deployment holds, pays a recorded, unexpired invoice whose renewal reading is recorded, and only
@@ -251,28 +254,35 @@ operation before the next step begins:
    its routing fee are the operator's provider cost, never paid from the float.
 5. **Paid.** The create treats the invoice as paid only on the provider's record showing it paid;
    the payer's report alone does not.
-6. **Replacement.** Before a replacement invoice is requested for the same order, the earlier one
-   MUST be shown unable to settle: a provider read made after its decoded expiry shows it unpaid
-   and expired or cancelled, and the payer's record shows no payment to its hash pending or
-   succeeded. Until both hold the create is not settled `failed`.
+6. **No second invoice.** The engine never requests a second invoice for an order. After step 1's
+   acceptance every failure, refusal, lost reply or unpaid expiry is ambiguous under `OPS-11` and
+   takes `needs_reconciliation`; nothing after acceptance settles `failed`. A create whose invoices
+   the provider's record does not show paid is resolved `absent` (`OPS-31`) only once every invoice
+   the provider's record lists for the order is shown unable to settle: a provider read made after
+   the latest expiry any of them carries shows each unpaid and expired or cancelled, and the
+   payer's record shows no payment to any of their hashes pending or succeeded. Here `absent` means
+   the unpaid order bought nothing and no machine can come from it; the operator deletes the unpaid
+   order where the provider's API can. A new invoice for the same purchase comes only from a new
+   create after that resolution.
 7. **Paid but unavailable.** Where the provider's record shows the invoice paid and no machine is
    delivered, the create MUST NOT be paid again; it takes `needs_reconciliation` and resolves
    observed if the machine is delivered, otherwise absent or abandoned with the amount paid as an
    operator deficiency (`LDG-39`). A provider action that delivers the machine without a new
    payment MAY be used.
 
-**Customer settlement.** Only a create whose invoice the provider's record shows paid, and whose
-machine settle-time verification finds delivered, settles with `LDG-39`'s debit. An unpaid order
-whose invoice step 6 shows unable to settle settles `failed` with the commitment released in full;
-the driver deletes that order where the provider's API can. Any other unresolved outcome is
-ambiguous.
+**Customer settlement.** A create posts `LDG-39`'s customer debit, at settlement or at resolution
+`observed`, only where the provider's record shows its invoice paid and the machine is delivered.
+A create resolved `absent` under step 6 is released in full. Every other outcome after acceptance
+is ambiguous until resolved.
 
 **Entitlement end.** A pay-first machine's paid period ends at the expiry the provider records for
 it, and with renewal off nothing more is charged for it. The offer's `billing_unit.seconds` is that
 paid period, since `PRV-44` defines the unit as "the provider's smallest charged span of machine
-time". The driver reports the expiry as the effective cancellation date of `PRV-13`'s scheduled
-cancellation, and a deleted machine is recorded gone only on a read showing it absent. Extending a
-paid period is a new payment under steps 2 to 6.
+time". When the create settles, or resolves `observed`, the machine is recorded
+`cancellation_scheduled` with the paid expiry as its `effective_cancellation_date`, as an accepted
+dated cancellation records it (`PRV-13`), so the customer's meter stops there (`LDG-38`). A deleted
+machine is recorded gone only on a read showing it absent. Extending a paid period is not specified
+here (`ADR-0050`).
 
 **Credit on delete.** Unused paid time a provider returns as account credit is not a refund. It
 MUST NOT reduce a recorded provider cost, credit a tenant, or be spent by the deployment.
@@ -687,8 +697,10 @@ not sellable under `PRV-13b` or `PRV-31`". This does not move a provider failure
 learned after ordering into admission. *Amended 2026-10-09 (`ADR-0039`, Q12).*
 *Amended 2026-10-12 (`ADR-0037`, Q25): the v1 sale bound is provider-local today.*
 *Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the whole paid period is charged at the
-one payment `PRV-51` allows for it and nothing after, so a cancellation can follow the payment at
-once and the declared bound is provider-local today; the paid period is the billing unit.*
+one payment `PRV-51` allows for it and nothing after, and the paid period is the billing unit. The
+bound is declared as for any offer; where the provider permits deleting a paid machine at once, as
+the trial in `docs/research/pay-first-trial-2026-12-13.md` observed for one offer, it is
+provider-local today.*
 
 **PRV-13c** **A deployment MUST NOT encode any provider's current commercial terms as
 constants.** Minimum term, notice period, cancellation immediacy, billing granularity,

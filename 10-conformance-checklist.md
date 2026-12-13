@@ -4923,14 +4923,18 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       when paid and delivered.** Only for a deployment with a channel declaring
       `provider_payment: pay_first`. Against a provider fixture or a local copy of the provider's
       software on a test network: assert no invoice is requested before renewal is read back off,
-      and a reading showing it on fails the create with no invoice; assert no code path in the
-      deployment can pay the recorded invoice and the payment is made by a payer outside it; assert
-      an invoice above `OPS-43`'s dispatched price is refused. Drop the invoice request's reply and
-      assert it is not repeated and no replacement is requested until a provider read after the
-      decoded expiry and the payer's record both show the first unable to settle. Restart the engine
-      between a recorded invoice and its payment and assert the payment is accounted for before any
-      replacement. Make the provider mark an invoice paid and deliver no machine: assert no second
-      payment, `needs_reconciliation`, no customer debit, and the amount paid as an operator
-      deficiency on resolution. Assert a customer is debited only after the provider's record
-      shows the invoice paid and verification finds the machine delivered, and that credit
+      and a reading showing it on leaves the create `needs_reconciliation` with no invoice; assert
+      no code path in the deployment can pay the recorded invoice and the payment is made by a
+      payer outside it; assert an invoice in another currency, or above the offer's provider-native
+      price for one paid period plus its setup fee, is recorded as refused and never paid. Drop the
+      invoice request's reply and assert it is not repeated, the create takes
+      `needs_reconciliation`, and resolution `absent` is refused until a provider read after the
+      latest expiry of every invoice listed for the order and the payer's record both show them
+      unable to settle. Restart the engine between a recorded invoice and its payment and assert
+      the payment is accounted for before the create is resolved. Make the provider mark an
+      invoice paid and deliver no machine: assert no second payment, `needs_reconciliation`, no
+      customer debit, and the amount paid as an operator deficiency on resolution. Assert a
+      customer is debited, at settlement or resolution `observed`, only after the provider's
+      record shows the invoice paid and the machine delivered; that the settled machine is
+      `cancellation_scheduled` at its paid expiry and its meter stops there; and that credit
       returned on delete reduces no recorded cost and credits no tenant. (`PRV-51`, `LDG-39`)

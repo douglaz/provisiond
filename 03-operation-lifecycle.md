@@ -256,9 +256,9 @@ failure classification. Asynchronous surface: `API-7`; result bodies: `WIR-10`.
 
 *Amended 2026-10-23 (`pv-9j6`; panel r64b; owner decision “Yes, settle failed (Recommended)”; `ADR-0046`): made the last row read the write-started marker for recorded failures below goal-state success and except known-accepted mutations, with ambiguity in the fallback branch.*
 
-*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel a failure after an invoice is recorded is
-ambiguous until `PRV-51`'s step 6 shows that invoice unable to settle, and a failure after the
-provider's record shows it paid is always ambiguous; `PRV-51` owns which outcomes settle `failed`.*
+*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the accepted request is the unpaid order
+(`PRV-51`), so every later failure, refusal or unpaid expiry is ambiguous under the create row as
+it stands; `PRV-51`'s step 6 says when such a create may be resolved `absent`.*
 
 **The table MUST be total, and seven kinds added later were missing.** `insufficient_balance`,
 `not_activated`, `halted`, `gone`, `suspended`, — added 2026-09-02 — `ceiling_exceeded`
@@ -957,8 +957,8 @@ on the error and the operation view.*
 
 *Amended 2026-10-22 (`pv-009`; panel r62, `docs/research/panels-2026-10/r62/`): applied the reviewed claim-time capability gate and refusal checks.*
 
-*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the price this re-check dispatches is also
-the most a recorded invoice may ask; `PRV-51`'s step 3 refuses an invoice above it.*
+*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the provider-native prices this re-check
+last accepted also cap the invoice `PRV-51`'s step 3 may record as payable.*
 
 **OPS-28** Automatic resolution MUST be restricted to searching and MUST NOT mutate. Discovering
 that nothing exists does not authorize creating it; that is a new decision by the caller, and a
@@ -2071,8 +2071,9 @@ transaction is acknowledged"), an install's destructive phase after one marker, 
 `PRV-9`/`PRV-18` temporary-key deletion, `OPS-32` after its read. Nor does it fence two writable
 copies of the database; its guarantee covers one writable database history.
 *Amended 2026-12-13 (`ADR-0050`): nor does it fence a pay-first payment, which is made outside the
-deployment; after a restart between a recorded invoice and its payment, `PRV-51`'s steps 5 and 6
-account for that invoice before any replacement.*
+deployment; after a restart between a recorded invoice and its payment, the create is
+`needs_reconciliation` and `PRV-51`'s steps 5 and 6 account for that invoice before any new create
+can order again.*
 
 **OPS-51** A refresh pass MUST read every account declaring `list_offers` at least once per stated offer-listing refresh interval, except while that credential is subject to the authentication stop. `PRV-41` says “A driver MUST therefore treat an `authentication` failure as terminal for that credential, MUST NOT re-attempt it on a schedule, and MUST surface it for an operator (`OPS-26`).”
 
