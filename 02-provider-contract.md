@@ -70,11 +70,13 @@ error, it MUST redact first (`DOM-18`).
 
 **PRV-52** **Added 2026-12-13 (`ADR-0051`) — a provider may create the caller's own account
 record on first contact.** Some providers create an account record for a credential the first
-time they receive an authenticated request from it, whatever that request is. That creation is
-not a side effect under `PRV-12`, `PRV-45` or `PRV-50`, and not a mutation under `OPS-28`, only
-where it is idempotent (every later request from the credential leaves the record as it was) and
-creates or changes nothing else: no order, machine, payment, invoice, attachment, key, or any
-other account or tenant. A driver for such a provider MUST make that first contact itself, as a
+time they receive an authenticated request from it, whatever that request is. Where that creation
+is idempotent (every later request from the credential leaves the record as it was) and creates or
+changes nothing else (no order, machine, payment, invoice, attachment, key, or any other account or
+tenant), neither the creation nor the first-contact request below counts as a side effect, a
+mutation or a provider mutation under any requirement of this set, including `PRV-12`, `PRV-45`,
+`PRV-50`, `OPS-28` and `OPS-43`'s claim checks, and the driver may send that request wherever its
+first other request on the credential would go. A driver for such a provider MUST make that first contact itself, as a
 request of its own, before its first other request on that credential in each process, and MUST
 NOT leave it to a read or an order; repeating it is harmless because the creation is idempotent. A failure of that request is the failure of the operation that needed it, mapped
 under `PRV-5` with `details.accepted: false`. Every other effect of a read stays forbidden.
