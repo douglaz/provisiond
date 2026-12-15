@@ -481,8 +481,47 @@ outside this option.
   unresolved. A suspended authorization requires fresh approval before use.
 
 The wallet bounds gross provider payments and routing fees even if provisiond orders
-incorrectly. Conditions 1, 2, 4 and 5 and the gate below still apply, including single-order
-discipline, credential protection, cleanup and crash, restart and failover recovery.
+incorrectly. Conditions 1, 2, 4 and 5 and the gate below still apply.
+
+**Small-cap wallet profile** (proposed 2026-12-15, `ADR-0052`). The operator MAY select this
+profile for the dedicated hosted LNVPS wallet option, with one small VPS, no attached volume,
+no customers or customer money, and only disposable guest data and valueless tenant funding.
+Once a machine is allocated, the operator
+MUST approve no further create, including after that machine is gone. The fixed BTC cap MUST
+be no more than twice the first intended order's all-in worst case, including its authorized
+routing fee. Demonstrate these safeguards before the first deployment call.
+
+- **Wallet bound and payer isolation.** Demonstrate the wallet option above, including the dated
+  hosted evidence, exclusive funding, isolation of wallet credentials and separate invoice
+  approval. Demonstrate `LDG-4`'s fixed
+  BTC conversion, "`1/1000` with zero conversion haircut and the ordinary `LDG-28` rounding",
+  for pricing, actual provider cost and recovery (`CNF-375`, `pv-7zgx`).
+- **Stop lever.** Use the exact pilot configuration against a provider fixture. `DOM-16` requires
+  that "the descriptor (`PRV-44`) of an account whose flag is false does not declare that capability".
+  After restart with `allow_orders` false, demonstrate `CNF-55`'s "refuses it at `OPS-43`'s step 3"
+  and `CNF-374`'s separate case for a create already claimed.
+- **Cleanup.** Rehearse condition 5's independent inventory and release for the machine and
+  surviving billable attachments. `PRV-49` requires "complete automatic discovery and cleanup
+  for that path" where a sold path can leave a billable attachment (`CNF-354`).
+- **Provider credential protection.** Keep the controls that protect the provider credential.
+  Its authority can reach the provider even when the deployment has stopped. Establish that
+  misuse of that authority cannot bypass exclusive prepayment or prevent the operator from
+  withdrawing deployment access, reading the provider's records and releasing resources.
+  Obtain written evidence of provider-account linkage and
+  apply condition 1's written acceptance where it applies. Any control needed to prevent a
+  loss at a linked provider account stays required.
+- **Safe stop and recovery.** Rehearse recovery and cancellation on separate hosts. On loss of the
+  designated standby or unverifiable safe writes, stop new admission, suspend unsubmitted
+  payments and stop every process that could still mutate the provider. Keep synchronous writes,
+  fencing and ordinary restart safety (`CNF-56`, `CNF-294`, `CNF-296`). Keep independent order,
+  invoice, payment and cleanup evidence outside the deployment. Restart with `allow_orders`
+  false only once safe writes are verified on intact authoritative history with a verified
+  standby. Reconcile outstanding work and payments from independent evidence before resuming.
+  If continuation needs promotion or replacement of authoritative history, bar both old and
+  replacement processes from provider mutations and end through independent reconciliation
+  and cleanup.
+- **Admission record and review.** Demonstrate `CNF-374` last, with the record and independent
+  reviewer below.
 
 The distribution of tenants across provider accounts (`SEC-43`, `API-57`), whose purpose is "so
 that an account-level termination takes a fraction of the customer base rather than all of it",
@@ -490,12 +529,16 @@ has no customer base to protect in the pilot. It does not apply from the pilot's
 pilot ends or its first customer, whichever comes first.
 
 **The pilot's gate.** Before the deployment's first call to the real provider account, every
-applicable item in `10-conformance-checklist.md` other than `CNF-374` is demonstrated except an
-item that the pilot's admission record shows waiting for exactly one of three reasons, and then `CNF-374` is
-demonstrated. An item scoped entirely to a different provider or channel is outside the
-configuration when the record establishes that provider or channel is absent. An item with
-both general and provider-specific assertions still applies to its general assertions and
-to the configured providers and channels.
+applicable item in `10-conformance-checklist.md` except `CNF-374` is demonstrated or accounted for
+under the reasons below. Then demonstrate `CNF-374`. Assertions specific to an absent provider
+or channel are outside the configuration once the record proves the absence. General assertions
+and those about configured providers and channels remain applicable.
+
+For the small-cap profile, an applicable item may have named assertions waiting under (a), (b),
+or (d). Give one reason for each omission, demonstrate the remaining assertions before the first
+call unless they qualify under (c), and keep the item open until all its assertions are demonstrated.
+For other pilots, (a) and (b) apply to whole items. In the list below, evaluate those reasons
+against only the named assertions when used for part of an item.
 
 - **(a) unreachable:** no path the item exercises is reachable in the pilot, and the record names
   what makes it so — a driver, rail or offer the deployment does not configure, or an operation
@@ -510,18 +553,28 @@ to the configured providers and channels.
   they are. Until then the pilot uses the item's own
   fall-back where the item states one, such as `CNF-180`'s "Failing that, the driver declares no
   correlator". `CNF-182`'s live test-mode assertion, if it waits, is demonstrated before the first
-  paid create.
+  paid create;
+- **(d) bounded loss, small-cap wallet profile only.** An assertion may wait if it protects only
+  valueless tenant funds, disposable data, or continued operation on replaced history after a
+  safe stop. Record the property, its worst loss and the demonstrated controls that contain it.
+  A wrong test balance or lost history MUST NOT confer authority to order or pay. Loss of
+  authoritative history uses the independent end procedure above.
 
-No item that bounds the pilot's provider spend, the cleanup of its machine and of every billable
-attachment that can survive it (`PRV-49`, `CNF-354`), the protection of the provider credential,
-or recovery from a crash, a restart or a failover waits under reason (a) or (b).
+Outside the small-cap profile, no item that bounds provider spend, machine or attachment cleanup,
+provider credential protection or crash, restart or failover recovery waits under (a) or (b).
+For the small-cap profile, demonstrate the safeguards above and every assertion they depend on
+before the first call, including the fault cases. A deferral MUST NOT leave liability outside
+prepayment or a resource the operator cannot identify and release. Reason (c) remains available
+for other assertions that genuinely need the live provider.
 
 **Admission record.** The record MUST identify the configuration and dedicated provider
-account, each waiting item and its reason, the cap and its evidence, and the first intended
+account, each waiting item or assertion and its reason, the cap and its evidence, and the first intended
 order's worst case. It MUST name the provider records to read, their schedule, the operator's
 stop procedure and the evidence of its rehearsal. The LNVPS record also carries the wallet
 funding and fee envelope, the dated evidence resolving the hosted assumptions, and how the
-operator will verify the invoice and reconcile it with the payer's record. For each approved
+operator will verify the invoice and reconcile it with the payer's record. If selecting the
+small-cap wallet profile, it also records the offer and cap calculation, the required-first
+evidence and the basis for each item waiting under (d). For each approved
 order the operator appends its worst case with the evidence at approval. Someone other than
 the author MUST record their review before the pilot starts and again before it resumes
 after any change to its configuration.

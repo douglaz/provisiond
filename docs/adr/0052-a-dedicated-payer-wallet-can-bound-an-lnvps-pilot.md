@@ -42,3 +42,26 @@ need their own evidence.
 The admission rule supplies a paper route for the stated LNVPS profile. The public reads
 did not establish the hosted offer or every assumption required to take it. Items conditional
 on a configuration still belong in that configuration's admission record.
+
+## Proposed small-cap amendment (2026-12-15)
+
+The owner chose “A: small-cap pilot rule (Recommended)” as a paper amendment for review.
+Acceptance of the rule, the cap, provider-account use, funding and individual payments, and the
+pilot's go-ahead are separate decisions.
+
+`ADR-0049` gives the rationale for a single exposure-based admission rule. `OVR-20` owns the
+small-cap profile and its reasons for deferral. The admission record names the assertion when
+only part of an item can wait. `CNF-374` exercises the record and its safeguards.
+
+Test-funds accounting errors can change a valueless balance or end the machine's paid use early.
+The loss is bounded because order and payment approvals and cleanup use independent evidence.
+
+A copied provider credential can place unpaid orders and delete the machine after the deployment
+stops. Authority to change settings or remove operator access could also break the funding and
+cleanup premises. Keeping credential protection and proving what the credential can do are both
+necessary to establish the bound.
+
+Resuming on replaced history can give stale orders or payments fresh authority. Ending through
+independent cleanup makes service continuation optional while preserving the stop on lost
+standby or unverifiable safe writes. The separate-host rehearsal shows whether the operator can
+end with every provider resource and payment accounted for.
