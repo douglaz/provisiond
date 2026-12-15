@@ -5,21 +5,15 @@ reviewed before implementation.
 
 **Amendment (2026-12-15).** The local pay-first journeys use a 31-day declaration for one calendar
 month and the provider's actual paid expiry for entitlement. A duration fixed before the order
-can cover February and a 31-day month without moving an actual expiry. `PRV-51` owns the
-declaration and the payer handoff. The restricted record belongs to `STO-61`.
-
-For settlement, retain when the machine was first observed delivered. A machine can appear in
-the provider's inventory after its paid period has ended. The pre-expiry delivery requirement
-in `PRV-51` keeps that late discovery from becoming a customer debit.
+can cover February and a 31-day month without moving an actual expiry. See `PRV-51` for the
+declaration, payer handoff, customer settlement and credit auto-apply. The restricted record
+belongs to `STO-61`.
 
 BTC pricing uses the fixed unit conversion in `LDG-4`. Market observations measure an
 exchange between currencies and add no information to a conversion within BTC.
 
-A provider can apply previously returned credit during an invoice request. The renewal read
-alone cannot guard that separate setting, and a read of credit auto-apply cannot lock it. For
-that reason the operator controls the settings through the request and the driver brings any
-contrary evidence into reconciliation. The exact stopped-in-grace state and commitment release
-belong to `DOM-19` and `LDG-32`. The operator's late-payment exposure is accounted for under
+The exact stopped-in-grace state and commitment release belong to `DOM-19` and `LDG-32`.
+The operator's late-payment exposure is accounted for under
 `LDG-39` and `LDG-75`. An entire UTC month's accrual would disappear if a single-machine invoice
 were recorded as covering that month.
 

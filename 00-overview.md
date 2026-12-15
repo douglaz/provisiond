@@ -437,7 +437,7 @@ again and is recorded. A create already claimed is not stopped by either step an
 its order, before or after the restart; it counts under conditions 2 and 3 until its outcome is
 resolved, and the pilot does not resume while it is unresolved.
 
-**LNVPS pilot with a dedicated payer wallet** (amended 2026-12-15, `ADR-0052`). One dedicated
+**LNVPS pilot with a dedicated payer wallet** (proposed 2026-12-15, `ADR-0052`). One dedicated
 hosted LNVPS provider account MAY use this option for condition 3. Its pay-first channel
 is limited to standard one-month, BTC-priced VPS offers with zero setup fee, no billable extras,
 and confirmed traffic and cancellation terms. Renewal, upgrades and credit-funded orders are

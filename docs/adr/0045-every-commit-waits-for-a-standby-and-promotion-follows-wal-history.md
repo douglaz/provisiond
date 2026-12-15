@@ -39,7 +39,7 @@ restart the engine. This is LOCK-A in the [r63f record](../research/panels-2026-
 The original amendment to `ADR-0022` excluded the entire standby wait from the retry budget.
 On 2026-12-15 the owner selected “Amend the spec (Recommended)” on whether unsampled standby wait
 may count against the retry budget. `OPS-49` now says "Standby wait the observer could not sample
-MAY count against the bound." In the observer-loss drill, observation returned for later attempts.
+MAY count against the bound." The conformance drill is `CNF-294`.
 An observation gap followed by a lost reply can spend the remaining retry budget and cause one
 alarmed exit on the affected attempt, with no extra provider purchase or money posting.
 This ADR amends `ADR-0042` by deleting

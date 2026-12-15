@@ -4919,8 +4919,10 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       `unsupported` naming that provider account and the ordering capability, and does not reach
       the provider. Separately, with `allow_orders` true, admit an approved paid create and, while
       it is queued and unclaimed, restart with only `allow_orders` changed to false: assert it is
-      refused at `OPS-43`'s claim with no provider request from that create. For condition 3's reserve calculation,
-      assert the example's worst case plus reserve fits the cap, then simulate
+      refused at `OPS-43`'s claim with no provider request from that create.
+
+      Run the following cases only for a pilot using condition 3's billing-period reserve.
+      Assert the example's worst case plus reserve fits the cap, then simulate
       an order whose worst case plus reserve exceeds the cap and assert the operator withholds
       approval and sends no order. Separately, simulate late allocation and late attachment
       release so a required read puts the recomputed worst case plus reserve over cap. Assert the
