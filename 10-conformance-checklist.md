@@ -2046,12 +2046,13 @@ rather than acquiring a default.
       assert the repeat finds the row still `running` and lands normally. Then hold the store
       unavailable past the stated store-retry bound (`OVR-19`) and assert the engine exits
       non-zero, logging loudly, never re-issuing the provider call (`OPS-12`); on restart `OPS-15`
-      classifies the row. During a sent COMMIT stall, assert observed synchronous standby wait is
-      excluded from retry accounting and the write checkout stays with the sent COMMIT. Interrupt
-      observation during a stall and lose the COMMIT reply. If the unobserved wait exhausts the
-      budget, assert one alarmed retry exit on that attempt, with at most one money posting and no
-      repeated provider call through restart. Assert observer loss is logged and observation resumes
-      on a checked session for later attempts. Then hold `LDG-35`'s primitive on a tenant past `lock_timeout` and
+      classifies the row. Stall a sent COMMIT, observe synchronous standby wait longer than the
+      retry bound and lose its reply. Keep chargeable time within the bound. Assert retry continues
+      and the checkout was retained until the reply was lost. Repeat with a gap in observation and
+      check the charge against the engine's attribution rule. Arrange chargeable
+      time beyond the bound and assert one alarmed retry exit on that attempt, with at most one
+      money posting and no repeated provider call through restart. Then hold `LDG-35`'s primitive
+      on a tenant past `lock_timeout` and
       assert the meter's write — a periodic component in the engine process — repeats as a whole
       transaction against the same bound rather than looping outside it.
       Then drop the reply to a *claim* and assert the engine exits rather than claiming again.
@@ -4890,7 +4891,7 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
 ## The constrained pilot (`ADR-0049`, added 2026-12-12)
 
 - [ ] **CNF-374** — **A pilot's admission record holds up before its first real call.** Only for a
-      deployment that runs `OVR-20`'s pilot, and demonstrated last before its first call to the
+      deployment that runs `OVR-20`'s pilot, and demonstrated last before the deployment's first call to the
       real provider account and again after any change to the pilot's configuration. Read the
       record against this checklist: every applicable item but this one is either demonstrated or
       listed as waiting with exactly one of `OVR-20`'s reasons. For items recorded as outside the
@@ -4918,7 +4919,7 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       `unsupported` naming that provider account and the ordering capability, and does not reach
       the provider. Separately, with `allow_orders` true, admit an approved paid create and, while
       it is queued and unclaimed, restart with only `allow_orders` changed to false: assert it is
-      refused at `OPS-43`'s claim with no provider request. For condition 3's reserve calculation,
+      refused at `OPS-43`'s claim with no provider request from that create. For condition 3's reserve calculation,
       assert the example's worst case plus reserve fits the cap, then simulate
       an order whose worst case plus reserve exceeds the cap and assert the operator withholds
       approval and sends no order. Separately, simulate late allocation and late attachment
@@ -4927,17 +4928,17 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       approvals, cancels or releases each resource as soon as possible, and requires provider
       confirmation of an empty account before ending.
 
-      For the LNVPS wallet option, check the evidence resolving each hosted assumption and rehearse
-      with a dedicated test wallet and provider fixture. Assert one 31-day-bounded month at the
-      highest approved all-in invoice price, plus the authorized routing fee, fits together
-      with gross spend and pending payments. Refuse a second outstanding create, an invoice
-      that exceeds the approved price, an invoice without a payable record and matching authorization,
-      and a payment that would exceed available wallet funds including its fee.
-      Exhaust the test wallet and exercise an unapproved order reaching the provider: it remains
-      unpaid and the deployment cannot spend. Simulate applied provider credit and an independent
-      funding path separately: each breaks admission and suspends payment authorization. Account
-      for a payment in flight and a claimed create after stopping new approvals, and prove the
-      stop and cleanup procedure retains both until the payer and provider records resolve them.
+      For the LNVPS wallet option, check the dated assumptions and rehearse with a dedicated test
+      wallet and provider fixture. Demonstrate approval and payment of an eligible recorded
+      invoice given sufficient funds, up to one month's all-in price and the authorized routing
+      fee. Assert the cumulative spend calculation includes pending payments. In separate funded
+      cases, refuse a second outstanding create, an over-price invoice, a missing payable record
+      and an unapproved invoice even when the order reaches the provider. For an approved
+      payable invoice with valid authorization, set remaining funds below the payment plus
+      routing fee and assert refusal. Test loss of admission for applied credit, another funding
+      source and a missed deadline for a required provider read.
+      Assert suspension of every unsubmitted authorization. Track an in-flight payment and
+      a previously claimed create until the corresponding payer and provider records settle them.
       (`OVR-20`, `DOM-16`, `PRV-51`)
 
 ## Pay-first ordering (`ADR-0050`, added 2026-12-13)

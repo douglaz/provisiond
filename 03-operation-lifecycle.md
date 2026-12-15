@@ -1989,12 +1989,10 @@ alarm is watching. A refused generation check (`OPS-50`) is not a store error an
 repeated. `OPS-50` says "A mismatch is not a store error (`OPS-49`) and is never repeated."
 The bound covers connection, execution, commit, read-back and backoff together. Accounting
 MUST exclude time observed waiting for the synchronous standby on that sent COMMIT.
-Standby wait the observer could not sample MAY count against the bound. If the observer is lost,
-the engine MUST log the loss and resume observation for later attempts through its checked
-connection path. The worst case attributable to the observation gap is one ordinary, alarmed
-retry-budget exit for the affected attempt. Whole-transaction replay and restart recovery preserve
-the single provider purchase and at-most-once money posting. For the connection lifetime,
-`STO-7` says "A sent COMMIT is never abandoned".
+Standby wait the observer could not sample MAY count against the bound. After a retryable
+failure, charging that wait can cause one ordinary, alarmed retry-budget exit on the affected
+attempt. Whole-transaction retry and restart preserve the single purchase and at-most-once money
+posting. For the connection lifetime, `STO-7` says "A sent COMMIT is never abandoned".
 
 The bound is a money parameter: on exhaustion the
 outcome in hand is thrown away and `OPS-15` classifies the row as interrupted — unless the

@@ -437,27 +437,25 @@ again and is recorded. A create already claimed is not stopped by either step an
 its order, before or after the restart; it counts under conditions 2 and 3 until its outcome is
 resolved, and the pilot does not resume while it is unresolved.
 
-**LNVPS pilot with a dedicated payer wallet** (amended 2026-12-15, `ADR-0052`). The pilot
-MAY use the following independent total limit for condition 3 for one dedicated hosted LNVPS
-provider account. The profile uses the pay-first channel on standard one-month, BTC-priced VPS offers
-with zero setup fee, no billable extras, and established traffic and cancellation terms.
-Hourly credit-funded plans, renewals and upgrades are outside this profile.
+**LNVPS pilot with a dedicated payer wallet** (amended 2026-12-15, `ADR-0052`). One dedicated
+hosted LNVPS provider account MAY use this option for condition 3. Its pay-first channel
+is limited to standard one-month, BTC-priced VPS offers with zero setup fee, no billable extras,
+and confirmed traffic and cancellation terms. Renewal, upgrades and credit-funded orders are
+outside this option.
 
-- **Fixed funding.** Before any paid create the operator MUST state a cap in BTC. A dedicated
-  Lightning payer wallet outside the deployment MUST be funded once with at most the cap
-  before the pilot starts. It MUST have no pending inbound funding, replenishment, borrowing,
-  shared funds or automatic payment. Any external refund MUST stay outside the payer wallet.
-  The deployment MUST have no access to its payment or funding credentials.
+- **Fixed funding.** Before starting, the operator MUST state a BTC cap and fund a dedicated
+  Lightning payer wallet outside the deployment at most once and at most up to the cap. The
+  deployment MUST have no access to that wallet's credentials. The wallet MUST have no pending
+  inbound funding, replenishment, borrowing, shared funds or automatic payment. Keep
+  external refunds outside that wallet.
   `PRV-51` says the payer "pays only on an external authorization naming that operation and
   hash." The payer MUST check the invoice against the independent provider record and the
   approved price, and limit its total outgoing amount including routing fees to the wallet's
   funds. A pending outgoing payment counts as committed until the payer establishes its result.
-- **One funding path.** The provider account MUST start with zero credit, no saved payment
-  method, no externally funded credit or other funding path, and no liability independent of
-  prepaid wallet payments. Automatic renewal and credit application MUST stay disabled.
-  Unused time returned as provider credit MAY remain recorded at the provider if it came from
-  this pilot's payments and cannot fund any further service in the pilot. No other payment
-  instrument, credit top-up, outside payer or credit grant may fund the provider account.
+- **One funding path.** The dedicated wallet MUST be the provider account's sole funding path.
+  The account MUST start with zero credit and have no saved payment method or liability outside
+  prepayment throughout the pilot. Keep renewal and credit application disabled. Returned provider
+  credit may remain on record only if it came from this pilot's payments and cannot fund service.
 - **Approval and worst case.** The independent total limit replaces condition 3's continuing
   charge projection and extra billing-period reserve for this profile. A single order's worst
   case is one month's all-in provider price, including any applicable taxes and processing
@@ -469,32 +467,31 @@ Hourly credit-funded plans, renewals and upgrades are outside this profile.
   cap and each new payment MUST fit in the wallet's remaining funds. The operator MUST approve
   the order before dispatch and the matching invoice separately before payment. No projected
   refund, credit return or customer debit reduces gross spend.
-- **Provider evidence and stop.** Before the pilot is authorized, the operator MUST resolve
+- **Provider evidence and stop.** Before pilot authorization, the operator MUST resolve
   the named assumptions in [the hosted LNVPS notes](08-provider-notes.md#hosted-lnvps-pilot)
-  with dated evidence for the selected offer and provider account. A hosted fact still
-  unverified at admission cannot establish this limit. The operator MUST keep condition 5's
-  independent reads and reconcile orders, paid and pending invoices, provider credit, and
-  resources against the payer's record. While any remains open, read at least once each UTC
-  calendar month and at intervals of no more than 31 days. An unexpected credit application,
-  funding source or charge outside the verified prepaid terms breaks admission. In addition to
-  applying the restart rule above, the operator MUST suspend payment authorizations, account
-  for any payment already in flight and clean up open resources through the provider.
+  with dated evidence for the offer and account. The operator's preliminary reads to establish
+  those facts require separate authorization and precede deployment admission. During the
+  pilot, use condition 5's reads to reconcile orders, invoices, provider credit, and resources
+  with the payer's record. While any remain open, read at least once each UTC month and at
+  intervals of no more than 31 days.
+- **Loss of admission.** Unexpected credit use, funding or liability outside the verified terms
+  breaks admission. Whenever any admission condition fails, the operator MUST suspend every
+  unsubmitted payer authorization as well as apply the restart rule above. Retain in-flight and
+  uncertain payments until reconciled. The pilot MUST NOT resume or end with any such payment
+  unresolved. A suspended authorization requires fresh approval before use.
 
-The wallet limits gross provider payments and payer routing fees even when provisiond orders
-incorrectly, because payment and funding are external. Conditions 1, 2, 4 and 5 and the gate
-below apply, including condition 2's single outstanding order and condition 5's detection and
-cleanup. Credential protection and crash, restart and failover recovery remain required where
-they bear on loss. Data and access loss and obligations outside the verified prepaid terms are
-separate exposures.
+The wallet bounds gross provider payments and routing fees even if provisiond orders
+incorrectly. Conditions 1, 2, 4 and 5 and the gate below still apply, including single-order
+discipline, credential protection, cleanup and crash, restart and failover recovery.
 
 The distribution of tenants across provider accounts (`SEC-43`, `API-57`), whose purpose is "so
 that an account-level termination takes a fraction of the customer base rather than all of it",
 has no customer base to protect in the pilot. It does not apply from the pilot's go-ahead until the
 pilot ends or its first customer, whichever comes first.
 
-**The pilot's gate.** Before the pilot's first call to the real provider account, every
-applicable item in `10-conformance-checklist.md` other than `CNF-374` is demonstrated except an item that the pilot's
-admission record shows waiting for exactly one of three reasons, and then `CNF-374` is
+**The pilot's gate.** Before the deployment's first call to the real provider account, every
+applicable item in `10-conformance-checklist.md` other than `CNF-374` is demonstrated except an
+item that the pilot's admission record shows waiting for exactly one of three reasons, and then `CNF-374` is
 demonstrated. An item scoped entirely to a different provider or channel is outside the
 configuration when the record establishes that provider or channel is absent. An item with
 both general and provider-specific assertions still applies to its general assertions and
