@@ -1,7 +1,6 @@
 # A provider may create the caller's own account record on first contact
 
-**Status:** proposed (2026-12-13). The owner decided to amend the specification for this case;
-accepting this text is the owner's decision.
+**Status:** landed (2026-12-13, `3e5fb44`).
 
 ## Context
 
@@ -19,11 +18,8 @@ system or any customer owns.
 
 ## Decision
 
-`PRV-52` owns the rule. A provider may create the caller's own account record on its first
-authenticated contact, and that creation is not a side effect of a read, where it is idempotent and
-creates or changes nothing else. The driver makes that first contact as a request of its own before
-any other request on the credential, so no read or order is ever the request that creates the
-record. Every other effect of a read stays forbidden.
+`PRV-52` owns the first-contact exemption and the driver's request and failure behavior.
+`CNF-376` exercises it.
 
 ## Considered options
 
@@ -37,5 +33,5 @@ record. Every other effect of a read stays forbidden.
 
 ## Consequences
 
-- No order, machine, payment, attachment or other tenant can be created or changed by a read.
-- A driver whose provider does this carries one more request per process per credential.
+- The separate first-contact request adds a round trip and keeps account creation out of
+  ordinary reads.
