@@ -1759,7 +1759,9 @@ human looks.
 *Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the window releases the customer's
 commitment as above and resolves nothing about the operator's payment, which stays open in the
 payer's record until the provider's record shows the invoice paid or `PRV-51`'s step 6 shows it
-unable to settle.*
+unable to settle. A payable invoice alone is no positive match. A retained match to a paid
+order provisioning a machine is positive evidence under the in-progress rule above.
+`LDG-39` says "An invoice that is still payable after release may become an operator cost."*
 
 **The window MUST be derived per provider from that provider's own allocation behaviour.** An
 earlier version said "on the order of hours", which is wrong for the product that matters:

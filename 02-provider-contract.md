@@ -113,7 +113,7 @@ is prepaid for time, `first_unit` is the floor alone or nothing (`PRV-13b`), and
 seed writes its mark at the seed instant (`LDG-38`) — and the money minimum on its price, a string
 in the offer's currency as `DOM-9` carries every price and null where the offer has none; it is the
 per-contract fact `PRV-13c` lists as billing granularity, and like the bound it MAY be reported on
-the offer instead —
+the offer instead. For a pay-first calendar month use `PRV-51`'s declared bound —
 `rescue_address_family` (`RSC-45`), and `surviving_attachments` (the kinds that survive deletion,
 each with `cleanup: api | manual`, `PRV-13a`). A field with nothing to declare says so explicitly.
 **A value the engine reads MUST come from here and never from `08-provider-notes.md`**, which is
@@ -246,27 +246,44 @@ pay_first` in `ordering_channels` (`PRV-44`); every other channel declares `invo
 pay-first channel the create MUST follow these steps in order, recording each outcome on the
 operation before the next step begins:
 
-1. **Order.** Step 9's order request is the unpaid order, and `PRV-5`'s `details.accepted` refers
+1. **Order.** Before ordering, the operator MUST keep the provider account free of saved payment
+   methods and disable automatic use of provider credit wherever the provider offers it. The
+   driver MUST verify those conditions before ordering if the order can itself use either.
+   Step 9's order request is the unpaid order, and `PRV-5`'s `details.accepted` refers
    to it. An accepted unpaid order has bought nothing: it licenses no customer debit. A channel with
    no verified correlator declares `correlator: none`, and an ambiguous order resolves under
    `PRV-33`.
 2. **Renewal off, read back.** Before any invoice is requested, the driver MUST turn off every
    automatic renewal or charge the provider offers for the order and read the provider's record
-   back. Where the reading does not show it off, no invoice is requested. The provider account MUST
-   hold no saved payment method.
+   back. Where the reading does not show it off, no invoice is requested. Where the provider
+   supports applying credit, the driver MUST also read credit auto-apply off after that renewal
+   read and immediately before the invoice request. An enabled or unreadable setting refuses the
+   invoice. The driver MUST NOT change credit auto-apply or add a saved payment method.
+   The operator MUST keep the settings fixed and exclude concurrent changes through the invoice
+   request. The read and request are separate effects. If evidence of a change, applied credit,
+   or any settlement outside the approved payer arrives, the driver MUST refuse a payable
+   handoff and put the order in reconciliation with that evidence. The operator MUST suspend
+   any existing payer authorization for it and account for an in-flight payment.
 3. **One invoice.** The driver requests one invoice and MUST NOT repeat a request whose reply was
-   lost. It records the invoice's payment hash, amount, currency, network and expiry, decoded from
-   the invoice itself. It refuses an invoice whose currency is not the offer's price currency, whose
+   lost. It records the encoded invoice and its payment hash, amount, currency, network and expiry,
+   decoded from the invoice itself, in the restricted pay-first record (`STO-61`).
+   It refuses an invoice whose currency is not the offer's price currency, whose
    network the deployment does not configure, or whose amount exceeds the offer's provider-native
    price for one paid period plus its setup fee as `OPS-43`'s claim re-check last accepted them,
    with no margin, runway or wind-down added. A refused invoice is recorded as refused, and step 4
    never pays it.
 4. **Payment is outside the deployment.** No code path in the deployment may pay the invoice. A
-   payer the operator runs outside the deployment, holding its own balance and no credential the
-   deployment holds, pays a recorded, unexpired invoice whose renewal reading is recorded, and only
-   on an authorization made outside the engine. The deployment applies no cap or approval of its
-   own to that payment; the payer's balance and the authorization are the bound. The payment and
-   its routing fee are the operator's provider cost, never paid from the float.
+   payer the operator runs outside the deployment holds funds and no credential the deployment
+   holds. The operator obtains the encoded invoice by operation identifier from the authoritative
+   primary through restricted read-only access. The read MUST return only the current payable
+   invoice, with its recorded renewal and any required credit readings, while the create is
+   unresolved, the invoice unexpired, and provider payment unrecorded. The payer independently
+   decodes it, checks the recorded fields, and pays only on an external authorization naming that
+   operation and hash. Before paying, the payer MUST check its durable record and refuse payment
+   while a payment of that hash is pending or has succeeded. The operator retains the authorization
+   and payment evidence outside the engine and supplies its reference on operator resolution.
+   The payer's funds and the external authorization bound the payment. The payment and its
+   routing fee are the operator's provider cost, paid with the operator's own money.
 5. **Paid.** The create treats the invoice as paid only on the provider's record showing it paid;
    the payer's report alone does not.
 6. **No second invoice.** The engine never requests a second invoice for an order. After step 1's
@@ -293,14 +310,22 @@ customer debit, at settlement or at resolution `observed`, only on that same evi
 A create resolved `absent` under step 6 is released in full. Every other outcome after acceptance
 is ambiguous until resolved.
 
+**Paid period declaration.** For a pay-first offer priced for one calendar month of service, the
+driver MUST declare `recurring_period: month` and `billing_unit.seconds: 2678400`, the
+31-day upper bound. The recurring price is the offered price for one month. For first-unit and
+reserve arithmetic, normalize it over that declared span so one unit at the native rate costs one
+month. The declared span sizes the first unit and the reserve. It supplies neither an expiry
+timestamp nor the ledger's UTC reporting month. The requested runway may contribute to the
+commitment beyond the paid period and authorizes no extension.
+
 **Entitlement end.** A pay-first machine's paid period ends at the expiry the provider records for
-it, and with renewal off nothing more is charged for it. The offer's `billing_unit.seconds` is that
-paid period, since `PRV-44` defines the unit as "the provider's smallest charged span of machine
-time". When the create settles, or resolves `observed`, the machine is recorded
+it, and with renewal off nothing more is charged for that period. When the create settles, or
+resolves `observed`, the machine is recorded
 `cancellation_scheduled` with the paid expiry as its `effective_cancellation_date`, as an accepted
-dated cancellation records it (`PRV-13`), so the customer's meter stops there (`LDG-38`). A deleted
-machine is recorded gone only on a read showing it absent. Extending a paid period is not specified
-here (`ADR-0050`).
+dated cancellation records it (`PRV-13`). The meter stops by the recorded expiry. The provider may
+stop the machine at expiry and retain it during grace. See `DOM-19` for the state and `LDG-32` for
+the commitment during grace. A delete acknowledgement alone supplies no absence evidence.
+Extending a paid period is outside this operation (`ADR-0050`).
 
 **Credit on delete.** Unused paid time a provider returns as account credit is not a refund. It
 MUST NOT reduce a recorded provider cost, credit a tenant, or be spent by the deployment.
@@ -717,8 +742,8 @@ cancellation bound in both the descriptor and the offer is an unsellable offer. 
 not sellable under `PRV-13b` or `PRV-31`". This does not move a provider failure or a term
 learned after ordering into admission. *Amended 2026-10-09 (`ADR-0039`, Q12).*
 *Amended 2026-10-12 (`ADR-0037`, Q25): the v1 sale bound is provider-local today.*
-*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the whole paid period is charged at the
-one payment `PRV-51` allows for it and nothing after, and the paid period is the billing unit. The
+*Amended 2026-12-13 and 2026-12-15 (`ADR-0050`): on a pay-first channel the whole paid period is
+charged in one payment. `PRV-51` owns the calendar-month billing unit declaration. The
 bound is declared as for any offer; where the provider permits deleting a paid machine at once, as
 the trial in `docs/research/pay-first-trial-2026-12-13.md` observed for one offer, it is
 provider-local today.*

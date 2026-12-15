@@ -329,6 +329,12 @@ this requirement as the closing rule and the commitment state machine above drew
 the kinds that opened a commitment: an install or a delete opens none, and the only one within reach
 is the machine's **running** commitment, which abandonment MUST NOT release (`OPS-31`).
 
+For a delivered pay-first machine, the commitment MUST stay open through provider grace
+until authoritative absence and any required billable attachment release are recorded.
+The meter still stops at the earlier of the recorded paid expiry and observed absence.
+Expiry alone triggers no release. Account termination still takes the
+termination outcome above.
+
 The outcome "the create fails deterministically" includes the create row's case. `OPS-11` says "Any create failure the worker records before any step-9 request (before any per-order key upload or order request) MUST settle `failed`, whatever its kind."
 
 *Amended 2026-10-18 (`pv-qga`; panel r57, `docs/research/panels-2026-10/r57/`; `ADR-0043`): included the worker-recorded failure case regardless of error kind.*
@@ -1278,12 +1284,19 @@ with the existing release and deficiency paths below and no new debit from avail
 | Resolved *absent* | **Released in full**; no fee was incurred at the provider — **except where the provider's own transaction shows the order landed and a fee was charged for a machine that is nonetheless gone** (`OPS-27`'s direct read past the visibility window), in which case the fee is an **operator deficiency** (`LDG-66`, cause `unrecoverable_setup_fee`) and the customer is not charged (*row added 2026-09-05*) — *and the prepaid unit the same, on its own evidence, as its own record, cause `unrecoverable_first_unit` (`ADR-0033`)* |
 | Resolved *abandoned* (`OPS-31`) | **Never debited to the customer.** The commitment is closed and released in full (`LDG-32`), the parked obligations are cleared, and the fee becomes an **operator deficiency** (`LDG-66`, `LDG-67`) — *the prepaid unit its own, cause `unrecoverable_first_unit` (`ADR-0033`)* — the operator gave up establishing whether the order landed, and charging a customer for an outcome nobody established is not defensible |
 
-*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel (`PRV-51`) the first row and the
+*Amended 2026-12-13 and 2026-12-15 (`ADR-0050`): on a pay-first channel (`PRV-51`) the first row and the
 resolved-observed row debit only where the provider's record shows the invoice paid as well as the
 machine delivered; a create resolved absent under `PRV-51`'s step 6 takes the resolved-absent row's
-full release, no fee having been incurred; and a paid order
-whose machine is never delivered is the absent row's exception, with the amount paid as the
-operator deficiency and the customer not charged.*
+full release. An invoice that is still payable after release may become an operator cost. The
+operator MUST track up to the recorded invoice amount plus the authorized routing fee as exposure
+until payment is resolved. An abandoned create with no evidence of payment has no incurred
+pay-first cost. Where payment is confirmed and the order is absent, abandoned, or delivered after
+the create commitment was released, the actual native invoice amount is the operator deficiency.
+Use `unrecoverable_first_unit` for the paid unit and `unrecoverable_setup_fee` for the documented
+setup portion, if any. Record the confirmed cost once by provider account and invoice hash, even
+when the evidence arrives after resolution. Record any actual routing fee as operator payment
+cost separately. Neither the deficiency nor the routing fee authorizes a debit from available
+balance or from a later commitment.*
 
 *Amended 2026-10-04 (`pv-gip.39`, J2; ownership consolidated for U2):* setup-fee — and, since
 2026-10-08, first-unit — deficiency `provider_account` production and durable account attribution
@@ -2131,6 +2144,14 @@ non-negative invoice still supplies coverage. Recording order is irrelevant: an 
 stays accrued even when later months have invoices. Voiding the last non-negative invoice for a
 month restores that month's accrual. Reference validity and corrected re-recording belong
 to `STO-57`.
+
+**Pay-first invoices have order coverage.** For a purchase under `PRV-51`, the provider's
+confirmed invoice and matching payment are retained together by provider account, currency,
+order and invoice hash. The confirmed payment discharges exactly that invoice. An unpaid invoice
+is still possible exposure in the payer's record and creates no provider payable. The pair
+does not cover a ledger billing month under the rule above. Exclude the matched first-unit and
+setup cost entries or deficiencies from uncovered accrual because that purchase is already paid.
+Do not offset any unrelated cost on the account or count a payer routing fee as a provider payable.
 
 Accrual MUST be derived at check/read time, never separately stored. Each eligible recorded
 provider cost belongs to a month:

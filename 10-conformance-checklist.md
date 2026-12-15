@@ -4928,9 +4928,15 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       when paid and delivered.** Only for a deployment with a channel declaring
       `provider_payment: pay_first`. Against a provider fixture or a local copy of the provider's
       software on a test network: assert no invoice is requested before renewal is read back off,
-      and a reading showing it on leaves the create `needs_reconciliation` with no invoice; assert
-      no code path in the deployment can pay the recorded invoice and the payment is made by a
-      payer outside it; assert an invoice in another currency, or above the offer's provider-native
+      and a reading showing it on leaves the create `needs_reconciliation` with no invoice.
+      With provider credit present, refuse enabled and unreadable auto-apply settings. Change
+      the setting between the read and the invoice request and return evidence of applied credit:
+      assert reconciliation and no payable handoff. Assert no code path in the deployment can
+      pay the invoice. The operator retrieves only the durable payable invoice on the primary
+      through read-only access. Assert a pending or already successful payment of the same hash,
+      an expired invoice and an authorization for a different operation or hash each prevent
+      payment. Assert no operation view, summary or log carries the encoded invoice
+      (`STO-61`). Assert an invoice in another currency, or above the offer's provider-native
       price for one paid period plus its setup fee, is recorded as refused and never paid. Drop the
       invoice request's reply and assert it is not repeated, the create takes
       `needs_reconciliation`, and resolution `absent` is refused until a provider read after the
@@ -4940,9 +4946,16 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       invoice paid and deliver no machine: assert no second payment, `needs_reconciliation`, no
       customer debit, and the amount paid as an operator deficiency on resolution. Assert a
       customer is debited, at settlement or resolution `observed`, only after the provider's
-      record shows the invoice paid and the machine delivered; that the settled machine is
-      `cancellation_scheduled` at its paid expiry and its meter stops there; and that credit
-      returned on delete reduces no recorded cost and credits no tenant. (`PRV-51`, `LDG-39`)
+      record shows the invoice paid and the machine delivered. Declare one calendar month at its
+      31-day bound, pay one month's price, and return an earlier effective expiry in a short
+      month. Assert the scheduled state and expiry survive a stopped reading in grace, the meter
+      stops at the recorded expiry, and any remaining commitment releases only on confirmed
+      absence and attachment release. Assert credit returned on delete reduces no recorded cost
+      and credits no tenant. Release a create commitment while its invoice is still payable,
+      then recover an actual payment. Assert the customer is not debited, the invoice amount is
+      recorded once as the operator's cost, and the paid invoice neither leaves a duplicate
+      payable nor covers an unrelated charge in the same UTC month. (`PRV-51`, `DOM-19`,
+      `LDG-32`, `LDG-39`, `LDG-75`)
 
 ## First-contact account record (`ADR-0051`, added 2026-12-13)
 

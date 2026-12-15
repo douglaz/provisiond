@@ -3,6 +3,19 @@
 **Status:** proposed (2026-12-13). The owner asked for this amendment, written and reviewed, before
 any implementation; accepting it is the owner's decision.
 
+**Amendment (2026-12-15).** The local pay-first journeys use a 31-day declaration for one calendar
+month and the provider's actual paid expiry for entitlement. A duration fixed before the order
+can cover February and a 31-day month without moving an actual expiry. `PRV-51` owns the
+declaration and the payer handoff. The restricted record belongs to `STO-61`.
+
+A provider can apply previously returned credit during an invoice request. The renewal read
+alone cannot guard that separate setting, and a read of credit auto-apply cannot lock it. For
+that reason the operator controls the settings through the request and the driver brings any
+contrary evidence into reconciliation. The exact stopped-in-grace state and commitment release
+belong to `DOM-19` and `LDG-32`. The operator's late-payment exposure is accounted for under
+`LDG-39` and `LDG-75`. An entire UTC month's accrual would disappear if a single-machine invoice
+were recorded as covering that month.
+
 ## Context
 
 Every provider this set was written for bills the operator after the machine exists. Some

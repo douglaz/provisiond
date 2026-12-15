@@ -638,6 +638,14 @@ enumeration makes the phrase finite.*
 record that can be silently re-resolved is an audit trail that can be edited, and these records
 exist precisely for the cases where money moved and nobody is sure.
 
+**STO-61** For a pay-first create, the ordered outcomes and evidence of `PRV-51` MUST be
+durable and append-only under its operation identifier, including the marker committed before
+the single invoice request, the encoded invoice and decoded fields, the payable or refused
+decision, and subsequent payment and resolution evidence. The payer handoff reads this
+restricted record. The encoded invoice MUST NOT appear in `request_summary`, operation views
+or logs. A restart MUST recover the same request marker and recorded invoice. The evidence needed
+to reconcile payment and provider cost MUST survive operation retention until accounted for.
+
 **STO-10** An unrecognized `status` value read back from the store MUST be a hard error,
 not a silent default. Corruption or a downgrade MUST NOT be interpreted as `queued`.
 
