@@ -437,15 +437,68 @@ again and is recorded. A create already claimed is not stopped by either step an
 its order, before or after the restart; it counts under conditions 2 and 3 until its outcome is
 resolved, and the pilot does not resume while it is unresolved.
 
+**LNVPS pilot with a dedicated payer wallet** (amended 2026-12-15, `ADR-0052`). The pilot
+MAY use the following independent total limit for condition 3 for one dedicated hosted LNVPS
+provider account. The profile uses the pay-first channel on standard one-month, BTC-priced VPS offers
+with zero setup fee, no billable extras, and established traffic and cancellation terms.
+Hourly credit-funded plans, renewals and upgrades are outside this profile.
+
+- **Fixed funding.** Before any paid create the operator MUST state a cap in BTC. A dedicated
+  Lightning payer wallet outside the deployment MUST be funded once with at most the cap
+  before the pilot starts. It MUST have no pending inbound funding, replenishment, borrowing,
+  shared funds or automatic payment. Any external refund MUST stay outside the payer wallet.
+  The deployment MUST have no access to its payment or funding credentials.
+  `PRV-51` says the payer "pays only on an external authorization naming that operation and
+  hash." The payer MUST check the invoice against the independent provider record and the
+  approved price, and limit its total outgoing amount including routing fees to the wallet's
+  funds. A pending outgoing payment counts as committed until the payer establishes its result.
+- **One funding path.** The provider account MUST start with zero credit, no saved payment
+  method, no externally funded credit or other funding path, and no liability independent of
+  prepaid wallet payments. Automatic renewal and credit application MUST stay disabled.
+  Unused time returned as provider credit MAY remain recorded at the provider if it came from
+  this pilot's payments and cannot fund any further service in the pilot. No other payment
+  instrument, credit top-up, outside payer or credit grant may fund the provider account.
+- **Approval and worst case.** The independent total limit replaces condition 3's continuing
+  charge projection and extra billing-period reserve for this profile. A single order's worst
+  case is one month's all-in provider price, including any applicable taxes and processing
+  fee, plus the maximum Lightning routing fee authorized for that invoice. `PRV-51` says
+  "the driver MUST declare `recurring_period: month` and `billing_unit.seconds: 2678400`, the
+  31-day upper bound." Use the highest all-in price the claim-time terms can authorize and
+  refuse any larger invoice. For each approval, count prior gross spend once and reserve for
+  unresolved payments and the proposed order without overlap. Their sum MUST fit within the
+  cap and each new payment MUST fit in the wallet's remaining funds. The operator MUST approve
+  the order before dispatch and the matching invoice separately before payment. No projected
+  refund, credit return or customer debit reduces gross spend.
+- **Provider evidence and stop.** Before the pilot is authorized, the operator MUST resolve
+  the named assumptions in [the hosted LNVPS notes](08-provider-notes.md#hosted-lnvps-pilot)
+  with dated evidence for the selected offer and provider account. A hosted fact still
+  unverified at admission cannot establish this limit. The operator MUST keep condition 5's
+  independent reads and reconcile orders, paid and pending invoices, provider credit, and
+  resources against the payer's record. While any remains open, read at least once each UTC
+  calendar month and at intervals of no more than 31 days. An unexpected credit application,
+  funding source or charge outside the verified prepaid terms breaks admission. In addition to
+  applying the restart rule above, the operator MUST suspend payment authorizations, account
+  for any payment already in flight and clean up open resources through the provider.
+
+The wallet limits gross provider payments and payer routing fees even when provisiond orders
+incorrectly, because payment and funding are external. Conditions 1, 2, 4 and 5 and the gate
+below apply, including condition 2's single outstanding order and condition 5's detection and
+cleanup. Credential protection and crash, restart and failover recovery remain required where
+they bear on loss. Data and access loss and obligations outside the verified prepaid terms are
+separate exposures.
+
 The distribution of tenants across provider accounts (`SEC-43`, `API-57`), whose purpose is "so
 that an account-level termination takes a fraction of the customer base rather than all of it",
 has no customer base to protect in the pilot. It does not apply from the pilot's go-ahead until the
 pilot ends or its first customer, whichever comes first.
 
-**The pilot's gate.** Before the pilot's first call to the real provider account, every item in
-`10-conformance-checklist.md` other than `CNF-374` is demonstrated except an item that the pilot's
+**The pilot's gate.** Before the pilot's first call to the real provider account, every
+applicable item in `10-conformance-checklist.md` other than `CNF-374` is demonstrated except an item that the pilot's
 admission record shows waiting for exactly one of three reasons, and then `CNF-374` is
-demonstrated:
+demonstrated. An item scoped entirely to a different provider or channel is outside the
+configuration when the record establishes that provider or channel is absent. An item with
+both general and provider-specific assertions still applies to its general assertions and
+to the configured providers and channels.
 
 - **(a) unreachable:** no path the item exercises is reachable in the pilot, and the record names
   what makes it so — a driver, rail or offer the deployment does not configure, or an operation
@@ -464,10 +517,17 @@ demonstrated:
 
 No item that bounds the pilot's provider spend, the cleanup of its machine and of every billable
 attachment that can survive it (`PRV-49`, `CNF-354`), the protection of the provider credential,
-or recovery from a crash, a restart or a failover waits under reason (a) or (b). The record lists
-every waiting item with its reason and, for each approved order, the worst case under condition 3;
-someone other than its author reviews it before the pilot starts, and again before the pilot goes
-on after any change to its configuration.
+or recovery from a crash, a restart or a failover waits under reason (a) or (b).
+
+**Admission record.** The record MUST identify the configuration and dedicated provider
+account, each waiting item and its reason, the cap and its evidence, and the first intended
+order's worst case. It MUST name the provider records to read, their schedule, the operator's
+stop procedure and the evidence of its rehearsal. The LNVPS record also carries the wallet
+funding and fee envelope, the dated evidence resolving the hosted assumptions, and how the
+operator will verify the invoice and reconcile it with the payer's record. For each approved
+order the operator appends its worst case with the evidence at approval. Someone other than
+the author MUST record their review before the pilot starts and again before it resumes
+after any change to its configuration.
 
 **What the pilot does not change.** A waiting item is not demonstrated, the pilot is not
 conformance, and no set of items it leaves waiting is a launch tier (`F50`). Every item, waiting

@@ -1289,8 +1289,8 @@ resolved-observed row debit only where the provider's record shows the invoice p
 machine delivered; a create resolved absent under `PRV-51`'s step 6 takes the resolved-absent row's
 full release. An invoice that is still payable after release may become an operator cost. The
 operator MUST track up to the recorded invoice amount plus the authorized routing fee as exposure
-until payment is resolved. An abandoned create with no evidence of payment has no incurred
-pay-first cost. Where payment is confirmed and the order is absent, abandoned, or delivered after
+until payment is resolved. On abandonment, record incurred pay-first cost only if there is
+evidence of payment. Where payment is confirmed and the order is absent, abandoned, or delivered after
 the create commitment was released, the actual native invoice amount is the operator deficiency.
 Use `unrecoverable_first_unit` for the paid unit and `unrecoverable_setup_fee` for the documented
 setup portion, if any. Record the confirmed cost once by provider account and invoice hash, even

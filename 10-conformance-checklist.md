@@ -4892,8 +4892,11 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
 - [ ] **CNF-374** — **A pilot's admission record holds up before its first real call.** Only for a
       deployment that runs `OVR-20`'s pilot, and demonstrated last before its first call to the
       real provider account and again after any change to the pilot's configuration. Read the
-      record against this checklist: every item but this one is either demonstrated or listed as
-      waiting with exactly one of `OVR-20`'s reasons. For each item waiting as unreachable, start
+      record against this checklist: every applicable item but this one is either demonstrated or
+      listed as waiting with exactly one of `OVR-20`'s reasons. For items recorded as outside the
+      configuration, inspect the stated provider or channel scope and prove that provider or
+      channel is absent. Mixed items retain their general and configured-provider assertions.
+      For each item waiting as unreachable, start
       the pilot's configuration and drive the item's path: assert it is refused or absent because
       of what the record names. For each item waiting as customers only, assert the record names
       the party it protects. With the pilot's configuration, attempt an enrolment from a host that
@@ -4905,22 +4908,37 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       spend, cleanup of the machine or of an attachment that can survive it, the provider
       credential, or crash, restart or failover recovery waits as unreachable or as customers only.
       Assert the record holds the review of someone other than its author, the stated spending
-      cap, the dedicated provider account, and the worst case under `OVR-20`'s condition 3 computed
-      for the first intended order, and assert that worst case plus its reserve is within the
-      stated cap. Against a simulated provider and with the same funded tenant and fixture state in
+      cap and its evidence, the dedicated provider account, the scheduled independent reads,
+      the rehearsed stop, and the first intended order's worst case under the selected
+      condition 3 rule. Against a simulated provider and with the same funded tenant and fixture state in
       every run, start the pilot's configuration with the provider account's `allow_orders` true
-      and assert an approved, acknowledged paid create reaches the provider; start it again with
+      and assert an approved, acknowledged create reaches the provider using its declared
+      payment shape; start it again with
       `allow_orders` false and assert a create under a fresh idempotency key is refused with
       `unsupported` naming that provider account and the ordering capability, and does not reach
       the provider. Separately, with `allow_orders` true, admit an approved paid create and, while
       it is queued and unclaimed, restart with only `allow_orders` changed to false: assert it is
-      refused at `OPS-43`'s claim with no provider request. Before the first real call, simulate
+      refused at `OPS-43`'s claim with no provider request. For condition 3's reserve calculation,
+      assert the example's worst case plus reserve fits the cap, then simulate
       an order whose worst case plus reserve exceeds the cap and assert the operator withholds
       approval and sends no order. Separately, simulate late allocation and late attachment
       release so a required read puts the recomputed worst case plus reserve over cap. Assert the
       operator counts the unresolved order and unreleased resources, pauses paid and test-mode
       approvals, cancels or releases each resource as soon as possible, and requires provider
-      confirmation of an empty account before ending. (`OVR-20`, `DOM-16`)
+      confirmation of an empty account before ending.
+
+      For the LNVPS wallet option, check the evidence resolving each hosted assumption and rehearse
+      with a dedicated test wallet and provider fixture. Assert one 31-day-bounded month at the
+      highest approved all-in invoice price, plus the authorized routing fee, fits together
+      with gross spend and pending payments. Refuse a second outstanding create, an invoice
+      that exceeds the approved price, an invoice without a payable record and matching authorization,
+      and a payment that would exceed available wallet funds including its fee.
+      Exhaust the test wallet and exercise an unapproved order reaching the provider: it remains
+      unpaid and the deployment cannot spend. Simulate applied provider credit and an independent
+      funding path separately: each breaks admission and suspends payment authorization. Account
+      for a payment in flight and a claimed create after stopping new approvals, and prove the
+      stop and cleanup procedure retains both until the payer and provider records resolve them.
+      (`OVR-20`, `DOM-16`, `PRV-51`)
 
 ## Pay-first ordering (`ADR-0050`, added 2026-12-13)
 
@@ -4931,7 +4949,8 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       and a reading showing it on leaves the create `needs_reconciliation` with no invoice.
       With provider credit present, refuse enabled and unreadable auto-apply settings. Change
       the setting between the read and the invoice request and return evidence of applied credit:
-      assert reconciliation and no payable handoff. Assert no code path in the deployment can
+      assert reconciliation, no payable handoff and no customer debit even if a machine appears.
+      Assert no code path in the deployment can
       pay the invoice. The operator retrieves only the durable payable invoice on the primary
       through read-only access. Assert a pending or already successful payment of the same hash,
       an expired invoice and an authorization for a different operation or hash each prevent

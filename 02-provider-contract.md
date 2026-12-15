@@ -307,6 +307,9 @@ operation before the next step begins:
 `OPS-31`'s operator verb, only where the provider's record shows its invoice paid and the machine
 delivered; until then a machine read for the order resolves nothing. A create posts `LDG-39`'s
 customer debit, at settlement or at resolution `observed`, only on that same evidence.
+A settlement known to have used provider credit or another unapproved payment path MUST remain
+out of ordinary settlement and MUST NOT authorize a customer debit. The operator reconciles
+the payment and the resource, including any cleanup it requires.
 A create resolved `absent` under step 6 is released in full. Every other outcome after acceptance
 is ambiguous until resolved.
 
@@ -314,8 +317,8 @@ is ambiguous until resolved.
 driver MUST declare `recurring_period: month` and `billing_unit.seconds: 2678400`, the
 31-day upper bound. The recurring price is the offered price for one month. For first-unit and
 reserve arithmetic, normalize it over that declared span so one unit at the native rate costs one
-month. The declared span sizes the first unit and the reserve. It supplies neither an expiry
-timestamp nor the ledger's UTC reporting month. The requested runway may contribute to the
+month. The declared span sizes the first unit and the reserve. The provider supplies the expiry
+timestamp and the ledger uses its UTC reporting month. The requested runway may contribute to the
 commitment beyond the paid period and authorizes no extension.
 
 **Entitlement end.** A pay-first machine's paid period ends at the expiry the provider records for
