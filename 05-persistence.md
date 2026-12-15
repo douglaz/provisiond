@@ -177,8 +177,9 @@ write-ahead logging, which are the withdrawn engine's pragmas. On PostgreSQL the
 **Rules about the connection follow** (added 2026-09-12, `ADR-0022`). The client-side deadline
 on any store call MUST NOT be shorter than the server-side timeouts above, so that the server
 decides a statement's fate before the client gives up and a lost reply is only ever a dead
-transport (`OPS-49`), or a commit returned with PostgreSQL's replication warning. A standby wait has no server-side timeout and is excluded from that call's
-store-call and Store-retry deadlines. A dead transport during it is found by the connection's TCP
+transport (`OPS-49`), or a commit returned with PostgreSQL's replication warning. A standby wait has no server-side timeout and is excluded from the
+store-call deadline. For the separate Store-retry accounting, `OPS-49` says "Standby wait the observer
+could not sample MAY count against the bound." A dead transport during the wait is found by the connection's TCP
 keepalives (`OVR-19`). `OPS-21`'s stop bounds still apply. And a connection abandoned mid-transaction before it sends COMMIT — by a timeout, a cancelled
 worker or a lost reply — MUST be reset before it returns to the pool, or the next checkout inherits
 an aborted transaction.

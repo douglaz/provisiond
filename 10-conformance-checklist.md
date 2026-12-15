@@ -2046,7 +2046,12 @@ rather than acquiring a default.
       assert the repeat finds the row still `running` and lands normally. Then hold the store
       unavailable past the stated store-retry bound (`OVR-19`) and assert the engine exits
       non-zero, logging loudly, never re-issuing the provider call (`OPS-12`); on restart `OPS-15`
-      classifies the row. Then hold `LDG-35`'s primitive on a tenant past `lock_timeout` and
+      classifies the row. During a sent COMMIT stall, assert observed synchronous standby wait is
+      excluded from retry accounting and the write checkout stays with the sent COMMIT. Interrupt
+      observation during a stall and lose the COMMIT reply. If the unobserved wait exhausts the
+      budget, assert one alarmed retry exit on that attempt, with at most one money posting and no
+      repeated provider call through restart. Assert observer loss is logged and observation resumes
+      on a checked session for later attempts. Then hold `LDG-35`'s primitive on a tenant past `lock_timeout` and
       assert the meter's write — a periodic component in the engine process — repeats as a whole
       transaction against the same bound rather than looping outside it.
       Then drop the reply to a *claim* and assert the engine exits rather than claiming again.

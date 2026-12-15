@@ -36,8 +36,13 @@ This amends `ADR-0023`: its rejected option “Synchronous replication on every 
 point zero” is adopted, and the stall it rejected is accepted as writes that wait.
 DL removes deadline-driven abandonment during the standby wait; lock-contention exhaustion can still
 restart the engine. This is LOCK-A in the [r63f record](../research/panels-2026-10/r63/r63f/tally.md).
-It amends `ADR-0022` through `OPS-49`: “The bound covers connection, execution, commit, read-back and
-backoff together, but not a commit's wait for the standby (`STO-7`)”. It amends `ADR-0042` by deleting
+The original amendment to `ADR-0022` excluded the entire standby wait from the retry budget.
+On 2026-12-15 the owner selected “Amend the spec (Recommended)” on whether unsampled standby wait
+may count against the retry budget. `OPS-49` now says "Standby wait the observer could not sample
+MAY count against the bound." In the observer-loss drill, observation returned for later attempts.
+An observation gap followed by a lost reply can spend the remaining retry budget and cause one
+alarmed exit on the affected attempt, with no extra provider purchase or money posting.
+This ADR amends `ADR-0042` by deleting
 its create-exception exclusion “nor on a store that may have lost committed writes, such as a
 promoted asynchronous standby”; `OPS-15` retains “It does not fire while a restore record is open”.
 

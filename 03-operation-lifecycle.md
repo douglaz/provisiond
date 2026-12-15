@@ -1985,8 +1985,16 @@ the provider's outcome retained in memory, for a stated bound (`OVR-19`), and on
 bound MUST log loudly and the engine MUST exit non-zero into its supervisor, where `OVR-18`'s
 alarm is watching. A refused generation check (`OPS-50`) is not a store error and is never
 repeated. `OPS-50` says "A mismatch is not a store error (`OPS-49`) and is never repeated."
-The bound covers connection, execution, commit, read-back and backoff together, but
-not a commit's wait for the standby (`STO-7`), and it is a money parameter: on exhaustion the
+The bound covers connection, execution, commit, read-back and backoff together. Accounting
+MUST exclude time observed waiting for the synchronous standby on that sent COMMIT.
+Standby wait the observer could not sample MAY count against the bound. If the observer is lost,
+the engine MUST log the loss and resume observation for later attempts through its checked
+connection path. The worst case attributable to the observation gap is one ordinary, alarmed
+retry-budget exit for the affected attempt. Whole-transaction replay and restart recovery preserve
+the single provider purchase and at-most-once money posting. For the connection lifetime,
+`STO-7` says "A sent COMMIT is never abandoned".
+
+The bound is a money parameter: on exhaustion the
 outcome in hand is thrown away and `OPS-15` classifies the row as interrupted — unless the
 bound's last repeat committed and its reply was lost, in which case the row is already written,
 the money already posted once, and the startup pass finds nothing `running` to classify (*the
@@ -2050,6 +2058,8 @@ repeating it.
 
 *Amended 2026-10-24 (`pv-buc`; panel r66e, `docs/research/panels-2026-10/r66/r66e/`; owner decisions “Yes, R (Recommended)” and “Adopt; one combined Run”; `ADR-0047`): distinguished generation refusal from store errors and retained recording on lock loss.*
 *Amended 2026-10-28 (`pv-oehp`; `ADR-0045`; `STO-55`).*
+*Amended 2026-12-15 (`ADR-0045`): standby wait the observer could not sample may count against
+the Store-retry bound.*
 
 **OPS-50** **ADDED 2026-10-24 (`ADR-0047`) — every engine write checks the startup generation,
 and a mismatch exits.** Except for `OPS-15`'s generation-advance transaction, every write
