@@ -1644,10 +1644,10 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       alone, MUST NOT start a solvency halt" and "A shortfall on the valued terms is a computed
       failure and MUST trigger `LDG-20`'s deployment-wide consequences". (`LDG-75`, `LDG-17`, `LDG-20`, `LDG-40`, `LDG-53`, `WIR-53`,
       `WIR-54`, `STO-57`)
-- [ ] **CNF-139** — No code path uses a rate past its newest observation's stamped bound
+- [ ] **CNF-139** — No code path uses an exchange rate past its newest observation's stamped bound
       (*amended 2026-10-04, `pv-gip.28`*), and there is no
       last-known-good fallback anywhere. Asserted by removing every source for longer than the
-      staleness bound and confirming the system reports *no rate* rather than a number. (*Amended
+      staleness bound and confirming the affected currency reports *no rate* rather than a number. (*Amended
       2026-09-23, `ADR-0027`, as `CNF-138`.*) (`LDG-59`)
 - [ ] **CNF-140** — One source returning an extreme price does not move the rate, and that source is
       excluded rather than averaged in. (`LDG-60`)
@@ -4967,14 +4967,20 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       customer is debited, at settlement or resolution `observed`, only after the provider's
       record shows the invoice paid and the machine delivered. Declare one calendar month at its
       31-day bound, pay one month's price, and return an earlier effective expiry in a short
-      month. Assert the scheduled state and expiry survive a stopped reading in grace, the meter
+      month. For a BTC-priced offer, use exact amounts in different quoted BTC units that
+      normalize to the same millisatoshi amount. With no exchange feeds, assert the correct
+      native amount and satoshi rounding in first-unit, commitment and payable valuation.
+      Restart and resolve a paid order with provider evidence under the same fixed conversion.
+      Assert that no exchange-rate observation, rate-outage cancellation or omitted BTC
+      solvency leg results from absent feeds. Assert the scheduled state and expiry survive a
+      stopped reading in grace, the meter
       stops at the recorded expiry, and any remaining commitment releases only on confirmed
       absence and attachment release. Assert credit returned on delete reduces no recorded cost
       and credits no tenant. Release a create commitment while its invoice is still payable,
       then recover an actual payment. Assert the customer is not debited, the invoice amount is
       recorded once as the operator's cost, and the paid invoice neither leaves a duplicate
       payable nor covers an unrelated charge in the same UTC month. (`PRV-51`, `DOM-19`,
-      `LDG-32`, `LDG-39`, `LDG-75`)
+      `LDG-4`, `LDG-32`, `LDG-39`, `LDG-75`)
 
 ## First-contact account record (`ADR-0051`, added 2026-12-13)
 

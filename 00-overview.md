@@ -548,6 +548,9 @@ refresh freshness has a two-sweep minimum. Amended 2026-10-18 (`pv-tst`; panels 
 
 *Amended 2026-10-28 (`pv-oehp`; `ADR-0045`; `STO-55`).*
 
+Exchange-rate parameters apply where a billing currency needs an exchange rate. See
+`LDG-4` for BTC unit conversion.
+
 | Parameter | Mandated by | Type | Startup-validated |
 |---|---|---|---|
 | Rate source set | `LDG-61` | list of sources | yes |

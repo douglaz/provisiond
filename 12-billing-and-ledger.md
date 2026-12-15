@@ -43,6 +43,16 @@ conversion.
 its source, its observation time, the haircut in basis points, and the rounding rule version —
 denormalised onto the entry, so it remains self-explanatory after any rate table is pruned.
 
+**BTC unit conversion.** For provider amounts priced in BTC, use millisatoshis as the recorded
+native minor unit. Convert exact quoted units to that scale before comparing or adding amounts.
+One BTC is 100,000,000 satoshis or 100,000,000,000 millisatoshis. The conversion to satoshis is
+`1/1000` with zero conversion haircut and the ordinary `LDG-28` rounding. Where conversion
+evidence is required, record source `btc_unit_identity` and timestamp `1970-01-01T00:00:00Z`
+as the fixed definition. This supplies an available conversion for pricing, commitment,
+metering, recovery, payables and solvency. Exchange-rate observation, freshness and outage rules
+apply only to currencies that need an exchange rate. A BTC leg MUST NOT use or write an
+exchange-rate observation or start a rate outage from the absence of one.
+
 **LDG-28** **Rounding is specified per direction and applies everywhere, not only to
 conversions.** Debits round up, credits round down, and a commitment's required amount rounds up.
 Releasing a commitment returns **the exact satoshi amount still reserved** and performs no
@@ -1357,7 +1367,8 @@ route no machine priced in that currency: `LDG-16` holds the predicate, and a fu
 already queued waits as `OPS-41` orders), and **the solvency check** (MUST continue over the
 terms it can value). The check MUST evaluate `LDG-17`'s inequality and `LDG-20`'s stress using
 held satoshis and the float, which need no currency rate, and the payables and stress legs of
-currencies whose windows yield rates and whose outage costs are finalized, valued at those rates.
+currencies with an available conversion and finalized outage costs, valued at those conversions.
+See `LDG-4` for the BTC unit conversion.
 Asset treatment remains `LDG-53`'s and `LDG-20`'s. *Amended 2026-10-04 (`pv-gip.39`):*
 a currency leg with any open `rate_outage` row is not valued even if its rate exists. The check
 MUST omit that currency's non-negative payables and stress leg, as it does for an unrated currency.

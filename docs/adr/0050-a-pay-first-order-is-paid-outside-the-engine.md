@@ -8,6 +8,9 @@ month and the provider's actual paid expiry for entitlement. A duration fixed be
 can cover February and a 31-day month without moving an actual expiry. `PRV-51` owns the
 declaration and the payer handoff. The restricted record belongs to `STO-61`.
 
+BTC pricing uses the fixed unit conversion in `LDG-4`. Market observations measure an
+exchange between currencies and add no information to a conversion within BTC.
+
 A provider can apply previously returned credit during an invoice request. The renewal read
 alone cannot guard that separate setting, and a read of credit auto-apply cannot lock it. For
 that reason the operator controls the settings through the request and the driver brings any
