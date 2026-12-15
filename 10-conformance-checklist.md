@@ -21,7 +21,7 @@ stale four times, and the last review found two readers disagreeing on what the 
 question meant. `11-open-findings.md`'s `F50` holds the withdrawal; the panel's per-item verdicts
 argued tiers and are not kept. `tools/check_ids.py` now refuses a tag on an item. Nothing an item
 asserts was changed by the cut. *Amended 2026-12-12 (`ADR-0049`): `OVR-20`'s pilot is not a tier.
-It lists no set of items and tags none; each item it leaves waiting carries one of the three
+It lists no set of items and tags none; each item it leaves waiting carries one of the
 reasons in `OVR-20`, recorded for that item in one pilot's admission record.*
 
 **Seeds in the items below** (2026-10-08, `ADR-0033`): eligibility and seed value belong to
@@ -4908,6 +4908,13 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       assertion why no simulator or fixture can reach it. Assert no item that bounds provider
       spend, cleanup of the machine or of an attachment that can survive it, the provider
       credential, or crash, restart or failover recovery waits as unreachable or as customers only.
+      Confirm each assertion waiting for a real account actually needs the real order, live API
+      or provider invoice named in the record. For each item waiting under (d), verify the record
+      selects the small-cap wallet profile, names the property and worst effect, and demonstrates
+      the controls that bound that effect. Use a record with a valid deferral of test-state
+      recovery as a positive control. Separately try to defer a provider-credential control, a
+      stop at claim and a cleanup control. Reject each record, even when the wallet remains
+      funded and capped. Reject a record that uses (d) under the ordinary wallet option.
       Assert the record holds the review of someone other than its author, the stated spending
       cap and its evidence, the dedicated provider account, the scheduled independent reads,
       the rehearsed stop, and the first intended order's worst case under the selected
@@ -4918,8 +4925,10 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       `allow_orders` false and assert a create under a fresh idempotency key is refused with
       `unsupported` naming that provider account and the ordering capability, and does not reach
       the provider. Separately, with `allow_orders` true, admit an approved paid create and, while
-      it is queued and unclaimed, restart with only `allow_orders` changed to false: assert it is
-      refused at `OPS-43`'s claim with no provider request from that create.
+      it is queued and unclaimed, restart with only `allow_orders` changed to false. Assert it is
+      refused at `OPS-43`'s claim with `unsupported` naming that provider account and ordering
+      capability, with no provider request from that create, including List offers. Assert it
+      settles `failed`, releases its commitment and records no first-unit or setup-fee debit.
 
       Run the following cases only for a pilot using condition 3's billing-period reserve.
       Assert the example's worst case plus reserve fits the cap, then simulate
@@ -4927,11 +4936,21 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       approval and sends no order. Separately, simulate late allocation and late attachment
       release so a required read puts the recomputed worst case plus reserve over cap. Assert the
       operator counts the unresolved order and unreleased resources, pauses paid and test-mode
-      approvals, cancels or releases each resource as soon as possible, and requires provider
-      confirmation of an empty account before ending.
+      approvals and follows condition 3's "cancels or releases everything open at once through
+      the provider".
+
+      Rehearse the end procedure under condition 5 for either funding rule. Keep the pilot open
+      on an incomplete listing and on a complete listing with an outstanding order or a
+      billable survivor after the machine is gone. Release surviving billable resources and
+      require the final read "once the provider's records would show any pending order,
+      machine or billable attachment those requests could have produced". Assert the record
+      shows a complete empty inventory and settled outcomes before closing.
 
       For the LNVPS wallet option, check the dated assumptions and rehearse with a dedicated test
-      wallet and provider fixture. Demonstrate approval and payment of an eligible recorded
+      wallet and provider fixture. Inspect the pilot deployment and payer for separate credential
+      access and assert the deployment cannot authorize or submit a wallet payment. Inspect the
+      wallet funding record and the provider fixture's funding and payment settings for the
+      conditions in `OVR-20`'s wallet option. Demonstrate approval and payment of an eligible recorded
       invoice given sufficient funds, up to one month's all-in price and the authorized routing
       fee. Assert the cumulative spend calculation includes pending payments. In separate funded
       cases, refuse a second outstanding create, an over-price invoice, a missing payable record
@@ -4941,7 +4960,21 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       source and a missed deadline for a required provider read.
       Assert suspension of every unsubmitted authorization. Track an in-flight payment and
       a previously claimed create until the corresponding payer and provider records settle them.
-      (`OVR-20`, `DOM-16`, `PRV-51`)
+
+      For the small-cap wallet profile, verify the recorded offer and cap, absence of an
+      attached volume and use of disposable data. Check the written linkage evidence and any
+      required written acceptance. In the fixture, withdraw the deployment's provider access
+      and exercise independent operator inventory and cleanup. Rehearse on separate hosts with
+      a lost create reply and, separately, a lost cancellation reply. Inject loss of the
+      designated standby and, separately, inability to verify safe writes while it is present.
+      In both cases assert new admission stops, the payer suspends unsubmitted authorizations,
+      and a stale process or one started on replacement history cannot send a new provider
+      mutation once the stop takes effect.
+      Rehearse restart on intact history with a verified standby. Keep ordering disabled until
+      the independent records reconcile the previously claimed create and any uncertain payment.
+      Exercise the independent end procedure when safe continuation would require replacing
+      history and leave those outcomes open until the independent records settle them.
+      (`OVR-20`, `DOM-16`, `OPS-43`, `PRV-49`, `PRV-51`, `LDG-4`)
 
 ## Pay-first ordering (`ADR-0050`, added 2026-12-13)
 
