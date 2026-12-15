@@ -481,52 +481,45 @@ outside this option.
   unresolved. A suspended authorization requires fresh approval before use.
 
 The wallet bounds gross provider payments and routing fees even if provisiond orders
-incorrectly. Conditions 1, 2, 4 and 5 and the gate below still apply. Only a pilot admitted
-under the small-cap profile below may use reason (d) at that gate.
+incorrectly. Conditions 1, 2, 4 and 5 and the gate below still apply.
 
 **Small-cap wallet profile** (proposed 2026-12-15, `ADR-0052`). The operator MAY select this
 profile for the dedicated hosted LNVPS wallet option, with one small VPS, no attached volume,
-no customers and no customer money. Use only disposable guest data and valueless tenant
-funding. The operator's fixed BTC cap MUST be at most twice the first intended order's
-one-month all-in worst case, including its authorized routing fee. The wallet option's offer
-and payment restrictions still apply. Before the first deployment call, demonstrate the
-following safeguards.
+no customers or customer money, and only disposable guest data and valueless tenant funding.
+Once a machine is allocated, the operator
+MUST approve no further create, including after that machine is gone. The fixed BTC cap MUST
+be no more than twice the first intended order's all-in worst case, including its authorized
+routing fee. Demonstrate these safeguards before the first deployment call.
 
-- **Wallet bound and payer isolation.** Demonstrate the entire wallet option, including dated
-  evidence for every assumption named in the hosted LNVPS notes. Demonstrate `LDG-4`'s fixed
+- **Wallet bound and payer isolation.** Demonstrate the wallet option above, including the dated
+  hosted evidence, exclusive funding, isolation of wallet credentials and separate invoice
+  approval. Demonstrate `LDG-4`'s fixed
   BTC conversion, "`1/1000` with zero conversion haircut and the ordinary `LDG-28` rounding",
-  for pricing, actual provider cost and recovery (`CNF-375`, `pv-7zgx`). Keep the wallet's
-  credentials outside the deployment, establish that it is the sole funding path, and require
-  separate approval of the matching invoice for each payment.
-- **Stop lever.** Rehearse the stop above with the exact pilot configuration against a provider
-  fixture. `DOM-16` requires that "the descriptor (`PRV-44`) of an account whose flag is false
-  does not declare that capability". Follow `CNF-374`'s stop cases, including `CNF-55`'s
-  "refuses it at `OPS-43`'s step 3" after restarting with `allow_orders` false. Rehearse an
-  already-claimed create separately and establish its outcome before ending or resuming.
-- **Cleanup.** Rehearse condition 5 with the machine and every billable attachment that can
-  outlive it, including incomplete inventory and a lost create or cancellation reply. Establish
-  effective cancellation and absence from the provider's own records. For a sold path that can
-  leave a billable survivor, `PRV-49` requires "complete automatic discovery and cleanup for
-  that path" (`CNF-354`). Independent operator cleanup is required as well.
-- **Provider credential protection.** Keep the existing controls. The credential can still
-  place unpaid orders and delete the machine outside the deployment's stop lever. Compromise
-  can also change provider-account settings or cut off the operator's cleanup access. Show
-  that the operator can disable the deployment's access and still read and clean up the
-  provider account independently. Obtain written evidence of provider-account linkage and
+  for pricing, actual provider cost and recovery (`CNF-375`, `pv-7zgx`).
+- **Stop lever.** Use the exact pilot configuration against a provider fixture. `DOM-16` requires
+  that "the descriptor (`PRV-44`) of an account whose flag is false does not declare that capability".
+  After restart with `allow_orders` false, demonstrate `CNF-55`'s "refuses it at `OPS-43`'s step 3"
+  and `CNF-374`'s separate case for a create already claimed.
+- **Cleanup.** Rehearse condition 5's independent inventory and release for the machine and
+  surviving billable attachments. `PRV-49` requires "complete automatic discovery and cleanup
+  for that path" where a sold path can leave a billable attachment (`CNF-354`).
+- **Provider credential protection.** Keep the controls that protect the provider credential.
+  Its authority can reach the provider even when the deployment has stopped. Establish that
+  misuse of that authority cannot bypass exclusive prepayment or prevent the operator from
+  withdrawing deployment access, reading the provider's records and releasing resources.
+  Obtain written evidence of provider-account linkage and
   apply condition 1's written acceptance where it applies. Any control needed to prevent a
   loss at a linked provider account stays required.
-- **Safe stop and recovery.** Rehearse recovery and cancellation on separate hosts before the
-  first call. Stop new admission and suspend unsubmitted payments on loss of the designated
-  standby or whenever safe writes cannot be verified. Stop processes that could still make
-  provider mutations. Restart with `allow_orders` false only when safe writes are verified.
-  Keep synchronous writes, fencing and ordinary restart safety, including the safeguards
-  exercised by `CNF-56`, `CNF-294` and `CNF-296`. Retain the independent order, invoice,
-  payment and cleanup evidence outside the deployment and use it to reconcile lost replies,
-  unresolved orders and in-flight payments. Resume only on intact authoritative history, with
-  a verified designated standby and the loss-of-admission conditions cleared. If continuation
-  would require promotion or replacement of authoritative history, keep the deployment stopped
-  and end the pilot through independent reconciliation and cleanup. The rehearsal MUST show
-  that an old or replacement process cannot use pilot credentials to resume provider mutations.
+- **Safe stop and recovery.** Rehearse recovery and cancellation on separate hosts. On loss of the
+  designated standby or unverifiable safe writes, stop new admission, suspend unsubmitted
+  payments and stop every process that could still mutate the provider. Keep synchronous writes,
+  fencing and ordinary restart safety (`CNF-56`, `CNF-294`, `CNF-296`). Keep independent order,
+  invoice, payment and cleanup evidence outside the deployment. Restart with `allow_orders`
+  false only once safe writes are verified on intact authoritative history with a verified
+  standby. Reconcile outstanding work and payments from independent evidence before resuming.
+  If continuation needs promotion or replacement of authoritative history, bar both old and
+  replacement processes from provider mutations and end through independent reconciliation
+  and cleanup.
 - **Admission record and review.** Demonstrate `CNF-374` last, with the record and independent
   reviewer below.
 
@@ -536,12 +529,16 @@ has no customer base to protect in the pilot. It does not apply from the pilot's
 pilot ends or its first customer, whichever comes first.
 
 **The pilot's gate.** Before the deployment's first call to the real provider account, every
-applicable item in `10-conformance-checklist.md` other than `CNF-374` is demonstrated except an
-item that the pilot's admission record shows waiting for exactly one of the reasons below, and then `CNF-374` is
-demonstrated. An item scoped entirely to a different provider or channel is outside the
-configuration when the record establishes that provider or channel is absent. An item with
-both general and provider-specific assertions still applies to its general assertions and
-to the configured providers and channels.
+applicable item in `10-conformance-checklist.md` except `CNF-374` is demonstrated or accounted for
+under the reasons below. Then demonstrate `CNF-374`. Assertions specific to an absent provider
+or channel are outside the configuration once the record proves the absence. General assertions
+and those about configured providers and channels remain applicable.
+
+For the small-cap profile, an applicable item may have named assertions waiting under (a), (b),
+or (d). Give one reason for each omission, demonstrate the remaining assertions before the first
+call unless they qualify under (c), and keep the item open until all its assertions are demonstrated.
+For other pilots, (a) and (b) apply to whole items. In the list below, evaluate those reasons
+against only the named assertions when used for part of an item.
 
 - **(a) unreachable:** no path the item exercises is reachable in the pilot, and the record names
   what makes it so — a driver, rail or offer the deployment does not configure, or an operation
@@ -557,28 +554,21 @@ to the configured providers and channels.
   fall-back where the item states one, such as `CNF-180`'s "Failing that, the driver declares no
   correlator". `CNF-182`'s live test-mode assertion, if it waits, is demonstrated before the first
   paid create;
-- **(d) bounded loss, small-cap wallet profile only**. Every applicable assertion protects only
-  the accounting, display or recovery of valueless tenant funds, the preservation of disposable
-  data, or continued operation on replaced history after a safe stop. The record names the
-  property, the worst effect of losing it and the demonstrated controls that contain the effect.
-  For test funds and disposable data, the admitted loss may include a wrong test balance, lost
-  history or loss of the one paid machine. For restoration of service, the fallback is to end
-  through independent reconciliation and cleanup. An item stays required if any applicable
-  assertion is needed to enforce condition 2's order limit, preserve the wallet bound or payer
-  isolation, protect credentials or linked provider accounts, stop unsafe work, reconcile an
-  outstanding order or payment, or establish effective cleanup. A failure that could leave
-  liability outside prepayment or a resource the operator cannot identify and release cannot
-  use this reason.
+- **(d) bounded loss, small-cap wallet profile only.** An assertion may wait if it protects only
+  valueless tenant funds, disposable data, or continued operation on replaced history after a
+  safe stop. Record the property, its worst loss and the demonstrated controls that contain it.
+  A wrong test balance or lost history MUST NOT confer authority to order or pay. Loss of
+  authoritative history uses the independent end procedure above.
 
-No item that bounds the pilot's provider spend, the cleanup of its machine and of every billable
-attachment that can survive it (`PRV-49`, `CNF-354`), the protection of the provider credential,
-or recovery from a crash, a restart or a failover waits under reason (a) or (b).
-For the small-cap profile, demonstrate the required-first safeguards above, including their
-fault cases, before the deployment's first call. Reason (c) still applies to other assertions
-that need the live provider, subject to the wallet option's dated evidence requirement.
+Outside the small-cap profile, no item that bounds provider spend, machine or attachment cleanup,
+provider credential protection or crash, restart or failover recovery waits under (a) or (b).
+For the small-cap profile, demonstrate the safeguards above and every assertion they depend on
+before the first call, including the fault cases. A deferral MUST NOT leave liability outside
+prepayment or a resource the operator cannot identify and release. Reason (c) remains available
+for other assertions that genuinely need the live provider.
 
 **Admission record.** The record MUST identify the configuration and dedicated provider
-account, each waiting item and its reason, the cap and its evidence, and the first intended
+account, each waiting item or assertion and its reason, the cap and its evidence, and the first intended
 order's worst case. It MUST name the provider records to read, their schedule, the operator's
 stop procedure and the evidence of its rehearsal. The LNVPS record also carries the wallet
 funding and fee envelope, the dated evidence resolving the hosted assumptions, and how the
