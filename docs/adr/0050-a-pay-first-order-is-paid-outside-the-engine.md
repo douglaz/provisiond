@@ -8,6 +8,10 @@ month and the provider's actual paid expiry for entitlement. A duration fixed be
 can cover February and a 31-day month without moving an actual expiry. `PRV-51` owns the
 declaration and the payer handoff. The restricted record belongs to `STO-61`.
 
+For settlement, retain when the machine was first observed delivered. A machine can appear in
+the provider's inventory after its paid period has ended. The pre-expiry delivery requirement
+in `PRV-51` keeps that late discovery from becoming a customer debit.
+
 BTC pricing uses the fixed unit conversion in `LDG-4`. Market observations measure an
 exchange between currencies and add no information to a conversion within BTC.
 

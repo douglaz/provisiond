@@ -4954,7 +4954,10 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       pay the invoice. The operator retrieves only the durable payable invoice on the primary
       through read-only access. Assert a pending or already successful payment of the same hash,
       an expired invoice and an authorization for a different operation or hash each prevent
-      payment. Assert no operation view, summary or log carries the encoded invoice
+      payment. With funds available, suspend authorization after the initial read and assert no
+      payment. Race two submissions on the same hash and lose the first reply. Assert no second
+      submission after restart while the first remains pending. Assert no operation view, summary
+      or log carries the encoded invoice
       (`STO-61`). Assert an invoice in another currency, or above the offer's provider-native
       price for one paid period plus its setup fee, is recorded as refused and never paid. Drop the
       invoice request's reply and assert it is not repeated, the create takes
@@ -4963,9 +4966,11 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       unable to settle. Restart the engine between a recorded invoice and its payment and assert
       the payment is accounted for before the create is resolved. Make the provider mark an
       invoice paid and deliver no machine: assert no second payment, `needs_reconciliation`, no
-      customer debit, and the amount paid as an operator deficiency on resolution. Assert a
-      customer is debited, at settlement or resolution `observed`, only after the provider's
-      record shows the invoice paid and the machine delivered. Declare one calendar month at its
+      customer debit, and the amount paid as an operator deficiency on resolution. Compare a
+      paid order first observed delivered at expiry or later with a matching delivery observed
+      before expiry and retained across restart. The late-only case enters reconciliation with
+      no customer debit and keeps cleanup evidence. With the original commitment, the timely
+      case can settle once. Declare one calendar month at its
       31-day bound, pay one month's price, and return an earlier effective expiry in a short
       month. For a BTC-priced offer, use exact amounts in different quoted BTC units that
       normalize to the same millisatoshi amount. With no exchange feeds, assert the correct
@@ -4977,9 +4982,11 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       stops at the recorded expiry, and any remaining commitment releases only on confirmed
       absence and attachment release. Assert credit returned on delete reduces no recorded cost
       and credits no tenant. Release a create commitment while its invoice is still payable,
-      then recover an actual payment. Assert the customer is not debited, the invoice amount is
-      recorded once as the operator's cost, and the paid invoice neither leaves a duplicate
-      payable nor covers an unrelated charge in the same UTC month. (`PRV-51`, `DOM-19`,
+      abandon the create and confirm the original operation can retire. Assert an unpaid
+      abandonment creates no deficiency. Then independently establish a payment from retained
+      evidence after an uncertain abandonment, at an amount below the parked amount. Assert
+      no customer debit, exactly one actual cost through replay and retention, and no duplicate
+      payable or coverage of another charge in the same UTC month. (`PRV-51`, `DOM-19`,
       `LDG-4`, `LDG-32`, `LDG-39`, `LDG-75`)
 
 ## First-contact account record (`ADR-0051`, added 2026-12-13)

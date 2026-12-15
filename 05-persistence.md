@@ -643,8 +643,11 @@ durable and append-only under its operation identifier, including the marker com
 the single invoice request, the encoded invoice and decoded fields, the payable or refused
 decision, and subsequent payment and resolution evidence. The payer handoff reads this
 restricted record. The encoded invoice MUST NOT appear in `request_summary`, operation views
-or logs. A restart MUST recover the same request marker and recorded invoice. The evidence needed
-to reconcile payment and provider cost MUST survive operation retention until accounted for.
+or logs. An ordinary restart MUST recover the same request marker and recorded invoice.
+Retain the originating operation and provider account identifiers, provider order, currency,
+invoice hash, actual native invoice and payment amounts, and references to the first-unit and
+setup-cost entries or deficiencies as each is established. This attribution MUST survive operation retention and
+remain resolvable for as long as it affects `LDG-75` accrual.
 
 **STO-10** An unrecognized `status` value read back from the store MUST be a hard error,
 not a silent default. Corruption or a downgrade MUST NOT be interpreted as `queued`.
@@ -1220,9 +1223,10 @@ is required on every deficiency, written by its producer in the producing transa
 cost's provider account. For machine/attachment costs the producer resolves the account through
 the subject. Every producer in `LDG-39` of a deficiency for an order-landed obligation it parks —
 the setup fee's, the prepaid first unit's (*reworded over both 2026-10-08, `ADR-0033`*) — MUST
-populate this `provider_account` from the originating `operations.provider_account` in the same
-transaction as the deficiency, including the absent-but-charged and abandoned-estimate branches
-with no machine row. *Producer detail moved here 2026-10-04 (`pv-gip.39`, U2).* Subsequent account attribution MUST
+populate this `provider_account` from the originating `operations.provider_account` or its
+retained pay-first attribution under `STO-61`, in the same transaction as the deficiency.
+This includes the absent-but-charged and invoiced-later abandoned-estimate branches with no
+machine row. *Producer detail moved here 2026-10-04 (`pv-gip.39`, U2).* Subsequent account attribution MUST
 read this field, without depending on a retained operation or a machine for a machine-less create.
 A deficiency for such an obligation with no machine uses `subject_kind: operation` and the
 originating operation's id as `subject_id`, one record per obligation and cause under its own

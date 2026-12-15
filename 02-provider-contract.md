@@ -278,12 +278,15 @@ operation before the next step begins:
    primary through restricted read-only access. The read MUST return only the current payable
    invoice, with its recorded renewal and any required credit readings, while the create is
    unresolved, the invoice unexpired, and provider payment unrecorded. The payer independently
-   decodes it, checks the recorded fields, and pays only on an external authorization naming that
-   operation and hash. Before paying, the payer MUST check its durable record and refuse payment
-   while a payment of that hash is pending or has succeeded. The operator retains the authorization
-   and payment evidence outside the engine and supplies its reference on operator resolution.
-   The payer's funds and the external authorization bound the payment. The payment and its
-   routing fee are the operator's provider cost, paid with the operator's own money.
+   decodes it, checks the recorded fields, and pays only on an external authorization naming
+   that operation and hash. Before submitting payment, the payer MUST recheck the payable record against the
+   authoritative primary and reserve a durable pending payment under that hash. The payer MUST
+   serialize this check, reservation and submission to the rail with suspending authorization
+   and with any other submission for the hash. A pending or successful payment prevents another
+   submission. An uncertain submission
+   remains pending until the payer establishes whether it settled or can still settle. The
+   operator retains the authorization and payment evidence outside the engine and references it
+   on operator resolution. The operator pays the invoice and routing fee with business funds.
 5. **Paid.** The create treats the invoice as paid only on the provider's record showing it paid;
    the payer's report alone does not.
 6. **No second invoice.** The engine never requests a second invoice for an order. After step 1's
@@ -297,16 +300,16 @@ operation before the next step begins:
    the unpaid order bought nothing and no machine can come from it; the operator deletes the unpaid
    order where the provider's API can. A new invoice for the same purchase comes only from a new
    create after that resolution.
-7. **Paid but unavailable.** Where the provider's record shows the invoice paid and no machine is
-   delivered, the create MUST NOT be paid again; it takes `needs_reconciliation` and resolves
-   observed if the machine is delivered, otherwise absent or abandoned with the amount paid as an
-   operator deficiency (`LDG-39`). A provider action that delivers the machine without a new
-   payment MAY be used.
+7. **Paid but unavailable.** If an invoice is paid but qualifying delivery is missing, the
+   create MUST take `needs_reconciliation` and MUST NOT be paid again. A provider action that
+   delivers without another payment MAY be used. If the order is resolved absent or abandoned,
+   see `LDG-39` for the operator deficiency.
 
-**Customer settlement.** A create resolves `observed`, by `OPS-27`'s automatic resolution or by
-`OPS-31`'s operator verb, only where the provider's record shows its invoice paid and the machine
-delivered; until then a machine read for the order resolves nothing. A create posts `LDG-39`'s
-customer debit, at settlement or at resolution `observed`, only on that same evidence.
+**Customer settlement.** Settlement or resolution `observed` requires the provider's record of
+the matching invoice paid and retained evidence that delivery was observed strictly before the
+recorded paid expiry. A machine first observed delivered at or after expiry MUST NOT authorize
+the customer debit. Evidence of delivery within the entitlement remains usable on restart.
+An absence read may still supply evidence for a qualified resolution `absent`.
 A settlement known to have used provider credit or another unapproved payment path MUST remain
 out of ordinary settlement and MUST NOT authorize a customer debit. The operator reconciles
 the payment and the resource, including any cleanup it requires.
@@ -315,11 +318,9 @@ is ambiguous until resolved.
 
 **Paid period declaration.** For a pay-first offer priced for one calendar month of service, the
 driver MUST declare `recurring_period: month` and `billing_unit.seconds: 2678400`, the
-31-day upper bound. The recurring price is the offered price for one month. For first-unit and
-reserve arithmetic, normalize it over that declared span so one unit at the native rate costs one
-month. The declared span sizes the first unit and the reserve. The provider supplies the expiry
-timestamp and the ledger uses its UTC reporting month. The requested runway may contribute to the
-commitment beyond the paid period and authorizes no extension.
+31-day upper bound. Use one month's offered price over that declared span for first-unit and
+reserve arithmetic. The requested runway may contribute to the commitment beyond the paid
+period and authorizes no extension.
 
 **Entitlement end.** A pay-first machine's paid period ends at the expiry the provider records for
 it, and with renewal off nothing more is charged for that period. When the create settles, or

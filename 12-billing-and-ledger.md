@@ -1294,19 +1294,17 @@ with the existing release and deficiency paths below and no new debit from avail
 | Resolved *absent* | **Released in full**; no fee was incurred at the provider — **except where the provider's own transaction shows the order landed and a fee was charged for a machine that is nonetheless gone** (`OPS-27`'s direct read past the visibility window), in which case the fee is an **operator deficiency** (`LDG-66`, cause `unrecoverable_setup_fee`) and the customer is not charged (*row added 2026-09-05*) — *and the prepaid unit the same, on its own evidence, as its own record, cause `unrecoverable_first_unit` (`ADR-0033`)* |
 | Resolved *abandoned* (`OPS-31`) | **Never debited to the customer.** The commitment is closed and released in full (`LDG-32`), the parked obligations are cleared, and the fee becomes an **operator deficiency** (`LDG-66`, `LDG-67`) — *the prepaid unit its own, cause `unrecoverable_first_unit` (`ADR-0033`)* — the operator gave up establishing whether the order landed, and charging a customer for an outcome nobody established is not defensible |
 
-*Amended 2026-12-13 and 2026-12-15 (`ADR-0050`): on a pay-first channel (`PRV-51`) the first row and the
-resolved-observed row debit only where the provider's record shows the invoice paid as well as the
-machine delivered; a create resolved absent under `PRV-51`'s step 6 takes the resolved-absent row's
-full release. An invoice that is still payable after release may become an operator cost. The
-operator MUST track up to the recorded invoice amount plus the authorized routing fee as exposure
-until payment is resolved. On abandonment, record incurred pay-first cost only if there is
-evidence of payment. Where payment is confirmed and the order is absent, abandoned, or delivered after
-the create commitment was released, the actual native invoice amount is the operator deficiency.
-Use `unrecoverable_first_unit` for the paid unit and `unrecoverable_setup_fee` for the documented
-setup portion, if any. Record the confirmed cost once by provider account and invoice hash, even
-when the evidence arrives after resolution. Record any actual routing fee as operator payment
-cost separately. Neither the deficiency nor the routing fee authorizes a debit from available
-balance or from a later commitment.*
+**Pay-first settlement** (`ADR-0050`). The customer debit requires `PRV-51`'s paid and timely
+delivery evidence and the original commitment. An absent or abandoned create releases its
+remaining commitment. An invoice that is still payable after release may become an operator cost.
+Track its total and authorized routing fee as exposure until resolved. If there is confirmed
+payment and no authorized customer debit on absent or abandoned resolution, or on observed
+resolution after release, record the actual native invoice amount as the operator deficiency.
+Use `unrecoverable_first_unit` for the paid unit and `unrecoverable_setup_fee` for any documented
+setup portion. Record each component once per provider account and invoice hash, including when
+payment evidence arrives after resolution. The operator records the actual routing fee
+separately. Pay-first deficiencies come from confirmed payments, and those costs authorize
+neither a debit from available balance nor a debit from a later commitment.
 
 *Amended 2026-10-04 (`pv-gip.39`, J2; ownership consolidated for U2):* setup-fee — and, since
 2026-10-08, first-unit — deficiency `provider_account` production and durable account attribution
@@ -1867,9 +1865,10 @@ why the seed reads that copy and neither the live offer nor this record.
 latest attempt's fee" — a second representation of a figure the entries already held, and the same
 shape `LDG-73` was withdrawn for. They are gone; nothing needed a scalar that a read of the latest
 entry does not answer.*
-*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the parked amounts are the customer's
-side only. The operator's payment of the provider's invoice is never parked here or posted as an
-entry; it is recorded in the payer's record outside the deployment (`PRV-51`).*
+*Pay-first exception (`ADR-0050`): the parked amounts are only potential customer debits.
+On any resolution, use the pay-first settlement rule in `LDG-39`. Its operator cost comes
+from payment evidence, and the outcomes below for absorbing parked amounts as deficiencies
+apply only to invoiced-later orders.*
 
 Each parked obligation — the fee's and the unit's — is settled **on every resolution**, and on
 resolved-observed the settlement MUST
@@ -2156,13 +2155,12 @@ stays accrued even when later months have invoices. Voiding the last non-negativ
 month restores that month's accrual. Reference validity and corrected re-recording belong
 to `STO-57`.
 
-**Pay-first invoices have order coverage.** For a purchase under `PRV-51`, the provider's
-confirmed invoice and matching payment are retained together by provider account, currency,
-order and invoice hash. The confirmed payment discharges exactly that invoice. An unpaid invoice
-is still possible exposure in the payer's record and creates no provider payable. The pair
-does not cover a ledger billing month under the rule above. Exclude the matched first-unit and
-setup cost entries or deficiencies from uncovered accrual because that purchase is already paid.
-Do not offset any unrelated cost on the account or count a payer routing fee as a provider payable.
+**Pay-first invoices have order coverage.** Use `STO-61`'s retained invoice, payment and
+cost attribution. A confirmed full payment discharges that invoice and removes only that
+order's matched first-unit and setup cost from uncovered accrual. This pair contributes zero
+to B and supplies no month coverage. It MUST NOT be re-entered as a monthly invoice and
+payment. A payable but unsettled pay-first invoice is exposure in the payer's record. A
+payer routing fee is an operator cost outside provider payables.
 
 Accrual MUST be derived at check/read time, never separately stored. Each eligible recorded
 provider cost belongs to a month:

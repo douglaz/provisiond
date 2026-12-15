@@ -120,10 +120,11 @@ shape), or a pay-first machine with its paid expiry recorded (`PRV-51`), MUST be
 `cancellation_scheduled` until the resource is independently
 recorded gone (`LDG-74`, `API-63`), whether before or after the effective date. Passing the date
 alone is no evidence of absence. *Amended 2026-10-11 (`ADR-0037`, Q21/Q22).*
-The effective cancellation date MUST be stored alongside the state. For invoiced-later
-cancellation, the window between acceptance and that date remains continuing cost. For pay-first,
-a provider reading of stopped during grace updates observation evidence while preserving the
-scheduled state and the recorded paid expiry.
+The effective cancellation date MUST be stored alongside the state. For invoiced-later cancellation,
+the window between acceptance and that date remains continuing cost. For a pay-first machine,
+write the paid expiry at settlement or observed resolution, and preserve it on all later
+provider reads. Record later provider state and expiry as observation evidence, including
+stopped readings during grace.
 
 **DOM-8** Machine state is a *cache* of provider truth, refreshed by explicit refresh
 operations, opportunistically after actions, and by the account sweep described below. The system
