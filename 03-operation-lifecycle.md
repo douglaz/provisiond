@@ -522,7 +522,8 @@ flowchart TD
     D --> E{"How many resources?"}
 
     E -- "exactly one" --> V{"Direct read, OPS-27 / PRV-36"}
-    V -- "present" --> F["Resolved-observed"]
+    V -- "present with required<br/>settlement evidence" --> F["Resolved-observed"]
+    V -- "present without required<br/>pay-first settlement evidence" --> M
     V -- "not_found inside window<br/>or failed read" --> WAIT
     V -- "not_found past<br/>visibility window" --> K
     F --> F1{"Was the commitment<br/>already released by OPS-33?"}
@@ -569,12 +570,15 @@ for the operation's correlator (`PRV-26`, `PRV-27`) on **every ordering channel 
 reaches** (`PRV-38`), takes the union of what those searches return, and reaches one of the four
 outcomes below:
 
+Before settle-time success or resolution `observed` on a pay-first channel, the system MUST
+apply `PRV-51`'s **Customer settlement** rule.
+
 | Finding | Resolution | Effect on the commitment |
 |---|---|---|
-| Exactly one resource across every channel | **Resolved-observed.** Attach it and complete the operation as though it had succeeded. | Becomes the machine's running commitment (`OPS-36` where it was already released) |
+| Exactly one resource across every channel, confirmed and with the required settlement evidence | **Resolved-observed.** Attach it and complete the operation as though it had succeeded. | Becomes the machine's running commitment (`OPS-36` where it was already released) |
 | The provider's search is authoritative and returns nothing on any channel, and the negative window has elapsed — or a matched resource is read directly and is gone, past `PRV-36`'s window | **Resolved-absent.** No resource exists to attach — *"the mutation did not happen" until 2026-09-05, which the matched-and-gone case falsifies: the order landed and left nothing* | Closed and released in full (`LDG-32`); a charged fee per `LDG-39`'s absent row |
 | More than one resource across every channel | **Unresolved — duplicate.** MUST NOT auto-attach either. Surface both for operator remediation (`OPS-38`). | Released per `OPS-33`; the duplicate is operator cost |
-| Any one of the searches cannot be made authoritative — the provider cannot filter, the listing window has expired, or no verified correlator exists for the operation's ordering channel (`PRV-33`) | **Unresolved.** Escalate to an operator (`OPS-31`, `WIR-35`). | Released per `OPS-33`, which applies here too |
+| Any one of the searches cannot be made authoritative — the provider cannot filter, the listing window has expired, or no verified correlator exists for the operation's ordering channel (`PRV-33`) — or a confirmed pay-first match lacks settlement evidence | **Unresolved.** Escalate to an operator (`OPS-31`, `WIR-35`). | Released per `OPS-33`, which applies here too |
 
 **Amended 2026-10-09 (`ADR-0040`): a lost-reply auction create uses the per-order fingerprint search across every ordering channel. The matched transaction supplies its delivered `server_number` for the confirming read. Offer-number equality is not assumed; an offer-number `not_found` cannot establish absence and a positive offer-number read alone cannot attribute the machine to this order.**
 
@@ -583,7 +587,8 @@ row MUST be confirmed by a direct read before it attaches anything.** `08-provid
 records, from a live order, that Hetzner Robot's transaction "still" reports `status: "ready",
 server_number: N` after the server is gone — "the listing outlives the machine". So resolution
 MUST follow a match with *get machine* (`PRV-12`) on the matched `external_id`. Where that read
-finds the machine, the first row applies. **Where it returns `not_found` inside `PRV-36`'s
+finds the machine and the required settlement evidence is complete, the first row applies.
+**Where it returns `not_found` inside `PRV-36`'s
 visibility window, the operation stays unresolved and resolution retries on its next pass** — a
 Robot order reports `ready` with a server number before the server API lists the machine, and a
 read inside that window is not evidence of absence. **Where it returns `not_found` past the
@@ -601,7 +606,8 @@ reconciliation attached, metered and fee-settled a ghost.*
 **A create MUST NOT settle `succeeded` on the strength of the reply in hand alone.** Before the
 terminal write the system MUST search the correlator across every ordering channel the driver
 reaches (`PRV-38`) and MUST settle `succeeded` only where that search yields exactly one
-resource, confirmed by the direct read above. **After acceptance, zero or many resources, a
+resource, confirmed by the direct read above, with the required settlement evidence.
+**After acceptance, missing pay-first settlement evidence, zero or many resources, a
 failed search, or any non-authoritative search MUST leave the create in `needs_reconciliation`**;
 a failed confirming read likewise cannot establish success or settle-time absence. Later
 resolution follows the rows above. A create settles exactly one machine, so **more** than one is

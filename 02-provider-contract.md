@@ -307,8 +307,9 @@ operation before the next step begins:
 
 **Customer settlement.** Settlement or resolution `observed` requires the provider's record of
 the matching invoice paid and retained evidence that delivery was observed strictly before the
-recorded paid expiry. A machine first observed delivered at or after expiry MUST NOT authorize
-the customer debit. Evidence of delivery within the entitlement remains usable on restart.
+recorded paid expiry. The provider's inventory can show a machine after its paid period ends.
+A machine first observed delivered at or after expiry MUST NOT authorize the customer debit.
+Evidence of delivery within the entitlement remains usable on restart.
 An absence read may still supply evidence for a qualified resolution `absent`.
 A settlement known to have used provider credit or another unapproved payment path MUST remain
 out of ordinary settlement and MUST NOT authorize a customer debit. The operator reconciles

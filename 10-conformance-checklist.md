@@ -4970,8 +4970,12 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       customer debit, and the amount paid as an operator deficiency on resolution. Compare a
       paid order first observed delivered at expiry or later with a matching delivery observed
       before expiry and retained across restart. The late-only case enters reconciliation with
-      no customer debit and keeps cleanup evidence. With the original commitment, the timely
-      case can settle once. Declare one calendar month at its
+      no customer debit and keeps cleanup evidence. For a channel with a verified correlator,
+      run the late-only case through `OPS-27`'s confirmed-match path and assert it stays unresolved.
+      With the original commitment open and delivery observed before expiry, let the payer report
+      success while the provider still records the invoice as unpaid. Assert no settlement or
+      customer debit. When the provider records the matching payment, assert one settlement and
+      one customer debit. Declare one calendar month at its
       31-day bound, pay one month's price, and return an earlier effective expiry in a short
       month. For a BTC-priced offer, use exact amounts in different quoted BTC units that
       normalize to the same millisatoshi amount. With no exchange feeds, assert the correct
