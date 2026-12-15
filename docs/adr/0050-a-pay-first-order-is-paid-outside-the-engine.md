@@ -1,7 +1,21 @@
 # A pay-first order is paid outside the engine, and only a paid, delivered order charges a customer
 
-**Status:** proposed (2026-12-13). The owner asked for this amendment, written and reviewed, before
-any implementation; accepting it is the owner's decision.
+**Status:** landed (2026-12-13, `92d8af1`). The owner asked for the amendment to be written and
+reviewed before implementation.
+
+**Amendment (2026-12-15).** The local pay-first journeys use a 31-day declaration for one calendar
+month and the provider's actual paid expiry for entitlement. A duration fixed before the order
+can cover February and a 31-day month without moving an actual expiry. See `PRV-51` for the
+declaration, payer handoff, customer settlement and credit auto-apply. The restricted record
+belongs to `STO-61`.
+
+BTC pricing uses the fixed unit conversion in `LDG-4`. Market observations measure an
+exchange between currencies and add no information to a conversion within BTC.
+
+The exact stopped-in-grace state and commitment release belong to `DOM-19` and `LDG-32`.
+The operator's late-payment exposure is accounted for under
+`LDG-39` and `LDG-75`. An entire UTC month's accrual would disappear if a single-machine invoice
+were recorded as covering that month.
 
 ## Context
 
@@ -73,6 +87,5 @@ Four things in the set do not fit that shape as written:
   the operator's payment stays open in the payer's record until the provider's record settles it.
 - Renewal is specified only as far as turning automatic renewal off. Extending a paid period is a
   new payment under the same rule, specified when a driver needs it.
-- `OVR-20` is unchanged. This record approves no pilot, hosted or otherwise, and a payer's balance
-  is not a substitute for `OVR-20`'s cap or any of its conditions.
+- Pilot admission belongs to `OVR-20`. The subsequent LNVPS wallet decision is in `ADR-0052`.
 - No driver is added to the launch set (`ADR-0010`).

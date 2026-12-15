@@ -177,8 +177,9 @@ write-ahead logging, which are the withdrawn engine's pragmas. On PostgreSQL the
 **Rules about the connection follow** (added 2026-09-12, `ADR-0022`). The client-side deadline
 on any store call MUST NOT be shorter than the server-side timeouts above, so that the server
 decides a statement's fate before the client gives up and a lost reply is only ever a dead
-transport (`OPS-49`), or a commit returned with PostgreSQL's replication warning. A standby wait has no server-side timeout and is excluded from that call's
-store-call and Store-retry deadlines. A dead transport during it is found by the connection's TCP
+transport (`OPS-49`), or a commit returned with PostgreSQL's replication warning. A standby wait has no server-side timeout and is excluded from the
+store-call deadline. For the separate Store-retry accounting, `OPS-49` says "Standby wait the observer
+could not sample MAY count against the bound." A dead transport during the wait is found by the connection's TCP
 keepalives (`OVR-19`). `OPS-21`'s stop bounds still apply. And a connection abandoned mid-transaction before it sends COMMIT — by a timeout, a cancelled
 worker or a lost reply — MUST be reset before it returns to the pool, or the next checkout inherits
 an aborted transaction.
@@ -636,6 +637,17 @@ enumeration makes the phrase finite.*
 **STO-19** `resolution` and its evidence columns MUST be write-once. A `needs_reconciliation`
 record that can be silently re-resolved is an audit trail that can be edited, and these records
 exist precisely for the cases where money moved and nobody is sure.
+
+**STO-61** For a pay-first create, the ordered outcomes and evidence of `PRV-51` MUST be
+durable and append-only under its operation identifier, including the marker committed before
+the single invoice request, the encoded invoice and decoded fields, the payable or refused
+decision, and subsequent payment and resolution evidence. The payer handoff reads this
+restricted record. The encoded invoice MUST NOT appear in `request_summary`, operation views
+or logs. An ordinary restart MUST recover the same request marker and recorded invoice.
+Retain the originating operation and provider account identifiers, provider order, currency,
+invoice hash, actual native invoice and payment amounts, and references to the first-unit and
+setup-cost entries or deficiencies as each is established. This attribution MUST survive operation retention and
+remain resolvable for as long as it affects `LDG-75` accrual.
 
 **STO-10** An unrecognized `status` value read back from the store MUST be a hard error,
 not a silent default. Corruption or a downgrade MUST NOT be interpreted as `queued`.
@@ -1211,9 +1223,10 @@ is required on every deficiency, written by its producer in the producing transa
 cost's provider account. For machine/attachment costs the producer resolves the account through
 the subject. Every producer in `LDG-39` of a deficiency for an order-landed obligation it parks —
 the setup fee's, the prepaid first unit's (*reworded over both 2026-10-08, `ADR-0033`*) — MUST
-populate this `provider_account` from the originating `operations.provider_account` in the same
-transaction as the deficiency, including the absent-but-charged and abandoned-estimate branches
-with no machine row. *Producer detail moved here 2026-10-04 (`pv-gip.39`, U2).* Subsequent account attribution MUST
+populate this `provider_account` from the originating `operations.provider_account` or its
+retained pay-first attribution under `STO-61`, in the same transaction as the deficiency.
+This includes the absent-but-charged and invoiced-later abandoned-estimate branches with no
+machine row. *Producer detail moved here 2026-10-04 (`pv-gip.39`, U2).* Subsequent account attribution MUST
 read this field, without depending on a retained operation or a machine for a machine-less create.
 A deficiency for such an obligation with no machine uses `subject_kind: operation` and the
 originating operation's id as `subject_id`, one record per obligation and cause under its own

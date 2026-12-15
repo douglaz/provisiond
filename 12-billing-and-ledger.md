@@ -43,6 +43,16 @@ conversion.
 its source, its observation time, the haircut in basis points, and the rounding rule version —
 denormalised onto the entry, so it remains self-explanatory after any rate table is pruned.
 
+**BTC unit conversion.** For provider amounts priced in BTC, use millisatoshis as the recorded
+native minor unit. Convert exact quoted units to that scale before comparing or adding amounts.
+One BTC is 100,000,000 satoshis or 100,000,000,000 millisatoshis. The conversion to satoshis is
+`1/1000` with zero conversion haircut and the ordinary `LDG-28` rounding. Where conversion
+evidence is required, record source `btc_unit_identity` and timestamp `1970-01-01T00:00:00Z`
+as the fixed definition. This supplies an available conversion for pricing, commitment,
+metering, recovery, payables and solvency. Exchange-rate observation, freshness and outage rules
+apply only to currencies that need an exchange rate. A BTC leg MUST NOT use or write an
+exchange-rate observation or start a rate outage from the absence of one.
+
 **LDG-28** **Rounding is specified per direction and applies everywhere, not only to
 conversions.** Debits round up, credits round down, and a commitment's required amount rounds up.
 Releasing a commitment returns **the exact satoshi amount still reserved** and performs no
@@ -328,6 +338,12 @@ this requirement as the closing rule and the commitment state machine above drew
 "every terminal outcome" list named four and the set had five.* And the abandonment row is scoped to
 the kinds that opened a commitment: an install or a delete opens none, and the only one within reach
 is the machine's **running** commitment, which abandonment MUST NOT release (`OPS-31`).
+
+For a delivered pay-first machine, the commitment MUST stay open through provider grace
+until authoritative absence and any required billable attachment release are recorded.
+The meter still stops at the earlier of the recorded paid expiry and observed absence.
+Expiry alone triggers no release. Account termination still takes the
+termination outcome above.
 
 The outcome "the create fails deterministically" includes the create row's case. `OPS-11` says "Any create failure the worker records before any step-9 request (before any per-order key upload or order request) MUST settle `failed`, whatever its kind."
 
@@ -1278,12 +1294,17 @@ with the existing release and deficiency paths below and no new debit from avail
 | Resolved *absent* | **Released in full**; no fee was incurred at the provider — **except where the provider's own transaction shows the order landed and a fee was charged for a machine that is nonetheless gone** (`OPS-27`'s direct read past the visibility window), in which case the fee is an **operator deficiency** (`LDG-66`, cause `unrecoverable_setup_fee`) and the customer is not charged (*row added 2026-09-05*) — *and the prepaid unit the same, on its own evidence, as its own record, cause `unrecoverable_first_unit` (`ADR-0033`)* |
 | Resolved *abandoned* (`OPS-31`) | **Never debited to the customer.** The commitment is closed and released in full (`LDG-32`), the parked obligations are cleared, and the fee becomes an **operator deficiency** (`LDG-66`, `LDG-67`) — *the prepaid unit its own, cause `unrecoverable_first_unit` (`ADR-0033`)* — the operator gave up establishing whether the order landed, and charging a customer for an outcome nobody established is not defensible |
 
-*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel (`PRV-51`) the first row and the
-resolved-observed row debit only where the provider's record shows the invoice paid as well as the
-machine delivered; a create resolved absent under `PRV-51`'s step 6 takes the resolved-absent row's
-full release, no fee having been incurred; and a paid order
-whose machine is never delivered is the absent row's exception, with the amount paid as the
-operator deficiency and the customer not charged.*
+**Pay-first settlement** (`ADR-0050`). The customer debit requires `PRV-51`'s paid and timely
+delivery evidence and the original commitment. An absent or abandoned create releases its
+remaining commitment. An invoice that is still payable after release may become an operator cost.
+Track its total and authorized routing fee as exposure until resolved. If there is confirmed
+payment and no authorized customer debit on absent or abandoned resolution, or on observed
+resolution after release, record the actual native invoice amount as the operator deficiency.
+Use `unrecoverable_first_unit` for the paid unit and `unrecoverable_setup_fee` for any documented
+setup portion. Record each component once per provider account and invoice hash, including when
+payment evidence arrives after resolution. The operator records the actual routing fee
+separately. Pay-first deficiencies come from confirmed payments, and those costs authorize
+neither a debit from available balance nor a debit from a later commitment.
 
 *Amended 2026-10-04 (`pv-gip.39`, J2; ownership consolidated for U2):* setup-fee — and, since
 2026-10-08, first-unit — deficiency `provider_account` production and durable account attribution
@@ -1344,7 +1365,8 @@ route no machine priced in that currency: `LDG-16` holds the predicate, and a fu
 already queued waits as `OPS-41` orders), and **the solvency check** (MUST continue over the
 terms it can value). The check MUST evaluate `LDG-17`'s inequality and `LDG-20`'s stress using
 held satoshis and the float, which need no currency rate, and the payables and stress legs of
-currencies whose windows yield rates and whose outage costs are finalized, valued at those rates.
+currencies with an available conversion and finalized outage costs, valued at those conversions.
+See `LDG-4` for the BTC unit conversion.
 Asset treatment remains `LDG-53`'s and `LDG-20`'s. *Amended 2026-10-04 (`pv-gip.39`):*
 a currency leg with any open `rate_outage` row is not valued even if its rate exists. The check
 MUST omit that currency's non-negative payables and stress leg, as it does for an unrated currency.
@@ -1843,9 +1865,10 @@ why the seed reads that copy and neither the live offer nor this record.
 latest attempt's fee" — a second representation of a figure the entries already held, and the same
 shape `LDG-73` was withdrawn for. They are gone; nothing needed a scalar that a read of the latest
 entry does not answer.*
-*Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the parked amounts are the customer's
-side only. The operator's payment of the provider's invoice is never parked here or posted as an
-entry; it is recorded in the payer's record outside the deployment (`PRV-51`).*
+*Pay-first exception (`ADR-0050`): the parked amounts are only potential customer debits.
+On any resolution, use the pay-first settlement rule in `LDG-39`. Its operator cost comes
+from payment evidence, and the outcomes below for absorbing parked amounts as deficiencies
+apply only to invoiced-later orders.*
 
 Each parked obligation — the fee's and the unit's — is settled **on every resolution**, and on
 resolved-observed the settlement MUST
@@ -2131,6 +2154,13 @@ non-negative invoice still supplies coverage. Recording order is irrelevant: an 
 stays accrued even when later months have invoices. Voiding the last non-negative invoice for a
 month restores that month's accrual. Reference validity and corrected re-recording belong
 to `STO-57`.
+
+**Pay-first invoices have order coverage.** Use `STO-61`'s retained invoice, payment and
+cost attribution. A confirmed full payment discharges that invoice and removes only that
+order's matched first-unit and setup cost from uncovered accrual. This pair contributes zero
+to B and supplies no month coverage. It MUST NOT be re-entered as a monthly invoice and
+payment. A payable but unsettled pay-first invoice is exposure in the payer's record. A
+payer routing fee is an operator cost outside provider payables.
 
 Accrual MUST be derived at check/read time, never separately stored. Each eligible recorded
 provider cost belongs to a month:

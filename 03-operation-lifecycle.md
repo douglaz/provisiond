@@ -522,7 +522,8 @@ flowchart TD
     D --> E{"How many resources?"}
 
     E -- "exactly one" --> V{"Direct read, OPS-27 / PRV-36"}
-    V -- "present" --> F["Resolved-observed"]
+    V -- "present with required<br/>settlement evidence" --> F["Resolved-observed"]
+    V -- "present without required<br/>pay-first settlement evidence" --> M
     V -- "not_found inside window<br/>or failed read" --> WAIT
     V -- "not_found past<br/>visibility window" --> K
     F --> F1{"Was the commitment<br/>already released by OPS-33?"}
@@ -569,12 +570,15 @@ for the operation's correlator (`PRV-26`, `PRV-27`) on **every ordering channel 
 reaches** (`PRV-38`), takes the union of what those searches return, and reaches one of the four
 outcomes below:
 
+Before settle-time success or resolution `observed` on a pay-first channel, the system MUST
+apply `PRV-51`'s **Customer settlement** rule.
+
 | Finding | Resolution | Effect on the commitment |
 |---|---|---|
-| Exactly one resource across every channel | **Resolved-observed.** Attach it and complete the operation as though it had succeeded. | Becomes the machine's running commitment (`OPS-36` where it was already released) |
+| Exactly one resource across every channel, confirmed and with the required settlement evidence | **Resolved-observed.** Attach it and complete the operation as though it had succeeded. | Becomes the machine's running commitment (`OPS-36` where it was already released) |
 | The provider's search is authoritative and returns nothing on any channel, and the negative window has elapsed — or a matched resource is read directly and is gone, past `PRV-36`'s window | **Resolved-absent.** No resource exists to attach — *"the mutation did not happen" until 2026-09-05, which the matched-and-gone case falsifies: the order landed and left nothing* | Closed and released in full (`LDG-32`); a charged fee per `LDG-39`'s absent row |
 | More than one resource across every channel | **Unresolved — duplicate.** MUST NOT auto-attach either. Surface both for operator remediation (`OPS-38`). | Released per `OPS-33`; the duplicate is operator cost |
-| Any one of the searches cannot be made authoritative — the provider cannot filter, the listing window has expired, or no verified correlator exists for the operation's ordering channel (`PRV-33`) | **Unresolved.** Escalate to an operator (`OPS-31`, `WIR-35`). | Released per `OPS-33`, which applies here too |
+| Any one of the searches cannot be made authoritative — the provider cannot filter, the listing window has expired, or no verified correlator exists for the operation's ordering channel (`PRV-33`) — or a confirmed pay-first match lacks settlement evidence | **Unresolved.** Escalate to an operator (`OPS-31`, `WIR-35`). | Released per `OPS-33`, which applies here too |
 
 **Amended 2026-10-09 (`ADR-0040`): a lost-reply auction create uses the per-order fingerprint search across every ordering channel. The matched transaction supplies its delivered `server_number` for the confirming read. Offer-number equality is not assumed; an offer-number `not_found` cannot establish absence and a positive offer-number read alone cannot attribute the machine to this order.**
 
@@ -583,7 +587,8 @@ row MUST be confirmed by a direct read before it attaches anything.** `08-provid
 records, from a live order, that Hetzner Robot's transaction "still" reports `status: "ready",
 server_number: N` after the server is gone — "the listing outlives the machine". So resolution
 MUST follow a match with *get machine* (`PRV-12`) on the matched `external_id`. Where that read
-finds the machine, the first row applies. **Where it returns `not_found` inside `PRV-36`'s
+finds the machine and the required settlement evidence is complete, the first row applies.
+**Where it returns `not_found` inside `PRV-36`'s
 visibility window, the operation stays unresolved and resolution retries on its next pass** — a
 Robot order reports `ready` with a server number before the server API lists the machine, and a
 read inside that window is not evidence of absence. **Where it returns `not_found` past the
@@ -601,7 +606,8 @@ reconciliation attached, metered and fee-settled a ghost.*
 **A create MUST NOT settle `succeeded` on the strength of the reply in hand alone.** Before the
 terminal write the system MUST search the correlator across every ordering channel the driver
 reaches (`PRV-38`) and MUST settle `succeeded` only where that search yields exactly one
-resource, confirmed by the direct read above. **After acceptance, zero or many resources, a
+resource, confirmed by the direct read above, with the required settlement evidence.
+**After acceptance, missing pay-first settlement evidence, zero or many resources, a
 failed search, or any non-authoritative search MUST leave the create in `needs_reconciliation`**;
 a failed confirming read likewise cannot establish success or settle-time absence. Later
 resolution follows the rows above. A create settles exactly one machine, so **more** than one is
@@ -1759,7 +1765,9 @@ human looks.
 *Amended 2026-12-13 (`ADR-0050`): on a pay-first channel the window releases the customer's
 commitment as above and resolves nothing about the operator's payment, which stays open in the
 payer's record until the provider's record shows the invoice paid or `PRV-51`'s step 6 shows it
-unable to settle.*
+unable to settle. A payable invoice alone is no positive match. A retained match to a paid
+order provisioning a machine is positive evidence under the in-progress rule above.
+`LDG-39` says "An invoice that is still payable after release may become an operator cost."*
 
 **The window MUST be derived per provider from that provider's own allocation behaviour.** An
 earlier version said "on the order of hours", which is wrong for the product that matters:
@@ -1985,8 +1993,14 @@ the provider's outcome retained in memory, for a stated bound (`OVR-19`), and on
 bound MUST log loudly and the engine MUST exit non-zero into its supervisor, where `OVR-18`'s
 alarm is watching. A refused generation check (`OPS-50`) is not a store error and is never
 repeated. `OPS-50` says "A mismatch is not a store error (`OPS-49`) and is never repeated."
-The bound covers connection, execution, commit, read-back and backoff together, but
-not a commit's wait for the standby (`STO-7`), and it is a money parameter: on exhaustion the
+The bound covers connection, execution, commit, read-back and backoff together. Accounting
+MUST exclude time observed waiting for the synchronous standby on that sent COMMIT.
+Standby wait the observer could not sample MAY count against the bound. After a retryable
+failure, charging that wait can cause one ordinary, alarmed retry-budget exit on the affected
+attempt. Whole-transaction retry and restart preserve the single purchase and at-most-once money
+posting. For the connection lifetime, `STO-7` says "A sent COMMIT is never abandoned".
+
+The bound is a money parameter: on exhaustion the
 outcome in hand is thrown away and `OPS-15` classifies the row as interrupted — unless the
 bound's last repeat committed and its reply was lost, in which case the row is already written,
 the money already posted once, and the startup pass finds nothing `running` to classify (*the
@@ -2050,6 +2064,8 @@ repeating it.
 
 *Amended 2026-10-24 (`pv-buc`; panel r66e, `docs/research/panels-2026-10/r66/r66e/`; owner decisions “Yes, R (Recommended)” and “Adopt; one combined Run”; `ADR-0047`): distinguished generation refusal from store errors and retained recording on lock loss.*
 *Amended 2026-10-28 (`pv-oehp`; `ADR-0045`; `STO-55`).*
+*Amended 2026-12-15 (`ADR-0045`): standby wait the observer could not sample may count against
+the Store-retry bound.*
 
 **OPS-50** **ADDED 2026-10-24 (`ADR-0047`) — every engine write checks the startup generation,
 and a mismatch exits.** Except for `OPS-15`'s generation-advance transaction, every write

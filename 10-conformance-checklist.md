@@ -1644,10 +1644,10 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       alone, MUST NOT start a solvency halt" and "A shortfall on the valued terms is a computed
       failure and MUST trigger `LDG-20`'s deployment-wide consequences". (`LDG-75`, `LDG-17`, `LDG-20`, `LDG-40`, `LDG-53`, `WIR-53`,
       `WIR-54`, `STO-57`)
-- [ ] **CNF-139** — No code path uses a rate past its newest observation's stamped bound
+- [ ] **CNF-139** — No code path uses an exchange rate past its newest observation's stamped bound
       (*amended 2026-10-04, `pv-gip.28`*), and there is no
       last-known-good fallback anywhere. Asserted by removing every source for longer than the
-      staleness bound and confirming the system reports *no rate* rather than a number. (*Amended
+      staleness bound and confirming the affected currency reports *no rate* rather than a number. (*Amended
       2026-09-23, `ADR-0027`, as `CNF-138`.*) (`LDG-59`)
 - [ ] **CNF-140** — One source returning an extreme price does not move the rate, and that source is
       excluded rather than averaged in. (`LDG-60`)
@@ -2046,7 +2046,13 @@ rather than acquiring a default.
       assert the repeat finds the row still `running` and lands normally. Then hold the store
       unavailable past the stated store-retry bound (`OVR-19`) and assert the engine exits
       non-zero, logging loudly, never re-issuing the provider call (`OPS-12`); on restart `OPS-15`
-      classifies the row. Then hold `LDG-35`'s primitive on a tenant past `lock_timeout` and
+      classifies the row. Stall a sent COMMIT, observe synchronous standby wait longer than the
+      retry bound and lose its reply. Keep chargeable time within the bound. Assert retry continues
+      and the checkout was retained until the reply was lost. Repeat with a gap in observation and
+      check the charge against the engine's attribution rule. Arrange chargeable
+      time beyond the bound and assert one alarmed retry exit on that attempt, with at most one
+      money posting and no repeated provider call through restart. Then hold `LDG-35`'s primitive
+      on a tenant past `lock_timeout` and
       assert the meter's write — a periodic component in the engine process — repeats as a whole
       transaction against the same bound rather than looping outside it.
       Then drop the reply to a *claim* and assert the engine exits rather than claiming again.
@@ -4885,10 +4891,13 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
 ## The constrained pilot (`ADR-0049`, added 2026-12-12)
 
 - [ ] **CNF-374** — **A pilot's admission record holds up before its first real call.** Only for a
-      deployment that runs `OVR-20`'s pilot, and demonstrated last before its first call to the
+      deployment that runs `OVR-20`'s pilot, and demonstrated last before the deployment's first call to the
       real provider account and again after any change to the pilot's configuration. Read the
-      record against this checklist: every item but this one is either demonstrated or listed as
-      waiting with exactly one of `OVR-20`'s reasons. For each item waiting as unreachable, start
+      record against this checklist: every applicable item but this one is either demonstrated or
+      listed as waiting with exactly one of `OVR-20`'s reasons. For items recorded as outside the
+      configuration, inspect the stated provider or channel scope and prove that provider or
+      channel is absent. Mixed items retain their general and configured-provider assertions.
+      For each item waiting as unreachable, start
       the pilot's configuration and drive the item's path: assert it is refused or absent because
       of what the record names. For each item waiting as customers only, assert the record names
       the party it protects. With the pilot's configuration, attempt an enrolment from a host that
@@ -4900,22 +4909,39 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       spend, cleanup of the machine or of an attachment that can survive it, the provider
       credential, or crash, restart or failover recovery waits as unreachable or as customers only.
       Assert the record holds the review of someone other than its author, the stated spending
-      cap, the dedicated provider account, and the worst case under `OVR-20`'s condition 3 computed
-      for the first intended order, and assert that worst case plus its reserve is within the
-      stated cap. Against a simulated provider and with the same funded tenant and fixture state in
+      cap and its evidence, the dedicated provider account, the scheduled independent reads,
+      the rehearsed stop, and the first intended order's worst case under the selected
+      condition 3 rule. Against a simulated provider and with the same funded tenant and fixture state in
       every run, start the pilot's configuration with the provider account's `allow_orders` true
-      and assert an approved, acknowledged paid create reaches the provider; start it again with
+      and assert an approved, acknowledged create reaches the provider using its declared
+      payment shape; start it again with
       `allow_orders` false and assert a create under a fresh idempotency key is refused with
       `unsupported` naming that provider account and the ordering capability, and does not reach
       the provider. Separately, with `allow_orders` true, admit an approved paid create and, while
       it is queued and unclaimed, restart with only `allow_orders` changed to false: assert it is
-      refused at `OPS-43`'s claim with no provider request. Before the first real call, simulate
+      refused at `OPS-43`'s claim with no provider request from that create.
+
+      Run the following cases only for a pilot using condition 3's billing-period reserve.
+      Assert the example's worst case plus reserve fits the cap, then simulate
       an order whose worst case plus reserve exceeds the cap and assert the operator withholds
       approval and sends no order. Separately, simulate late allocation and late attachment
       release so a required read puts the recomputed worst case plus reserve over cap. Assert the
       operator counts the unresolved order and unreleased resources, pauses paid and test-mode
       approvals, cancels or releases each resource as soon as possible, and requires provider
-      confirmation of an empty account before ending. (`OVR-20`, `DOM-16`)
+      confirmation of an empty account before ending.
+
+      For the LNVPS wallet option, check the dated assumptions and rehearse with a dedicated test
+      wallet and provider fixture. Demonstrate approval and payment of an eligible recorded
+      invoice given sufficient funds, up to one month's all-in price and the authorized routing
+      fee. Assert the cumulative spend calculation includes pending payments. In separate funded
+      cases, refuse a second outstanding create, an over-price invoice, a missing payable record
+      and an unapproved invoice even when the order reaches the provider. For an approved
+      payable invoice with valid authorization, set remaining funds below the payment plus
+      routing fee and assert refusal. Test loss of admission for applied credit, another funding
+      source and a missed deadline for a required provider read.
+      Assert suspension of every unsubmitted authorization. Track an in-flight payment and
+      a previously claimed create until the corresponding payer and provider records settle them.
+      (`OVR-20`, `DOM-16`, `PRV-51`)
 
 ## Pay-first ordering (`ADR-0050`, added 2026-12-13)
 
@@ -4923,9 +4949,19 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       when paid and delivered.** Only for a deployment with a channel declaring
       `provider_payment: pay_first`. Against a provider fixture or a local copy of the provider's
       software on a test network: assert no invoice is requested before renewal is read back off,
-      and a reading showing it on leaves the create `needs_reconciliation` with no invoice; assert
-      no code path in the deployment can pay the recorded invoice and the payment is made by a
-      payer outside it; assert an invoice in another currency, or above the offer's provider-native
+      and a reading showing it on leaves the create `needs_reconciliation` with no invoice.
+      With provider credit present, refuse enabled and unreadable auto-apply settings. Change
+      the setting between the read and the invoice request and return evidence of applied credit:
+      assert reconciliation, no payable handoff and no customer debit even if a machine appears.
+      Assert no code path in the deployment can
+      pay the invoice. The operator retrieves only the durable payable invoice on the primary
+      through read-only access. Assert a pending or already successful payment of the same hash,
+      an expired invoice and an authorization for a different operation or hash each prevent
+      payment. With funds available, suspend authorization after the initial read and assert no
+      payment. Race two submissions on the same hash and lose the first reply. Assert no second
+      submission after restart while the first remains pending. Assert no operation view, summary
+      or log carries the encoded invoice
+      (`STO-61`). Assert an invoice in another currency, or above the offer's provider-native
       price for one paid period plus its setup fee, is recorded as refused and never paid. Drop the
       invoice request's reply and assert it is not repeated, the create takes
       `needs_reconciliation`, and resolution `absent` is refused until a provider read after the
@@ -4933,11 +4969,32 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       unable to settle. Restart the engine between a recorded invoice and its payment and assert
       the payment is accounted for before the create is resolved. Make the provider mark an
       invoice paid and deliver no machine: assert no second payment, `needs_reconciliation`, no
-      customer debit, and the amount paid as an operator deficiency on resolution. Assert a
-      customer is debited, at settlement or resolution `observed`, only after the provider's
-      record shows the invoice paid and the machine delivered; that the settled machine is
-      `cancellation_scheduled` at its paid expiry and its meter stops there; and that credit
-      returned on delete reduces no recorded cost and credits no tenant. (`PRV-51`, `LDG-39`)
+      customer debit, and the amount paid as an operator deficiency on resolution. Compare a
+      paid order first observed delivered at expiry or later with a matching delivery observed
+      before expiry and retained across restart. The late-only case enters reconciliation with
+      no customer debit and keeps cleanup evidence. For a channel with a verified correlator,
+      run the late-only case through `OPS-27`'s confirmed-match path and assert it stays unresolved.
+      With the original commitment open and delivery observed before expiry, let the payer report
+      success while the provider still records the invoice as unpaid. Assert no settlement or
+      customer debit. When the provider records the matching payment, assert one settlement and
+      one customer debit. Declare one calendar month at its
+      31-day bound, pay one month's price, and return an earlier effective expiry in a short
+      month. For a BTC-priced offer, use exact amounts in different quoted BTC units that
+      normalize to the same millisatoshi amount. With no exchange feeds, assert the correct
+      native amount and satoshi rounding in first-unit, commitment and payable valuation.
+      Restart and resolve a paid order with provider evidence under the same fixed conversion.
+      Assert that no exchange-rate observation, rate-outage cancellation or omitted BTC
+      solvency leg results from absent feeds. Assert the scheduled state and expiry survive a
+      stopped reading in grace, the meter
+      stops at the recorded expiry, and any remaining commitment releases only on confirmed
+      absence and attachment release. Assert credit returned on delete reduces no recorded cost
+      and credits no tenant. Release a create commitment while its invoice is still payable,
+      abandon the create and confirm the original operation can retire. Assert an unpaid
+      abandonment creates no deficiency. Then independently establish a payment from retained
+      evidence after an uncertain abandonment, at an amount below the parked amount. Assert
+      no customer debit, exactly one actual cost through replay and retention, and no duplicate
+      payable or coverage of another charge in the same UTC month. (`PRV-51`, `DOM-19`,
+      `LDG-4`, `LDG-32`, `LDG-39`, `LDG-75`)
 
 ## First-contact account record (`ADR-0051`, added 2026-12-13)
 
