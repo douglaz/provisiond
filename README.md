@@ -120,7 +120,7 @@ that followed from them.** They live in `docs/adr/`, and each records what was r
 | `0049` | Admission for one constrained pilot. `OVR-20` owns the conditions and gate |
 | `0050` | Pay-first ordering and payment outside the deployment. `PRV-51` owns the ordering and handoff rules |
 | `0051` | A provider account record created on first contact. `PRV-52` owns the exemption |
-| `0052` | Proposed wallet option for a constrained hosted LNVPS pilot. See `OVR-20` and the [hosted evidence and assumptions](08-provider-notes.md#hosted-lnvps-pilot) |
+| `0052` | Proposed wallet option and small-cap amendment for a constrained hosted LNVPS pilot. See `OVR-20` and the [hosted evidence and assumptions](08-provider-notes.md#hosted-lnvps-pilot) |
 
 **Read `ADR-0002` through `ADR-0004` before `12-billing-and-ledger.md`**, and read `ADR-0003`'s
 dissent before treating satoshi denomination as settled. The credential question is settled:
