@@ -4993,8 +4993,9 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       payment. Race two submissions on the same hash and lose the first reply. Assert no second
       submission after restart while the first remains pending. Assert no operation view, summary
       or log carries the encoded invoice
-      (`STO-61`). Assert an invoice in another currency, or above the offer's provider-native
-      price for one paid period plus its setup fee, is recorded as refused and never paid. Drop the
+      (`STO-61`). Assert an unapproved invoice currency mismatch, or a matching-currency
+      invoice above the offer's provider-native price for one paid period plus its setup fee,
+      is recorded as refused and never paid. Drop the
       invoice request's reply and assert it is not repeated, the create takes
       `needs_reconciliation`, and resolution `absent` is refused until a provider read after the
       latest expiry of every invoice listed for the order and the payer's record both show them
@@ -5040,3 +5041,59 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       records are unchanged. Make the first-contact request fail and assert the operation that
       needed it fails with `details.accepted: false` and sends no other request. (`PRV-52`,
       `PRV-12`)
+
+## Hosted LNVPS invoice and traffic terms (`ADR-0053`, added 2026-12-17)
+
+- [ ] **CNF-377** — **A throttle limit has a distinct declared and disclosed bound.** Give an
+      otherwise sellable fixture offer dated evidence for a 500 GB throttle. Assert the typed
+      bound and the offer response carry `{"throttled_no_overage_gb": 500}`, and that the
+      before-purchase disclosure describes throttling at the threshold with zero billed overage.
+      Exercise a descriptor entry and, separately, an offer-reported value with a `null`
+      descriptor entry. Reject zero, negative and fractional thresholds as throttle declarations.
+      Independently check that an unlimited offer still discloses `"unlimited"`.
+      (`PRV-44`, `DOM-9`, `WIR-30`)
+- [ ] **CNF-378** — **Traffic admission follows the dated throttle terms.** Give the fixture
+      one offer with evidence in the provider notes and another with equivalent evidence in
+      its pilot admission record. With no live allowance counter or monitor, assert each eligible
+      offer is listed and can reach create dispatch. Independently remove the evidence, make it
+      cover a different threshold or offer, or give the terms a billed overage or post-pay
+      traffic charge. Assert withholding from listings and the remembered-ID sale refusal.
+      After admission with evidence, change the provider terms before claim and assert the
+      sale re-test refuses before any key upload or order. Retain the measured-evidence
+      assertions for an allowance-and-headroom offer in `CNF-341`. (`PRV-13b`, `OPS-43`)
+- [ ] **CNF-379** — **The invoice ceiling uses the claim-rechecked native price and hard cap.**
+      For an approved fiat-to-BTC Lightning fixture, accept a higher native price at admission
+      and recheck a 450-cent paid period with zero setup fee at claim. At 1,000,000/42,283
+      satoshis per cent and a 12,000-sat cap, allow an otherwise valid invoice of 10,643,000 msat
+      and refuse 10,643,001 msat. In an independent case with nonzero setup, verify that the
+      exact period and setup amounts are added before rounding once, with no margin, runway
+      or wind-down contribution. Lower the cap below the converted ceiling at admission and
+      raise it at dispatch, then test the reverse change separately. Assert the lower cap
+      governs in both cases. Refuse an unapproved pair, absent approved basis, missing cap,
+      unconfigured network and amountless invoice in separate runs. For a matching BTC
+      pair, verify an invoice at the exact native millisatoshi ceiling is payable and one
+      millisatoshi more is refused even where both round to the same whole satoshi.
+      Assert refusals are durable and leave no payable handoff or second invoice request.
+      (`PRV-51`, `STO-61`, `OPS-43`)
+- [ ] **CNF-380** — **The single-source EUR basis stays inside the opted-in pilot.** Rehearse a
+      configured EUR offer under the small-cap wallet profile. Record `internal_pilot`,
+      `max_invoice_sats`, the bounded payer and the source and freshness evidence for
+      `lnvps_exchange_rate`. Check the quote and accepted terms. Replace the provider rate
+      before claim and again before recovery, and demonstrate that the accepted rational
+      still supplies the claim re-check, payable decision and valuation. Read the restricted
+      record after restart and verify the exact native minor amounts and currency, accepted
+      rational and provenance, and the decoded Lightning amount, currency, network, hash and
+      expiry. Demonstrate timely paid delivery against the original commitment. Separately
+      release the commitment before observing paid delivery and assert one native-currency
+      deficiency, distinct from the BTC payment, with no tenant debit or duplicate cost after
+      replay or operation retention. For the 450-cent fixture in `CNF-379`, assert that payment
+      of 10,643 sats with no separate native invoice amount yields a 450-cent deficiency.
+      Repeat with a 400-cent period and a documented 50-cent setup portion. Assert that the
+      native deficiencies total 450 cents across the two components and that routing fees
+      remain separate.
+      Withhold pilot admission without the opt-in, invoice cap, dedicated wallet or
+      operator-only isolation. Check that a missing or stale observation cannot supply the
+      EUR conversion at acceptance. Outside the pilot, assert a lone provider rate cannot
+      authorize a customer EUR sale. Then demonstrate the customer path with independent
+      sources and the retained window verdict. (`OVR-20`, `PRV-51`, `STO-61`, `LDG-39`,
+      `LDG-58`)

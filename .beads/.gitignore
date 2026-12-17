@@ -3,6 +3,7 @@
 *.db-journal
 *.db-shm
 *.db-wal
+/beads.db.fsqlite-migration-state
 
 # Lock files
 .write.lock

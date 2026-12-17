@@ -1,7 +1,8 @@
 # Only offers with no traffic overage are sold until a counter is proven fresh
 
 **Status:** accepted (2026-10-07, owner decision Q8 of the provider-research grill). Narrows
-`ADR-0010`'s v1 sale scope.
+`ADR-0010`'s v1 sale scope. The decisions and consequences below record that amendment.
+See `ADR-0053` (2026-12-17) for the subsequent treatment of traffic throttled without overage.
 
 ## Context
 

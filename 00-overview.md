@@ -440,8 +440,8 @@ resolved, and the pilot does not resume while it is unresolved.
 **LNVPS pilot with a dedicated payer wallet** (proposed 2026-12-15, `ADR-0052`). One dedicated
 hosted LNVPS provider account MAY use this option for condition 3. Its pay-first channel
 is limited to standard one-month, BTC-priced VPS offers with zero setup fee, no billable extras,
-and confirmed traffic and cancellation terms. Renewal, upgrades and credit-funded orders are
-outside this option.
+and confirmed traffic and cancellation terms, with the offer extension in the small-cap
+profile below. Renewal, upgrades and credit-funded orders are outside this option.
 
 - **Fixed funding.** Before starting, the operator MUST state a BTC cap and fund a dedicated
   Lightning payer wallet outside the deployment at most once and at most up to the cap. The
@@ -493,9 +493,26 @@ routing fee. Demonstrate these safeguards before the first deployment call.
 
 - **Wallet bound and payer isolation.** Demonstrate the wallet option above, including the dated
   hosted evidence, exclusive funding, isolation of wallet credentials and separate invoice
-  approval. Demonstrate `LDG-4`'s fixed
-  BTC conversion, "`1/1000` with zero conversion haircut and the ordinary `LDG-28` rounding",
-  for pricing, actual provider cost and recovery (`CNF-375`, `pv-7zgx`).
+  approval. For a BTC-priced offer, demonstrate the conversion for pricing, actual provider
+  cost and recovery (`CNF-375`, `pv-7zgx`). `LDG-4` says "The conversion to satoshis is
+  `1/1000` with zero conversion haircut and the ordinary `LDG-28` rounding."
+- **Opt-in hosted offer and EUR basis** (amended 2026-12-17, `ADR-0053`). To use this
+  extension, the operator MUST explicitly enable `internal_pilot` for the dedicated provider
+  account and approve a specific standard or custom monthly BTC- or EUR-priced VPS offer
+  with the wallet option's other terms. The deployment MUST enforce a configured
+  positive whole-satoshi `max_invoice_sats` per invoice in this opt-in, in addition to the
+  dedicated wallet's aggregate cap. See `PRV-51` step 3 for the invoice check.
+  Only in this operator-only profile, an EUR offer MAY use one provider-observed exchange
+  rate (`lnvps_exchange_rate`) for its conversion. Record the source and freshness bound in
+  the admission record. For converted quotes and acceptance, require a positive, fresh
+  observation. Retain the accepted exact cents-to-satoshis rational with its observation time.
+  Use that accepted rate for the create's claim re-check, including across restart.
+  See `PRV-51` for the invoice ceiling and `LDG-39` for settlement and deficiency accounting.
+  Missing approved evidence or loss of the profile bars an EUR pilot order or new
+  payer approval. A pilot observation never enters the customer rate window. For customer
+  EUR sales, `LDG-58` says "The rate MUST be the median of at least three independent sources."
+  It also says "Each accepting pass MUST stamp its computed window rate (or null for a thin
+  window) on its `STO-49` row."
 - **Stop lever.** Use the exact pilot configuration against a provider fixture. `DOM-16` requires
   that "the descriptor (`PRV-44`) of an account whose flag is false does not declare that capability".
   After restart with `allow_orders` false, demonstrate `CNF-55`'s "refuses it at `OPS-43`'s step 3"
@@ -574,9 +591,10 @@ stop procedure and the evidence of its rehearsal. The LNVPS record also carries 
 funding and fee envelope, the dated evidence resolving the hosted assumptions, and how the
 operator will verify the invoice and reconcile it with the payer's record. If selecting the
 small-cap wallet profile, it also records the offer and cap calculation, the required-first
-evidence and the basis for each item waiting under (d). For each approved
-order the operator appends its worst case with the evidence at approval. Someone other than
-the author MUST record their review before the pilot starts and again before it resumes
+evidence and the basis for each item waiting under (d). With `internal_pilot`, record the
+opt-in, `max_invoice_sats` and the approved conversion basis for the selected offer.
+For each approved order the operator appends its worst case with the evidence at approval.
+Someone other than the author MUST record their review before the pilot starts and again before it resumes
 after any change to its configuration.
 
 **What the pilot does not change.** A waiting item is not demonstrated, the pilot is not

@@ -100,11 +100,12 @@ check and on every `GET /v1/providers`.
 `order_budget: {limit, per}`, `PRV-40`), `evidence_sources` per mutation kind in descending strength (`PRV-36`),
 `visibility_window` `{declared_seconds, sample_size, measured_on | unmeasured}` (`PRV-36`),
 `cancellation_bound` per offer (`PRV-31`) — which MAY be reported on the offer instead —
-`traffic_bound` per offer (`ADR-0039`) — `unlimited`,
-`{allowance_bytes, headroom_bytes}` with nonnegative integer allowance bytes and
-`0 < headroom_bytes ≤ allowance_bytes`; the resulting limit is
-`allowance_bytes − headroom_bytes`, or explicit `null` where no bound is
-declared. Like `cancellation_bound`, it MAY be
+`traffic_bound` per offer (`ADR-0039`, `ADR-0053`) — `unlimited`,
+`{allowance_bytes, headroom_bytes}` (nonnegative integer allowance bytes,
+`0 < headroom_bytes ≤ allowance_bytes`, limit `allowance_bytes − headroom_bytes`),
+an object with a single positive integer `throttled_no_overage_gb` member giving the
+throttle threshold in GB, or explicit `null`
+where no bound is declared. Like `cancellation_bound`, it MAY be
 reported on the offer instead —
 `billing_unit` per offer (`ADR-0033`, added 2026-10-08) — `{seconds, native_floor}`: the provider's
 smallest charged span of machine time, in seconds — zero exactly where the provider charges exact
@@ -265,13 +266,30 @@ operation before the next step begins:
    handoff and put the order in reconciliation with that evidence. The operator MUST suspend
    any existing payer authorization for it and account for an in-flight payment.
 3. **One invoice.** The driver requests one invoice and MUST NOT repeat a request whose reply was
-   lost. It records the encoded invoice and its payment hash, amount, currency, network and expiry,
-   decoded from the invoice itself, in the restricted pay-first record (`STO-61`).
-   It refuses an invoice whose currency is not the offer's price currency, whose
-   network the deployment does not configure, or whose amount exceeds the offer's provider-native
-   price for one paid period plus its setup fee as `OPS-43`'s claim re-check last accepted them,
-   with no margin, runway or wind-down added. A refused invoice is recorded as refused, and step 4
-   never pays it.
+   lost. Decode the amount, currency, network, payment hash and expiry from the invoice itself
+   and use the restricted pay-first record in `STO-61`. The price ceiling starts with the
+   exact provider-native minor units for one paid period plus the setup fee, before margin,
+   runway or wind-down. Use the values accepted at claim (`OPS-43`: "Compare its price
+   using that same List offers result, as below.").
+
+   - **Matching currency.** Compare the decoded amount to that ceiling in exact native
+     units. For BTC, normalize both amounts to millisatoshis and compare without extra
+     rounding. Apply any configured BTC operator cap in those same units.
+   - **Fiat price, BTC Lightning invoice.** This currency pair requires a conversion basis
+     approved for the offer and profile and a positive whole-satoshi operator cap at
+     admission and dispatch. The basis for a customer sale is the retained verdict selected
+     for the accepted conversion under `LDG-58`: "Readers MUST use the latest accepting pass's
+     stamped verdict selected by the effective-time rule below, subject to `LDG-59`'s
+     staleness test." See `OVR-20` for the small-cap LNVPS pilot basis.
+     Multiply the total native minor units by the accepted exact rational in satoshis per
+     minor unit and round up once to a whole satoshi (`ceil-v1`). Express both the decoded
+     amount and the payable limit in exact millisatoshis for comparison.
+
+   When an operator cap applies, the payable limit is the least of the price ceiling and the
+   applicable caps at admission and dispatch. Refuse an unapproved currency mismatch, a
+   missing required basis or cap, an unconfigured network, a missing decoded amount or an
+   amount above the applicable ceiling. A refused invoice is
+   recorded as refused, and step 4 never pays it.
 4. **Payment is outside the deployment.** No code path in the deployment may pay the invoice. A
    payer the operator runs outside the deployment holds funds and no credential the deployment
    holds. The operator obtains the encoded invoice by operation identifier from the authoritative
@@ -451,15 +469,20 @@ adversary can cause: a stray address costs EUR 1.90 per month until noticed, wit
 cap". *Amended 2026-10-11 (`ADR-0037`, Q23b).* That requires, per product: an API path to stop the cost, a bound
 on the time until the customer's meter stops, and cleanup for every billable attachment
 (`PRV-13a`, `PRV-45`); `PRV-49` is the enabling precondition for paths that can leave one
-outliving its machine. Traffic overage is operator exposure too. Under `ADR-0039`, an offer
-with `traffic_bound: unlimited` is sellable on this dimension; an allowance-bearing offer
-MUST NOT be sold until a live test establishes counter freshness and bounds traffic after
-the last reading through deletion under `ADR-0033`'s "priced, not amplified" criterion.
-In this requirement, a traffic bound is declared for an offer exactly when the descriptor's
-`traffic_bound` entry for that offer is non-null, or that entry is explicit `null` and the
+outliving its machine. Traffic overage is operator exposure too. In this requirement, a traffic
+bound is declared for an offer exactly when the descriptor's `traffic_bound` entry for that
+offer is non-null, or that entry is explicit `null` and the
 offer reports a non-null `traffic_bound`: `PRV-44` says "Like `cancellation_bound`, it MAY
 be reported on the offer instead". An offer with no declared traffic bound MUST NOT be
-sold. An allowance-bearing offer
+sold. An offer with `traffic_bound: unlimited` is sellable on this dimension. An offer declaring
+`throttled_no_overage_gb` is sellable on this dimension only with dated evidence in
+`08-provider-notes.md` or the pilot admission record that the terms in force for that offer
+throttle bandwidth above the stated threshold without billed overage or post-pay traffic
+charges. This branch requires no live allowance-counter test or monitoring. Without matching
+evidence, treat the bound as undeclared (`null`) and withhold the offer.
+Under `ADR-0039`, an offer declaring allowance and headroom MUST NOT be sold until a live
+test establishes counter freshness and bounds traffic after the last reading through deletion
+under `ADR-0033`'s "priced, not amplified" criterion. An allowance-bearing offer
 that passes the live gate declares allowance less headroom; see `WIR-30` for the
 before-purchase disclosure. Crossing it would open an exposure-reducing cancellation
 with future reason `traffic_allowance` beside `rate_outage_bound` (`OPS-39`, `STO-52`);
@@ -479,7 +502,7 @@ Amended 2026-10-09 (`ADR-0037`, Q13):
 sequential wind-down waits. Amended 2026-10-09 (`ADR-0039`): traffic exposure, the sale gate
 and conditional re-admission. Amended 2026-10-21 (`pv-nd6`): defined when a traffic bound is
 declared — a non-null descriptor entry, or an explicit `null` entry with a non-null
-offer-reported value; which source governs where both carry a value stays with `pv-2s6`.*
+offer-reported value. The case where both sources report a value is tracked in `pv-2s6`.*
 
 The reserve is computed **in the provider's billing currency** and converted once, when the
 commitment is opened or re-sized, into the ledger unit:
@@ -755,7 +778,7 @@ provider-local today.*
 
 **PRV-13c** **A deployment MUST NOT encode any provider's current commercial terms as
 constants.** Minimum term, notice period, cancellation immediacy, billing granularity,
-traffic allowance and traffic overage price are
+traffic thresholds, treatment at a threshold and traffic overage price are
 per-contract facts that change, differ between a provider's own product lines, and differ
 between one contract and the next. Billing granularity is declared per offer as `PRV-44`'s
 `billing_unit` (`ADR-0033`, 2026-10-08).
