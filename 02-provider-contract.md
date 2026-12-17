@@ -265,12 +265,30 @@ operation before the next step begins:
    handoff and put the order in reconciliation with that evidence. The operator MUST suspend
    any existing payer authorization for it and account for an in-flight payment.
 3. **One invoice.** The driver requests one invoice and MUST NOT repeat a request whose reply was
-   lost. It records the encoded invoice and its payment hash, amount, currency, network and expiry,
-   decoded from the invoice itself, in the restricted pay-first record (`STO-61`).
-   It refuses an invoice whose currency is not the offer's price currency, whose
-   network the deployment does not configure, or whose amount exceeds the offer's provider-native
-   price for one paid period plus its setup fee as `OPS-43`'s claim re-check last accepted them,
-   with no margin, runway or wind-down added. A refused invoice is recorded as refused, and step 4
+   lost. Decode the amount, currency, network, payment hash and expiry from the invoice itself
+   and use the restricted pay-first record in `STO-61`. The price ceiling starts with the
+   exact provider-native minor units for one paid period plus the setup fee, before margin,
+   runway or wind-down. Use the values accepted at claim (`OPS-43`: "Compare its price
+   using that same List offers result, as below.").
+
+   - **Matching currency.** Compare the decoded amount to that ceiling in exact native
+     units. For BTC, normalize both amounts to millisatoshis and compare without extra
+     rounding. Apply any configured BTC operator cap in those same units.
+   - **Fiat price, BTC Lightning invoice.** This currency pair is allowed only for an offer
+     and pay-first channel with an approved basis and a configured positive operator cap in
+     satoshis. The basis for a customer sale is the retained verdict selected for the
+     accepted conversion under `LDG-58`: "Readers MUST use the latest accepting pass's
+     stamped verdict selected by the effective-time rule below, subject to `LDG-59`'s
+     staleness test." See `OVR-20` for the small-cap LNVPS pilot basis.
+     Multiply the total native minor units by the accepted exact rational in satoshis per
+     minor unit and round up once to a whole satoshi (`ceil-v1`). The payable limit is the
+     lesser of that result and the configured operator cap. Compare the decoded amount in
+     exact millisatoshis against the limit expressed in millisatoshis.
+
+   Where an operator cap applies, take the lower cap at admission and dispatch. The driver
+   MUST refuse a missing or unapproved basis for cross-currency payment, any other currency
+   mismatch, an unconfigured network, an invoice with no decodable amount, or an amount
+   exceeding the applicable ceiling. A refused invoice is recorded as refused, and step 4
    never pays it.
 4. **Payment is outside the deployment.** No code path in the deployment may pay the invoice. A
    payer the operator runs outside the deployment holds funds and no credential the deployment

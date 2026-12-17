@@ -644,10 +644,16 @@ the single invoice request, the encoded invoice and decoded fields, the payable 
 decision, and subsequent payment and resolution evidence. The payer handoff reads this
 restricted record. The encoded invoice MUST NOT appear in `request_summary`, operation views
 or logs. An ordinary restart MUST recover the same request marker and recorded invoice.
-Retain the originating operation and provider account identifiers, provider order, currency,
-invoice hash, actual native invoice and payment amounts, and references to the first-unit and
-setup-cost entries or deficiencies as each is established. This attribution MUST survive operation retention and
-remain resolvable for as long as it affects `LDG-75` accrual.
+With the request marker, retain the exact claim-rechecked minor amounts for the paid period
+and setup fee, their native currency, and any applicable operator cap. For a cross-currency
+conversion retain the accepted exact rational, source, observation time, approval evidence
+and rounding rule. Separately retain the decoded invoice amount (exact millisatoshis for
+Lightning, with any satoshi representation preserving that precision), currency, network,
+payment hash and expiry. Keep actual provider-native charges and actual payment amounts with
+their respective currencies and units as evidence establishes them.
+Retain the originating operation and provider account identifiers, provider order and references
+to the first-unit and setup-cost entries or deficiencies as each is established. This attribution
+MUST survive operation retention and remain resolvable for as long as it affects `LDG-75` accrual.
 
 **STO-10** An unrecognized `status` value read back from the store MUST be a hard error,
 not a silent default. Corruption or a downgrade MUST NOT be interpreted as `queued`.

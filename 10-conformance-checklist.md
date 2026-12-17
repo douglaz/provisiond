@@ -4993,8 +4993,9 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       payment. Race two submissions on the same hash and lose the first reply. Assert no second
       submission after restart while the first remains pending. Assert no operation view, summary
       or log carries the encoded invoice
-      (`STO-61`). Assert an invoice in another currency, or above the offer's provider-native
-      price for one paid period plus its setup fee, is recorded as refused and never paid. Drop the
+      (`STO-61`). Assert an unapproved invoice currency mismatch, or a matching-currency
+      invoice above the offer's provider-native price for one paid period plus its setup fee,
+      is recorded as refused and never paid. Drop the
       invoice request's reply and assert it is not repeated, the create takes
       `needs_reconciliation`, and resolution `absent` is refused until a provider read after the
       latest expiry of every invoice listed for the order and the payer's record both show them

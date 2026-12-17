@@ -1299,7 +1299,15 @@ delivery evidence and the original commitment. An absent or abandoned create rel
 remaining commitment. An invoice that is still payable after release may become an operator cost.
 Track its total and authorized routing fee as exposure until resolved. If there is confirmed
 payment and no authorized customer debit on absent or abandoned resolution, or on observed
-resolution after release, record the actual native invoice amount as the operator deficiency.
+resolution after release, record the actual provider cost as the operator deficiency.
+For a cross-currency invoice, keep the paid BTC amount and the provider-native charge distinct.
+Use the evidenced provider-native charge where available. Where evidence supplies only the
+paid BTC amount, value it in native minor units at the accepted rational retained for the
+order (`STO-61`), rounding a positive cost up to the next native minor unit. For a payment
+within the invoice ceiling, limit that fallback valuation to the covered claim-rechecked
+native price. Use the retained conversion for settlement and deficiency accounting even if
+the rate has since changed. If neither a native charge nor an accepted rate is available,
+retain the payment evidence for reconciliation of the native cost.
 Use `unrecoverable_first_unit` for the paid unit and `unrecoverable_setup_fee` for any documented
 setup portion. Record each component once per provider account and invoice hash, including when
 payment evidence arrives after resolution. The operator records the actual routing fee
