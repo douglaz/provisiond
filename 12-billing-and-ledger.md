@@ -1303,7 +1303,7 @@ resolution after release, record the actual provider cost as the operator defici
 For a cross-currency invoice, keep the paid BTC amount and the provider-native charge distinct.
 Use the evidenced provider-native charge where available. Where evidence supplies only the
 paid BTC amount, value it in native minor units at the accepted rational retained for the
-order (`STO-61`), rounding a positive cost up to the next native minor unit. For a payment
+order (`STO-61`), rounding a positive cost up to a whole native minor unit. For a payment
 within the invoice ceiling, limit that fallback valuation to the covered claim-rechecked
 native price. Use the retained conversion for settlement and deficiency accounting even if
 the rate has since changed. If neither a native charge nor an accepted rate is available,

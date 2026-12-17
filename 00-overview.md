@@ -496,16 +496,17 @@ routing fee. Demonstrate these safeguards before the first deployment call.
   approval. For a BTC-priced offer, demonstrate `LDG-4`'s fixed
   BTC conversion, "`1/1000` with zero conversion haircut and the ordinary `LDG-28` rounding",
   for pricing, actual provider cost and recovery (`CNF-375`, `pv-7zgx`).
-- **Opt-in hosted offer and EUR basis.** The operator MAY enable `internal_pilot` for the
-  dedicated account and approve a specific standard or custom monthly BTC- or EUR-priced VPS
-  offer with the wallet option's other terms. The deployment MUST enforce a configured
+- **Opt-in hosted offer and EUR basis** (amended 2026-12-17, `ADR-0053`). To use this
+  extension, the operator MUST explicitly enable `internal_pilot` for the dedicated provider
+  account and approve a specific standard or custom monthly BTC- or EUR-priced VPS offer
+  with the wallet option's other terms. The deployment MUST enforce a configured
   positive whole-satoshi `max_invoice_sats` per invoice in this opt-in, in addition to the
   dedicated wallet's aggregate cap. See `PRV-51` step 3 for the invoice check.
   Only in this operator-only profile, an EUR offer MAY use one provider-observed exchange
   rate (`lnvps_exchange_rate`) for its conversion. Record the source and freshness bound in
-  the admission record. For converted quotes and acceptance, require a positive, fresh observation. Retain
-  the accepted exact cents-to-satoshis rational with its observation time. Use that accepted
-  rate for the create's claim re-check, invoice ceiling and settlement or deficiency
+  the admission record. For converted quotes and acceptance, require a positive, fresh
+  observation. Retain the accepted exact cents-to-satoshis rational with its observation time.
+  Use that accepted rate for the create's claim re-check, invoice ceiling and settlement or deficiency
   accounting, including across restart. A different observation does not replace it on that
   create. Missing approved evidence or loss of the profile bars an EUR pilot order or new
   payer approval. A pilot observation never enters the customer rate window. For customer
@@ -591,9 +592,9 @@ funding and fee envelope, the dated evidence resolving the hosted assumptions, a
 operator will verify the invoice and reconcile it with the payer's record. If selecting the
 small-cap wallet profile, it also records the offer and cap calculation, the required-first
 evidence and the basis for each item waiting under (d). With `internal_pilot`, record the
-opt-in, `max_invoice_sats` and the approved conversion basis for the selected offer. For each approved
-order the operator appends its worst case with the evidence at approval. Someone other than
-the author MUST record their review before the pilot starts and again before it resumes
+opt-in, `max_invoice_sats` and the approved conversion basis for the selected offer.
+For each approved order the operator appends its worst case with the evidence at approval.
+Someone other than the author MUST record their review before the pilot starts and again before it resumes
 after any change to its configuration.
 
 **What the pilot does not change.** A waiting item is not demonstrated, the pilot is not

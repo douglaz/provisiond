@@ -100,11 +100,11 @@ check and on every `GET /v1/providers`.
 `order_budget: {limit, per}`, `PRV-40`), `evidence_sources` per mutation kind in descending strength (`PRV-36`),
 `visibility_window` `{declared_seconds, sample_size, measured_on | unmeasured}` (`PRV-36`),
 `cancellation_bound` per offer (`PRV-31`) — which MAY be reported on the offer instead —
-`traffic_bound` per offer (`ADR-0039`) — `unlimited`,
-`{allowance_bytes, headroom_bytes}` with nonnegative integer allowance bytes and
-`0 < headroom_bytes ≤ allowance_bytes`; the resulting limit is
-`allowance_bytes − headroom_bytes` — an object with a single positive integer
-`throttled_no_overage_gb` member giving the throttle threshold in GB, or explicit `null`
+`traffic_bound` per offer (`ADR-0039`, `ADR-0053`) — `unlimited`,
+`{allowance_bytes, headroom_bytes}` (nonnegative integer allowance bytes,
+`0 < headroom_bytes ≤ allowance_bytes`, limit `allowance_bytes − headroom_bytes`),
+an object with a single positive integer `throttled_no_overage_gb` member giving the
+throttle threshold in GB, or explicit `null`
 where no bound is declared. Like `cancellation_bound`, it MAY be
 reported on the offer instead —
 `billing_unit` per offer (`ADR-0033`, added 2026-10-08) — `{seconds, native_floor}`: the provider's
@@ -275,10 +275,10 @@ operation before the next step begins:
    - **Matching currency.** Compare the decoded amount to that ceiling in exact native
      units. For BTC, normalize both amounts to millisatoshis and compare without extra
      rounding. Apply any configured BTC operator cap in those same units.
-   - **Fiat price, BTC Lightning invoice.** This currency pair is allowed only for an offer
-     and pay-first channel with an approved basis and a configured positive operator cap in
-     satoshis. The basis for a customer sale is the retained verdict selected for the
-     accepted conversion under `LDG-58`: "Readers MUST use the latest accepting pass's
+   - **Fiat price, BTC Lightning invoice.** This currency pair requires a conversion basis
+     approved for the offer and profile and a configured positive operator cap in satoshis
+     at admission and dispatch. The basis for a customer sale is the retained verdict selected
+     for the accepted conversion under `LDG-58`: "Readers MUST use the latest accepting pass's
      stamped verdict selected by the effective-time rule below, subject to `LDG-59`'s
      staleness test." See `OVR-20` for the small-cap LNVPS pilot basis.
      Multiply the total native minor units by the accepted exact rational in satoshis per
@@ -286,11 +286,11 @@ operation before the next step begins:
      lesser of that result and the configured operator cap. Compare the decoded amount in
      exact millisatoshis against the limit expressed in millisatoshis.
 
-   Where an operator cap applies, take the lower cap at admission and dispatch. The driver
-   MUST refuse a missing or unapproved basis for cross-currency payment, any other currency
-   mismatch, an unconfigured network, an invoice with no decodable amount, or an amount
-   exceeding the applicable ceiling. A refused invoice is recorded as refused, and step 4
-   never pays it.
+   When an operator cap applies, use the lowest cap supplied at admission or dispatch. The
+   driver MUST refuse a cross-currency invoice if either cap is missing or its basis is
+   missing or unapproved. Refuse any unapproved currency mismatch, unconfigured network,
+   missing decoded amount or amount above the applicable ceiling. A refused invoice is
+   recorded as refused, and step 4 never pays it.
 4. **Payment is outside the deployment.** No code path in the deployment may pay the invoice. A
    payer the operator runs outside the deployment holds funds and no credential the deployment
    holds. The operator obtains the encoded invoice by operation identifier from the authoritative
@@ -482,8 +482,8 @@ or monitoring. Without matching evidence, treat the throttle declaration as unde
 Under `ADR-0039`, an offer declaring allowance and headroom MUST NOT be sold until a live
 test establishes counter freshness and bounds traffic after the last reading through deletion
 under `ADR-0033`'s "priced, not amplified" criterion.
-In this requirement, a traffic bound is declared for an offer exactly when the descriptor's
-`traffic_bound` entry for that offer is non-null, or that entry is explicit `null` and the
+After applying the evidence rule, a traffic bound is declared for an offer exactly when the
+descriptor's `traffic_bound` entry for that offer is non-null, or that entry is explicit `null` and the
 offer reports a non-null `traffic_bound`: `PRV-44` says "Like `cancellation_bound`, it MAY
 be reported on the offer instead". An offer with no declared traffic bound MUST NOT be
 sold. An allowance-bearing offer
