@@ -5088,6 +5088,9 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       deficiency, distinct from the BTC payment, with no tenant debit or duplicate cost after
       replay or operation retention. For the 450-cent fixture in `CNF-379`, assert that payment
       of 10,643 sats with no separate native invoice amount yields a 450-cent deficiency.
+      Repeat with a 400-cent period and a documented 50-cent setup portion. Assert that the
+      native deficiencies total 450 cents across the two components and that routing fees
+      remain separate.
       Withhold pilot admission without the opt-in, invoice cap, dedicated wallet or
       operator-only isolation. Check that a missing or stale observation cannot supply the
       EUR conversion at acceptance. Outside the pilot, assert a lone provider rate cannot

@@ -1294,23 +1294,25 @@ with the existing release and deficiency paths below and no new debit from avail
 | Resolved *absent* | **Released in full**; no fee was incurred at the provider — **except where the provider's own transaction shows the order landed and a fee was charged for a machine that is nonetheless gone** (`OPS-27`'s direct read past the visibility window), in which case the fee is an **operator deficiency** (`LDG-66`, cause `unrecoverable_setup_fee`) and the customer is not charged (*row added 2026-09-05*) — *and the prepaid unit the same, on its own evidence, as its own record, cause `unrecoverable_first_unit` (`ADR-0033`)* |
 | Resolved *abandoned* (`OPS-31`) | **Never debited to the customer.** The commitment is closed and released in full (`LDG-32`), the parked obligations are cleared, and the fee becomes an **operator deficiency** (`LDG-66`, `LDG-67`) — *the prepaid unit its own, cause `unrecoverable_first_unit` (`ADR-0033`)* — the operator gave up establishing whether the order landed, and charging a customer for an outcome nobody established is not defensible |
 
-**Pay-first settlement** (`ADR-0050`). The customer debit requires `PRV-51`'s paid and timely
-delivery evidence and the original commitment. An absent or abandoned create releases its
-remaining commitment. An invoice that is still payable after release may become an operator cost.
+**Pay-first settlement** (`ADR-0050`). `PRV-51` says "Settlement or resolution `observed`
+requires the provider's record of the matching invoice paid and retained evidence that
+delivery was observed strictly before the recorded paid expiry." Debit against the original
+commitment. An absent or abandoned create releases its remaining commitment. An invoice that
+is still payable after release may become an operator cost.
 Track its total and authorized routing fee as exposure until resolved. If there is confirmed
 payment and no authorized customer debit on absent or abandoned resolution, or on observed
-resolution after release, record the actual provider cost as the operator deficiency.
-For a cross-currency invoice, keep the paid BTC amount and the provider-native charge distinct.
-Use the evidenced provider-native charge where available. Where evidence supplies only the
-paid BTC amount, value it in native minor units at the accepted rational retained for the
-order (`STO-61`), rounding a positive cost up to a whole native minor unit. For a payment
-within the invoice ceiling, limit that fallback valuation to the covered claim-rechecked
-native price. Use the retained conversion for settlement and deficiency accounting even if
-the rate has since changed. If neither a native charge nor an accepted rate is available,
-retain the payment evidence for reconciliation of the native cost.
-Use `unrecoverable_first_unit` for the paid unit and `unrecoverable_setup_fee` for any documented
-setup portion. Record each component once per provider account and invoice hash, including when
-payment evidence arrives after resolution. The operator records the actual routing fee
+resolution after release, record the operator deficiency in the offer's provider-native
+currency. Use the evidenced native charge where available. If a cross-currency payment is
+evidenced only in BTC, divide its exact satoshi amount (paid millisatoshis divided by 1,000)
+by the order's accepted rational from the `STO-61` record and round up once to a native minor
+unit. For a payment within the invoice ceiling, cap this fallback at the claim-rechecked
+paid period plus setup fee. If neither a native charge nor the accepted rational is available,
+retain the payment evidence for native-cost reconciliation. The deficiency's opening-rate
+record follows `LDG-66`.
+From that total, record any documented native setup portion as `unrecoverable_setup_fee`
+and the remainder as `unrecoverable_first_unit`. Record each component once per provider
+account and invoice hash, including when payment evidence arrives after resolution.
+The operator records the actual routing fee
 separately. Pay-first deficiencies come from confirmed payments, and those costs authorize
 neither a debit from available balance nor a debit from a later commitment.
 

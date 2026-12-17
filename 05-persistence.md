@@ -640,20 +640,21 @@ exist precisely for the cases where money moved and nobody is sure.
 
 **STO-61** For a pay-first create, the ordered outcomes and evidence of `PRV-51` MUST be
 durable and append-only under its operation identifier, including the marker committed before
-the single invoice request, the encoded invoice and decoded fields, the payable or refused
-decision, and subsequent payment and resolution evidence. The payer handoff reads this
+the invoice request, the encoded invoice, the payable or refused decision, and subsequent
+payment and resolution evidence. The payer handoff reads this
 restricted record. The encoded invoice MUST NOT appear in `request_summary`, operation views
 or logs. An ordinary restart MUST recover the same request marker and recorded invoice.
-With the request marker, retain the exact claim-rechecked minor amounts for the paid period
-and setup fee, their native currency, and any applicable operator cap. For a cross-currency
-conversion retain the accepted exact rational, source, observation time, approval evidence
-and rounding rule. Separately retain the decoded invoice amount (exact millisatoshis for
-Lightning, with any satoshi representation preserving that precision), currency, network,
-payment hash and expiry. Keep actual provider-native charges and actual payment amounts with
-their respective currencies and units as evidence establishes them.
+With the request marker, retain the exact claim-rechecked minor amounts and currency for the
+paid period and setup fee, and the applicable admission and dispatch caps. For cross-currency
+conversion retain the accepted exact rational in satoshis per native minor unit, its source,
+observation time, approval evidence and rounding rule. Retain the decoded invoice amount,
+currency, network, payment hash and expiry. Record actual payments with their currencies and
+units, preserving exact millisatoshis for both Lightning invoice and payment amounts. Record
+any evidenced provider-native charges separately in their native minor units and currency.
 Retain the originating operation and provider account identifiers, provider order and references
 to the first-unit and setup-cost entries or deficiencies as each is established. This attribution
-MUST survive operation retention and remain resolvable for as long as it affects `LDG-75` accrual.
+MUST survive operation retention and remain resolvable for reconciliation and for as long as
+it affects accrual under `LDG-75`.
 
 **STO-10** An unrecognized `status` value read back from the store MUST be a hard error,
 not a silent default. Corruption or a downgrade MUST NOT be interpreted as `queued`.
