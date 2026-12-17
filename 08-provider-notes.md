@@ -563,23 +563,32 @@ outside v1; its survivor uncertainty is in research §3.
 
 ## Hosted LNVPS pilot
 
-These public reads give evidence for the wallet option in `OVR-20`. The local test-network
-journey in [the pay-first trial](docs/research/pay-first-trial-2026-12-13.md) observed a
-particular upstream revision. Hosted account and offer behavior still need their own evidence.
+Evidence for `OVR-20`'s wallet option includes the public reads below, the local test-network
+[pay-first trial](docs/research/pay-first-trial-2026-12-13.md) and the dated hosted observations.
 
 | Fact | Public source and read date |
 |---|---|
-| The VPS page showed a €150/year Medium offer and monthly and hourly custom choices. Its displayed prices exclude tax and processing fees. The custom example showed a 1 TB/month transfer allowance. The page did not establish an all-in BTC price for an eligible, unlimited-traffic monthly VPS. | [VPS catalogue and pricing](https://lnvps.net/), 2026-12-15 |
-| The terms describe prepaid service, paid in advance for the chosen period. Checkout sets plan fees, any applicable VAT and the available currency/payment method. Listed methods include Lightning and on-chain Bitcoin as well as other methods. Expiry stops access; the terms allow subsequent deletion and describe a seven-day retention provision. | [Terms §§4, 7–8](https://lnvps.net/tos), 2026-12-15 |
-| The published refund policy is conditional in the first 14 days and specifies Bitcoin at the originally invoiced amount for Bitcoin refunds. Separately, ordinary VM deletion is documented as returning unused paid time as provider credit, including conversion of cash-paid time at the current exchange rate. | [Terms §7](https://lnvps.net/tos), [API documentation, Delete VM](https://raw.githubusercontent.com/LNVPS/api/refs/heads/master/API_DOCUMENTATION.md), 2026-12-15 |
-| The API documentation lists Lightning, on-chain Bitcoin and swap-funded credit top-ups. It describes a non-negative credit balance in millisatoshis and ledger entries for top-ups, spends, refunds and administrative changes. Credit auto-apply can settle the entire bill at the provider. Hourly custom plans use provider credit. Saved wallets or cards can fund off-session payments. | [API documentation, Account Credit, Saved Payment Methods and Custom VM Pricing](https://raw.githubusercontent.com/LNVPS/api/refs/heads/master/API_DOCUMENTATION.md), 2026-12-15 |
-| The API documentation describes per-IP request limits and a per-VM maximum advance renewal horizon. Neither states an aggregate spend or resource cap for the hosted provider account. The VM status documentation includes a variable grace period and a projected deletion date. | [API documentation, Rate Limiting and VM status](https://raw.githubusercontent.com/LNVPS/api/refs/heads/master/API_DOCUMENTATION.md), 2026-12-15 |
+| The VPS page showed a €150/year Medium offer and monthly and hourly custom choices. Its displayed prices exclude tax and processing fees. The custom example showed a 1 TB/month transfer allowance. The page did not establish an all-in BTC price for an eligible, unlimited-traffic monthly VPS. | LNVPS VPS catalogue and pricing, 2026-12-15 |
+| The terms describe prepaid service, paid in advance for the chosen period. Checkout sets plan fees, any applicable VAT and the available currency/payment method. Listed methods include Lightning, on-chain Bitcoin and other methods. Expiry stops access. The terms allow subsequent deletion and describe a seven-day retention provision. | LNVPS terms §§4, 7–8, 2026-12-15 |
+| The published refund policy is conditional in the first 14 days and specifies Bitcoin at the originally invoiced amount for Bitcoin refunds. Separately, ordinary VM deletion is documented as returning unused paid time as provider credit, including conversion of cash-paid time at the current exchange rate. | LNVPS terms §7 and API documentation, Delete VM, 2026-12-15 |
+| The API documentation lists Lightning, on-chain Bitcoin and swap-funded credit top-ups. It describes a non-negative credit balance in millisatoshis and ledger entries for top-ups, spends, refunds and administrative changes. Credit auto-apply can settle the entire bill at the provider. Hourly custom plans use provider credit. Saved wallets or cards can fund off-session payments. | LNVPS API documentation, Account Credit, Saved Payment Methods and Custom VM Pricing, 2026-12-15 |
+| The API documentation describes per-IP request limits and a per-VM maximum advance renewal horizon. The VM status documentation includes a variable grace period and a projected deletion date. Those reads give no aggregate spend or resource cap for the hosted provider account. | LNVPS API documentation, Rate Limiting and VM status, 2026-12-15 |
 
-**Named assumptions [verify].** The public reads support ordinary prepaid service. They leave
-the following facts about the selected hosted account and offer unsettled:
+### Hosted observations, 2026-12-17
 
-- **Eligible offer and all-in price.** A standard monthly BTC VPS is available on the hosted
-  service with zero setup fee and traffic terms the sale gate accepts. Its exact one-month
+| Evidence | Result |
+|---|---|
+| Step 0, public catalogue and price calculation | The standard template list was empty. The monthly custom pricing template `custom:7` (`pricing_id: 7`) quoted EUR 4.50/month, zero setup fee, for 1 CPU, 1 GiB RAM, 10 GiB SSD and 500 GB transfer. The exact configuration was quoted by `POST /api/v1/vm/custom-template/price`. |
+| Step 0, upstream source at `f22a6c2` | `lnvps_api_common/src/traffic.rs` applies a 10 Mbps throttle when the monthly transfer threshold is exceeded, through the UTC calendar-month reset. The reviewed traffic term for the 500 GB configuration incurred no metered overage or post-pay traffic charge. The live rehearsal exercised ordering and payment, leaving threshold crossing and reset unmeasured. |
+| Live rehearsal, order and funding guards | `POST /api/v1/vm/custom-template` accepted the unpaid monthly order. Before the invoice request, `auto_renewal_enabled: false` was set and read back, `saved_payment_methods` was empty, and account credit showed `auto_apply: false` with no balances. |
+| Live rehearsal, payment and delivery | The provider's observed rate was 42,283 EUR/BTC. The mainnet Lightning invoice settled for 10,643 sats, below the 12,000-sat invoice cap. The payer reported an 11 sat routing fee in whole satoshis (11,930 msat in the precise field). The provider recorded payment, the first-unit ledger debit was 10,643 sats, and the VPS answered SSH. |
+| Live rehearsal, direct client cleanup | After the API accepted queuing the delete, the test harness stopped before engine dispatch. Direct client `DELETE /api/v1/vm/{id}` returned `200` and a subsequent `GET /api/v1/vm/{id}` returned `404`. `GET /api/v1/ssh-key` showed `vms: []` for the order key and `DELETE /api/v1/ssh-key/{id}` returned `200`. Final machine and key listings were empty. |
+
+**Named assumptions [verify per offer and provider account].** Verify the following for each
+admission. Use the observed results for the offer and account they cover.
+
+- **Eligible offer and all-in price.** The selected monthly VPS has zero setup fee and traffic
+  terms the sale gate accepts. Its exact one-month
   price, taxes, fees, Lightning minimums and maximums, currency and actual expiry can be
   established before payment. Its current order request is unpaid and allocates no billable
   resource until paid.
@@ -592,8 +601,8 @@ the following facts about the selected hosted account and offer unsettled:
   establish that no top-up, administrative or promotional credit, automatic charge or third
   party can fund service outside the approved payer. Credit display and events, saved
   methods and renewal/auto-apply settings are independently readable. The operator can keep
-  them fixed between the driver's read and the invoice request. The hosted account's actual
-  settings require separate evidence.
+  them fixed between the driver's read and the invoice request. Record the selected account's
+  settings and funding evidence for the admission.
 - **Refund disposition.** A delete's returned provider credit can be left entirely unused
   with auto-apply off. Any external refund can be identified and excluded from wallet
   replenishment and from the admission spend calculation.
@@ -604,6 +613,6 @@ the following facts about the selected hosted account and offer unsettled:
   only the effect described in `PRV-52`: "creates or changes nothing else". The account's
   linkage and consequences for any other provider account can be recorded.
 
-The wallet argument is conditional. The public reads establish neither an eligible hosted offer
-nor exclusive funding and absence of other liabilities for a selected account. The hosted
-pilot remains unadmitted until the named assumptions have supporting evidence.
+The observations establish the quote and the tested order's funding and cleanup outcomes.
+Exclusive funding over time, other possible liabilities, visibility bounds and account linkage
+still need evidence for the selected provider account.
