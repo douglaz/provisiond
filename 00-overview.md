@@ -506,9 +506,9 @@ routing fee. Demonstrate these safeguards before the first deployment call.
   rate (`lnvps_exchange_rate`) for its conversion. Record the source and freshness bound in
   the admission record. For converted quotes and acceptance, require a positive, fresh
   observation. Retain the accepted exact cents-to-satoshis rational with its observation time.
-  Use that accepted rate for the create's claim re-check, invoice ceiling and settlement or deficiency
-  accounting, including across restart. A different observation does not replace it on that
-  create. Missing approved evidence or loss of the profile bars an EUR pilot order or new
+  Use that accepted rate for the create's claim re-check, including across restart.
+  See `PRV-51` for the invoice ceiling and `LDG-39` for settlement and deficiency accounting.
+  Missing approved evidence or loss of the profile bars an EUR pilot order or new
   payer approval. A pilot observation never enters the customer rate window. For customer
   EUR sales, `LDG-58` says "The rate MUST be the median of at least three independent sources."
   It also says "Each accepting pass MUST stamp its computed window rate (or null for a thin
