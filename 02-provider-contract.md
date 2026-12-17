@@ -103,8 +103,9 @@ check and on every `GET /v1/providers`.
 `traffic_bound` per offer (`ADR-0039`) — `unlimited`,
 `{allowance_bytes, headroom_bytes}` with nonnegative integer allowance bytes and
 `0 < headroom_bytes ≤ allowance_bytes`; the resulting limit is
-`allowance_bytes − headroom_bytes`, or explicit `null` where no bound is
-declared. Like `cancellation_bound`, it MAY be
+`allowance_bytes − headroom_bytes` — an object with a single positive integer
+`throttled_no_overage_gb` member giving the throttle threshold in GB, or explicit `null`
+where no bound is declared. Like `cancellation_bound`, it MAY be
 reported on the offer instead —
 `billing_unit` per offer (`ADR-0033`, added 2026-10-08) — `{seconds, native_floor}`: the provider's
 smallest charged span of machine time, in seconds — zero exactly where the provider charges exact
@@ -469,10 +470,18 @@ adversary can cause: a stray address costs EUR 1.90 per month until noticed, wit
 cap". *Amended 2026-10-11 (`ADR-0037`, Q23b).* That requires, per product: an API path to stop the cost, a bound
 on the time until the customer's meter stops, and cleanup for every billable attachment
 (`PRV-13a`, `PRV-45`); `PRV-49` is the enabling precondition for paths that can leave one
-outliving its machine. Traffic overage is operator exposure too. Under `ADR-0039`, an offer
-with `traffic_bound: unlimited` is sellable on this dimension; an allowance-bearing offer
-MUST NOT be sold until a live test establishes counter freshness and bounds traffic after
-the last reading through deletion under `ADR-0033`'s "priced, not amplified" criterion.
+outliving its machine. Traffic overage is operator exposure too.
+An offer with `traffic_bound: unlimited` is sellable on this dimension. An offer declaring
+`throttled_no_overage_gb` is sellable on this dimension only with dated evidence in
+`08-provider-notes.md` or the pilot admission record that the terms in force for that offer
+throttle bandwidth when usage exceeds the stated threshold without billed overage or post-pay
+traffic charges.
+That traffic term adds zero metered overage exposure and requires no allowance-counter live test
+or monitoring. Without matching evidence, treat the throttle declaration as undeclared
+(`null`) and withhold the offer.
+Under `ADR-0039`, an offer declaring allowance and headroom MUST NOT be sold until a live
+test establishes counter freshness and bounds traffic after the last reading through deletion
+under `ADR-0033`'s "priced, not amplified" criterion.
 In this requirement, a traffic bound is declared for an offer exactly when the descriptor's
 `traffic_bound` entry for that offer is non-null, or that entry is explicit `null` and the
 offer reports a non-null `traffic_bound`: `PRV-44` says "Like `cancellation_bound`, it MAY
@@ -497,7 +506,7 @@ Amended 2026-10-09 (`ADR-0037`, Q13):
 sequential wind-down waits. Amended 2026-10-09 (`ADR-0039`): traffic exposure, the sale gate
 and conditional re-admission. Amended 2026-10-21 (`pv-nd6`): defined when a traffic bound is
 declared — a non-null descriptor entry, or an explicit `null` entry with a non-null
-offer-reported value; which source governs where both carry a value stays with `pv-2s6`.*
+offer-reported value.*
 
 The reserve is computed **in the provider's billing currency** and converted once, when the
 commitment is opened or re-sized, into the ledger unit:
@@ -773,7 +782,7 @@ provider-local today.*
 
 **PRV-13c** **A deployment MUST NOT encode any provider's current commercial terms as
 constants.** Minimum term, notice period, cancellation immediacy, billing granularity,
-traffic allowance and traffic overage price are
+traffic thresholds, treatment at a threshold and traffic overage price are
 per-contract facts that change, differ between a provider's own product lines, and differ
 between one contract and the next. Billing granularity is declared per offer as `PRV-44`'s
 `billing_unit` (`ADR-0033`, 2026-10-08).

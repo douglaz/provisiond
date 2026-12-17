@@ -1120,10 +1120,15 @@ read time; `binding` is `false` and the commitment is priced at accept time (`LD
 differ** — a caller bounding spend uses `WIR-17`'s `max_commitment_sats`, not the quote. The
 provider's currency, price string and raw metadata MUST NOT appear.
 
-This customer listing follows `DOM-9`'s sale filter and MUST disclose the
-`PRV-44` `traffic_bound` of every listed offer: `"unlimited"` or, following
-conditional re-admission under `ADR-0039`, `{ "limit_bytes": nonnegative integer }` for
-the declared allowance less headroom. For that conditional allowance branch, the
+`DOM-9` says "The customer offer listing MUST include only offers sellable under `PRV-13b` and
+`PRV-31`." This listing MUST disclose the `traffic_bound` of every listed offer (see `PRV-44`).
+An unlimited offer carries `"unlimited"`. For a throttled offer,
+the field is an object with one positive integer `throttled_no_overage_gb` member, for
+example `{"throttled_no_overage_gb": 500}`. Disclose before purchase that exceeding this
+threshold in GB throttles bandwidth without a traffic overage charge.
+Following conditional re-admission under `ADR-0039`, an allowance offer carries
+`{ "limit_bytes": nonnegative integer }` for the declared allowance less headroom.
+For that conditional allowance branch, the
 listing MUST disclose before purchase that crossing `limit_bytes` causes an
 exposure-reducing cancellation that destroys the machine. This is a traffic
 limit, not a second customer price. For remembered IDs, see `API-7`'s create-tail
