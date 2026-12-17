@@ -1302,13 +1302,14 @@ is still payable after release may become an operator cost.
 Track its total and authorized routing fee as exposure until resolved. If there is confirmed
 payment and no authorized customer debit on absent or abandoned resolution, or on observed
 resolution after release, record the operator deficiency in the offer's provider-native
-currency. Use the evidenced native charge where available. If a cross-currency payment is
+currency. For matching currencies, the confirmed invoice payment supplies the native amount.
+For a cross-currency payment, use the evidenced native charge where available. If payment is
 evidenced only in BTC, divide its exact satoshi amount (paid millisatoshis divided by 1,000)
 by the order's accepted rational from the `STO-61` record and round up once to a native minor
 unit. For a payment within the invoice ceiling, cap this fallback at the claim-rechecked
-paid period plus setup fee. If neither a native charge nor the accepted rational is available,
-retain the payment evidence for native-cost reconciliation. The deficiency's opening-rate
-record follows `LDG-66`.
+paid period plus setup fee. If a cross-currency payment has neither a native charge nor the
+accepted rational, retain its evidence for native-cost reconciliation. See `LDG-66` for the
+deficiency's opening rate.
 From that total, record any documented native setup portion as `unrecoverable_setup_fee`
 and the remainder as `unrecoverable_first_unit`. Record each component once per provider
 account and invoice hash, including when payment evidence arrives after resolution.

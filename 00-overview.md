@@ -493,9 +493,9 @@ routing fee. Demonstrate these safeguards before the first deployment call.
 
 - **Wallet bound and payer isolation.** Demonstrate the wallet option above, including the dated
   hosted evidence, exclusive funding, isolation of wallet credentials and separate invoice
-  approval. For a BTC-priced offer, demonstrate `LDG-4`'s fixed
-  BTC conversion, "`1/1000` with zero conversion haircut and the ordinary `LDG-28` rounding",
-  for pricing, actual provider cost and recovery (`CNF-375`, `pv-7zgx`).
+  approval. For a BTC-priced offer, demonstrate the conversion for pricing, actual provider
+  cost and recovery (`CNF-375`, `pv-7zgx`). `LDG-4` says "The conversion to satoshis is
+  `1/1000` with zero conversion haircut and the ordinary `LDG-28` rounding."
 - **Opt-in hosted offer and EUR basis** (amended 2026-12-17, `ADR-0053`). To use this
   extension, the operator MUST explicitly enable `internal_pilot` for the dedicated provider
   account and approve a specific standard or custom monthly BTC- or EUR-priced VPS offer
