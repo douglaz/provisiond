@@ -5065,12 +5065,12 @@ def utcMonths : List Nat := [2592000]
 
 /-- A day ceiling of 21,285 satoshis, one below two 10,643-satoshi invoices, under a month
 ceiling that does not bind. -/
-def dayCeiling : List SpendCap.Ceiling := SpendCap.pilotCeilings utcDays utcMonths 21285 1000000
+def dayCeiling : SpendCap.PilotCeilings := SpendCap.pilotCeilings utcDays utcMonths 21285 1000000
 
 /-- What provider account 1 was handed in the first UTC day, after the given events. -/
-def handedInFirstDay (g : SpendCap.Guards) (cs : List SpendCap.Ceiling)
+def handedInFirstDay (g : SpendCap.Guards) (cs : SpendCap.PilotCeilings)
     (events : List SpendCap.Event) : Nat :=
-  SpendCap.gross (SpendCap.run g cs .empty events).handed 1 utcDays 0
+  SpendCap.gross (SpendCap.runPilot g cs .empty events).handed 1 utcDays 0
 
 /-- Two 10,643-satoshi invoices decided in one UTC day, the first one's payment refunded in
 between. -/
@@ -5134,7 +5134,7 @@ its own count. -/
 theorem day_window_is_half_open_and_per_account :
     handedInFirstDay spendGuardsOn (SpendCap.pilotCeilings utcDays utcMonths 21286 1000000)
       [.decide 1 100 10643000, .decide 1 300 10643000] = 21286000 ∧
-    (SpendCap.run spendGuardsOn dayCeiling .empty
+    (SpendCap.runPilot spendGuardsOn dayCeiling .empty
       [.decide 1 100 10643000, .decide 1 86400 10643000, .decide 2 300 10643000]).handed =
       [⟨.payable, 1, 100, 10643000⟩, ⟨.payable, 1, 86400, 10643000⟩,
        ⟨.payable, 2, 300, 10643000⟩] := by decide
@@ -5144,11 +5144,23 @@ theorem day_window_is_half_open_and_per_account :
 day has room, and one decided at the first instant of the next month is payable. -/
 @[req "OVR-21"]
 theorem month_ceiling_holds_across_days :
-    (SpendCap.run spendGuardsOn (SpendCap.pilotCeilings utcDays utcMonths 12000 31928) .empty
+    (SpendCap.runPilot spendGuardsOn (SpendCap.pilotCeilings utcDays utcMonths 12000 31928) .empty
       [.decide 1 100 10643000, .decide 1 86500 10643000, .decide 1 172900 10643000,
        .decide 1 2592000 10643000]).handed =
       [⟨.payable, 1, 100, 10643000⟩, ⟨.payable, 1, 86500, 10643000⟩,
        ⟨.payable, 1, 2592000, 10643000⟩] := by decide
+
+/-- Both pilot ceilings are required even when the present ceiling has room. Equality at
+both ceilings permits the decision when both are configured. -/
+@[req "OVR-21"]
+theorem pilot_needs_both_window_ceilings :
+    let day : SpendCap.Ceiling := ⟨utcDays, 10643000⟩
+    let month : SpendCap.Ceiling := ⟨utcMonths, 10643000⟩
+    let events := [SpendCap.Event.decide 1 100 10643000]
+    (SpendCap.runPilot spendGuardsOn ⟨some day, none⟩ .empty events).handed = [] ∧
+    (SpendCap.runPilot spendGuardsOn ⟨none, some month⟩ .empty events).handed = [] ∧
+    (SpendCap.runPilot spendGuardsOn ⟨some day, some month⟩ .empty events).handed =
+      [⟨.payable, 1, 100, 10643000⟩] := by decide
 
 end SpendCap
 
@@ -5221,16 +5233,16 @@ theorem lost_reply_requests_again :
     lostInvoiceReply { PayFirst.current with markerBeforeRequest := false } = 2 := by decide
 
 /-- A recorded, payable invoice, then a process restart. What the payer's read returns at 100. -/
-def handoffAfterRestart (g : PayFirst.Guards) : Option PayFirst.Invoice × Option Nat :=
+def handoffAfterRestart (g : PayFirst.Guards) : Option PayFirst.Handoff × Option Nat :=
   let s := payFirstRun { payFirstGuardsOn with restartRecovers := g.restartRecovers }
-    (toRecordedInvoice ++ [.decideInvoice true 90, .restart])
+    (toRecordedInvoice ++ [.decideInvoice true 90, .renewalRead true, .restart])
   (PayFirst.payerHandoff s 100, s.decisionAt)
 
 /-- `STO-61`: "An ordinary restart MUST recover the same request marker and recorded invoice." The
-payer still reads the invoice. -/
+payer still reads the invoice and its original settings after a fresh renewal read. -/
 @[req "STO-61"]
 theorem restart_keeps_the_payable_invoice :
-    handoffAfterRestart PayFirst.current = (some ⟨7, 10643000, 400⟩, some 90) := by decide
+    handoffAfterRestart PayFirst.current = (some ⟨⟨7, 10643000, 400⟩, ⟨true, true⟩⟩, some 90) := by decide
 /-- Held by the process alone, the invoice is gone with it and the payer reads nothing. -/
 @[req "STO-61"]
 theorem restart_loses_the_unrecorded_invoice :
@@ -5282,23 +5294,37 @@ paid. -/
 theorem unpaid_order_is_debited_on_delivery :
     unpaidDeliveredCreate { PayFirst.current with debitNeedsPaid := false } = -12000 := by decide
 
-/-- Evidence of an unapproved payment path arrives after the payable decision. Check the
-handoff, then the debit after the provider shows that invoice paid and delivery qualifies. -/
-def unapprovedPaymentPath (g : PayFirst.Guards) : Option PayFirst.Invoice × Int :=
+/-- Evidence arrives after the payable decision. Check the recorded evidence, row, handoff
+and debit after the provider confirms payment and delivery qualifies. -/
+def unapprovedPaymentPath (g : PayFirst.Guards) (event : PayFirst.Event) :
+    Bool × Claim.Status × Option PayFirst.Handoff × Int :=
   let rules := { payFirstGuardsOn with unapprovedPathBlocks := g.unapprovedPathBlocks }
-  let s := payFirstRun rules (toRecordedInvoice ++ [.decideInvoice true 90, .unapprovedPaymentPath])
+  let s := payFirstRun rules (toRecordedInvoice ++ [.decideInvoice true 90, event])
   let settled := PayFirst.run rules ⟨true, true⟩ restoreRulesOn s
     [.providerPaid 7 500, .delivery 100, .settle [.committed true]]
-  (PayFirst.payerHandoff s 100, settled.ledger)
+  (s.unapprovedPath, s.row.status, PayFirst.payerHandoff s 100, settled.ledger)
+
+/-- Pending worker progress stops when evidence is recorded after the marker. -/
+def requestAfterUnapprovedPath (g : PayFirst.Guards) : Nat :=
+  let rules := { payFirstGuardsOn with unapprovedPathBlocks := g.unapprovedPathBlocks }
+  (payFirstRun rules (toInvoiceRequest.take 5 ++ [.unapprovedPaymentPath, .invoiceRequest])).requests
 
 @[req "PRV-51"]
 theorem unapproved_path_withholds_handoff_and_debit :
-    unapprovedPaymentPath PayFirst.current = (none, 0) := by decide
+    unapprovedPaymentPath PayFirst.current .unapprovedPaymentPath =
+      (true, .needsReconciliation, none, 0) ∧
+    unapprovedPaymentPath PayFirst.current (.renewalRead false) =
+      (true, .needsReconciliation, none, 0) ∧
+    unapprovedPaymentPath PayFirst.current (.creditRead false) =
+      (true, .needsReconciliation, none, 0) ∧
+    requestAfterUnapprovedPath PayFirst.current = 0 := by decide
 
 @[req "PRV-51"]
 theorem unapproved_path_hands_off_and_debits :
-    unapprovedPaymentPath { PayFirst.current with unapprovedPathBlocks := false } =
-      (some ⟨7, 10643000, 400⟩, -12000) := by decide
+    unapprovedPaymentPath { PayFirst.current with unapprovedPathBlocks := false }
+        .unapprovedPaymentPath = (false, .running, some ⟨⟨7, 10643000, 400⟩, ⟨true, true⟩⟩, -12000) ∧
+    requestAfterUnapprovedPath { PayFirst.current with unapprovedPathBlocks := false } = 1 := by
+  decide
 
 /-- The invoice paid through 500, and the machine first observed delivered at 500. -/
 def deliveredAtExpiry (g : PayFirst.Guards) : Int :=
@@ -5329,6 +5355,24 @@ theorem paid_delivered_create_is_debited_once :
     (payFirstRun payFirstGuardsOn (toRecordedInvoice ++
       [.decideInvoice true 90, .providerPaid 7 500, .delivery 499, .settle [.refused, .committed false],
        .settle [.committed true]])).ledger = -12000 := by decide
+
+/-- With every try refused, the worker exits and the startup pass parks the interrupted row.
+When the last try commits and its reply is lost, the same exit preserves the posted debit. -/
+@[req "OPS-49"]
+theorem exhausted_settlement_stops_worker :
+    let paid := toRecordedInvoice ++ [.decideInvoice true 90, .providerPaid 7 500, .delivery 499]
+    let refused := paid ++ [.settle [.refused]]
+    let lostReply := paid ++ [.settle [.committed false]]
+    let blocked := payFirstRun payFirstGuardsOn (refused ++ [.settle [.committed true]])
+    let restarted := payFirstRun payFirstGuardsOn (refused ++ [.restart])
+    let committed := payFirstRun payFirstGuardsOn lostReply
+    let recovered := payFirstRun payFirstGuardsOn (lostReply ++ [.restart, .settle [.committed true]])
+    (blocked.workerExited, blocked.row.status, blocked.ledger) = (true, .running, 0) ∧
+    (restarted.workerExited, restarted.row.status, restarted.ledger) =
+      (false, .needsReconciliation, 0) ∧
+    (committed.workerExited, committed.row.status, committed.ledger) = (true, .succeeded, -12000) ∧
+    (recovered.workerExited, recovered.row.status, recovered.ledger) =
+      (false, .succeeded, -12000) := by decide
 
 /-- An unpaid create in `needs_reconciliation` after a restart, resolved `absent` on a read at 401
 that lists its one invoice expired at 400 and unpaid, while the payer's record still shows a
@@ -5382,6 +5426,31 @@ theorem delete_credit_reaches_no_tenant : creditReturnedOnDelete PayFirst.curren
 theorem delete_credit_refunded_to_the_tenant :
     creditReturnedOnDelete { PayFirst.current with creditIsNotRefund := false } = -7000 := by
   decide
+
+/-- A paid create requires qualified resource absence, even with the unpaid guard disabled. -/
+@[req "PRV-51"]
+theorem paid_create_needs_resource_absence :
+    let events := toRecordedInvoice ++ [.decideInvoice true 90, .providerPaid 7 500, .restart]
+    let missing := payFirstRun { payFirstGuardsOn with absentNeedsUnsettleable := false }
+      (events ++ [.resolve .absent [] 700 []])
+    let qualified := payFirstRun payFirstGuardsOn
+      (events ++ [.resolve .absent [] 700 [] (some .matchedResourceGone)])
+    (missing.resolution, missing.commitmentOpen) = (none, true) ∧
+    (qualified.resolution, qualified.commitmentOpen, qualified.ledger, qualified.deficiencyMsat) =
+      (some .absent, false, 0, 10643000) := by decide
+
+/-- Matching confirmed payment first arrives after abandonment. Repeated and nonmatching
+evidence leave the recorded resolution and customer ledger where they were. -/
+@[req "LDG-39"]
+theorem payment_after_resolution_records_deficiency :
+    let resolved := toRecordedInvoice ++ [.decideInvoice true 90, .restart,
+      .resolve .abandoned [] 0 []]
+    let wrongHash := payFirstRun payFirstGuardsOn (resolved ++ [.providerPaid 8 500])
+    let paid := payFirstRun payFirstGuardsOn
+      (resolved ++ [.providerPaid 7 500, .providerPaid 7 600])
+    (wrongHash.costMsat, wrongHash.deficiencyMsat) = (0, 0) ∧
+    (paid.resolution, paid.ledger, paid.paidExpiry, paid.costMsat, paid.deficiencyMsat) =
+      (some .abandoned, 0, some 500, 10643000, 10643000) := by decide
 
 /-- A paid create whose machine never arrives, abandoned after a restart: the tenant's ledger is
 untouched and the 10,643 satoshis paid are the operator's deficiency. -/

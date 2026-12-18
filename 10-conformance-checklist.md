@@ -5123,12 +5123,16 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       each of three UTC days of one month. Assert the first two are recorded payable and the
       third refused although its day has room. Repeat with operation retention on the first
       create and a restart before the third decision. Assert the first decision's UTC transaction
-      instant is still readable and the third invoice is still refused. Assert an invoice decided
-      at `00:00:00Z` on the first day of the next month is payable.
+      instant is still readable and the third invoice is still refused. Repeat with the third
+      decision transaction starting before month-end and blocked before it reads the count.
+      Run retention at month-end while that transaction is still in flight, then let it read.
+      Assert the first decision's provider account, instant and decoded amount remain readable
+      and the third invoice is refused against the old month's count. Separately, assert an
+      invoice decided at `00:00:00Z` on the first day of the next month is payable.
       In a separate run, promote the standby after the first payable decision with every
       acknowledged commit preserved. Assert the promotion enters the recovery incident and the
       counted spend equals what the old primary counted. Decide the second invoice on the
       next UTC day while the incident record is open. Assert it is refused even with room under
       both ceilings. Separately, disable `internal_pilot` after a create is claimed and
       assert its invoice is recorded refused and no payer authorization is submitted.
-      (`OVR-21`, `OVR-20`, `STO-54`, `STO-56`, `LDG-68`)
+      (`OVR-21`, `OVR-20`, `STO-54`, `STO-56`, `STO-61`, `LDG-68`)

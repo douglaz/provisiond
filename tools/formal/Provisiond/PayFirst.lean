@@ -21,20 +21,19 @@ What is composed and not restated:
 * the deficiency's distance from a tenant balance is `Provisiond.Ledger`'s.
 
 The invoice decision arrives as its verdict: the price ceiling and the caps are
-`Provisiond.PayFirstPilot.payable`'s, the ceilings `Provisiond.SpendCap.approve`'s and the opt-in
+`Provisiond.PayFirstPilot.payable`'s, the ceilings `Provisiond.SpendCap.approvePilot`'s and the opt-in
 `Provisiond.PilotStop`'s. The payer's authorizations are `Provisiond.PayFirstPilot.step`'s.
 The settings reads represent a channel that offers both renewal and credit auto-apply.
 
 What the model omits. A restore lands on `backup`, any earlier state of the record, and keeps the
 provider's count of requests; nothing here says which states a backup can hold. The move to
-`needs_reconciliation` that follows a refusal, a lost reply or evidence of an unapproved
-payment path is outside these events. The handoff and debit still check that evidence while
-the worker is running. A deficiency is one amount in
+`needs_reconciliation` that follows a refusal or a lost invoice reply is outside these events.
+A deficiency is one amount in
 millisatoshis, the confirmed payment of a matching-currency invoice; its valuation across
 currencies, its two components and its once-per-hash key are
 `Provisiond.PayFirstPilot.recordDeficiency`'s. The commitment is open or released and has no
-amount. Absence evidence for a paid machine is `Provisiond.Reconcile`'s. One order, one tenant,
-one provider account. -/
+amount. For a paid create, the event supplies evidence already qualified under `OPS-27`.
+One order, one tenant, one provider account. -/
 
 namespace Provisiond.PayFirst
 
@@ -96,6 +95,24 @@ structure Invoice where
   expiry : Nat
   deriving DecidableEq, Repr
 
+structure SettingsReadings where
+  renewalOff : Bool
+  creditOff : Bool
+  deriving DecidableEq, Repr
+
+structure Handoff where
+  invoice : Invoice
+  readings : SettingsReadings
+  deriving DecidableEq, Repr
+
+/-- Qualified resource absence supplied by the `OPS-27` evidence path. -/
+inductive ResourceAbsence
+  /-- An authoritative empty search across every channel after the negative window. -/
+  | authoritativeSearch
+  /-- A direct read of the matched resource shows it gone past the visibility window. -/
+  | matchedResourceGone
+  deriving DecidableEq, Repr
+
 inductive Decision
   | payable | refused
   deriving DecidableEq, Repr
@@ -122,6 +139,8 @@ structure State where
   marker : Bool
   /-- The recorded invoice. -/
   invoice : Option Invoice
+  /-- Readings recorded for the invoice request, preserved with the reply. -/
+  requestReadings : SettingsReadings
   /-- Step 3's payable or refused decision. -/
   decision : Option Decision
   /-- UTC instant of the transaction recording the decision (`STO-61`). -/
@@ -137,6 +156,8 @@ structure State where
   commitmentOpen : Bool
   /-- The customer debit authorized at the create, in satoshis. -/
   debitSats : Nat
+  /-- The settlement or resolution already authorized and posted the customer debit. -/
+  customerDebited : Bool
   /-- The tenant's ledger sum, in satoshis. -/
   ledger : Int
   /-- The recorded provider cost of the confirmed payment. -/
@@ -149,6 +170,8 @@ structure State where
   mayRequest : Bool
   /-- Not durable: this process sent the request and has no reply yet. -/
   awaitingReply : Bool
+  /-- Not durable: settlement retry exhaustion made the worker process exit. -/
+  workerExited : Bool
   /-- The provider's fact: invoice requests it was sent. No restore rewinds it. -/
   requests : Nat
   deriving DecidableEq, Repr
@@ -157,11 +180,11 @@ structure State where
 def State.fresh (debitSats : Nat) : State :=
   { row := { status := .queued, claim := ⟨0⟩, record := 0, revision := 0 },
     aboutToOrder := false, accepted := false, renewalOff := false, creditOff := false,
-    marker := false, invoice := none, decision := none, decisionAt := none, unapprovedPath := false,
-    paidExpiry := none, deliveredAt := none,
-    resolution := none, commitmentOpen := true, debitSats := debitSats, ledger := 0, costMsat := 0,
-    deficiencyMsat := 0, spendableCreditMsat := 0, mayRequest := false, awaitingReply := false,
-    requests := 0 }
+    marker := false, invoice := none, requestReadings := ⟨false, false⟩, decision := none,
+    decisionAt := none, unapprovedPath := false, paidExpiry := none, deliveredAt := none,
+    resolution := none, commitmentOpen := true, debitSats := debitSats, customerDebited := false,
+    ledger := 0, costMsat := 0, deficiencyMsat := 0, spendableCreditMsat := 0, mayRequest := false,
+    awaitingReply := false, workerExited := false, requests := 0 }
 
 /-- The row as `Provisiond.Restore` reads it: a create, with the provider's fact about its order. -/
 def asOp (s : State) : Restore.Op :=
@@ -179,7 +202,21 @@ def startupPass (p : Restore.Params) (fault : Restore.Fault) (s : State) : Claim
   (Restore.passOp p (bootWorld fault s) (asOp s)).status
 
 /-- A worker holds the create. -/
-def working (s : State) : Bool := s.row.status == .running
+def working (s : State) : Bool := s.row.status == .running && !s.workerExited
+
+/-- `PRV-51`: "the driver MUST refuse a payable handoff and put the order in reconciliation
+with that evidence." Keep any already settled row and disable outstanding worker actions. -/
+@[req "PRV-51"]
+def blockPaymentPath (g : Guards) (s : State) : State :=
+  if g.unapprovedPathBlocks then
+    { s with
+      row := if s.row.status == .running || s.row.status == .queued then
+          { s.row with status := .needsReconciliation }
+        else s.row,
+      unapprovedPath := true,
+      mayRequest := false,
+      awaitingReply := false }
+  else s
 
 /-- Step 2 before step 3: the order is accepted and both settings read off. -/
 @[req "PRV-51"]
@@ -231,16 +268,23 @@ pending or succeeded". `payerOpen` is the hashes the payer's record shows pendin
 def unsettleable (listed : List Listed) (readAt : Nat) (payerOpen : List Nat) : Bool :=
   listed.all fun i => i.expiry < readAt && !i.paid && !payerOpen.contains i.hash
 
-/-- What the payer's read returns at `now`. `PRV-51` step 4: "The read MUST return only the
-current payable invoice, with its recorded renewal and any required credit readings, while the
-create is unresolved, the invoice unexpired, and provider payment unrecorded." -/
+/-- Paid absence takes qualified resource evidence. Unpaid absence checks the invoices. -/
 @[req "PRV-51"]
-def payerHandoff (s : State) (now : Nat) : Option Invoice :=
+def absenceAllowed (g : Guards) (s : State) (listed : List Listed) (readAt : Nat)
+    (payerOpen : List Nat) (resourceAbsence : Option ResourceAbsence) : Bool :=
+  if s.paidExpiry.isSome then resourceAbsence.isSome
+  else !g.absentNeedsUnsettleable || unsettleable listed readAt payerOpen
+
+/-- What the payer's read returns at `now`. `PRV-51` step 4: "The read MUST return only the
+current payable invoice, with the renewal and any required credit readings recorded for its
+request, while the create is unresolved, the invoice unexpired, and provider payment unrecorded." -/
+@[req "PRV-51"]
+def payerHandoff (s : State) (now : Nat) : Option Handoff :=
   match s.invoice with
   | some inv =>
     if s.decision = some .payable ∧ s.unapprovedPath = false ∧ s.resolution = none ∧
         s.paidExpiry = none ∧ now < inv.expiry
-    then some inv else none
+    then some ⟨inv, s.requestReadings⟩ else none
   | none => none
 
 inductive Event
@@ -270,10 +314,10 @@ inductive Event
   | delivery (at_ : Nat)
   /-- The worker's settlement, under the store outcomes its tries meet (`OPS-49`). -/
   | settle (outcomes : List StoreOutcome)
-  /-- A resolution, with the provider's listing of the order's invoices, the instant of that
-  read, and the hashes the payer's record shows pending or succeeded. -/
+  /-- A resolution with invoice and payer reads for an unpaid absence, and qualified resource
+  evidence for a paid absence. -/
   | resolve (resolution : PayFirstPilot.Resolution) (listed : List Listed) (readAt : Nat)
-      (payerOpen : List Nat)
+      (payerOpen : List Nat) (resourceAbsence : Option ResourceAbsence := none)
   /-- The provider returns unused paid time as account credit on delete. -/
   | deleteCredit (msat : Nat)
   /-- A process restart on the same store (`STO-5`). -/
@@ -290,28 +334,42 @@ def Event.isRestore : Event → Bool
 next reads it. -/
 @[req "PRV-51"]
 def step (g : Guards) (cg : Claim.Guards) (p : Restore.Params) (s : State) : Event → State
-  | .claim => { s with row := (Claim.claim true s.row).1 }
+  | .claim => if s.workerExited then s else { s with row := (Claim.claim true s.row).1 }
   | .orderAccepted => if working s then { s with aboutToOrder := true, accepted := true } else s
   | .renewalRead shownOff =>
-    if working s && s.accepted then { s with renewalOff := shownOff, creditOff := false } else s
+    if working s && s.accepted then
+      let read := { s with renewalOff := shownOff, creditOff := false }
+      if !shownOff && (s.renewalOff || s.marker || s.requests > 0 || s.invoice.isSome) then
+        blockPaymentPath g read
+      else read
+    else s
   | .creditRead shownOff =>
-    if working s && s.accepted then { s with creditOff := shownOff } else s
+    if working s && s.accepted then
+      let read := { s with creditOff := shownOff }
+      if !shownOff && (s.creditOff || s.marker || s.requests > 0 || s.invoice.isSome) then
+        blockPaymentPath g read
+      else read
+    else s
   | .requestMarker =>
     if working s && readsAllow g s && !s.marker then { s with marker := true, mayRequest := true }
     else s
   | .invoiceRequest =>
     if working s && maySend g s then
-      { s with requests := s.requests + 1, mayRequest := false, awaitingReply := true }
+      { s with
+        requests := s.requests + 1,
+        requestReadings := ⟨s.renewalOff, s.creditOff⟩,
+        mayRequest := false,
+        awaitingReply := true }
     else s
   | .recordedInvoice invoice =>
-    if s.awaitingReply && s.invoice.isNone then
+    if working s && s.awaitingReply && s.invoice.isNone then
       { s with invoice := some invoice, awaitingReply := false }
     else s
   | .decideInvoice payable instant =>
     if working s && s.invoice.isSome && mayDecide g s then
       { s with decision := some (if payable then .payable else .refused), decisionAt := some instant }
     else s
-  | .unapprovedPaymentPath => { s with unapprovedPath := g.unapprovedPathBlocks || s.unapprovedPath }
+  | .unapprovedPaymentPath => blockPaymentPath g s
   | .payerReports expiry =>
     if !g.paidOnProviderRecord && s.invoice.isSome && s.paidExpiry.isNone then
       { s with paidExpiry := some expiry }
@@ -320,16 +378,24 @@ def step (g : Guards) (cg : Claim.Guards) (p : Restore.Params) (s : State) : Eve
     match s.invoice with
     | some inv =>
       if inv.hash = hash ∧ s.paidExpiry = none then
-        { s with paidExpiry := some expiry, costMsat := inv.msat }
+        { s with
+          paidExpiry := some expiry,
+          costMsat := inv.msat,
+          deficiencyMsat := if s.resolution.isSome && !s.customerDebited then inv.msat
+            else s.deficiencyMsat }
       else s
     | none => s
   | .delivery at_ => if s.deliveredAt.isNone then { s with deliveredAt := some at_ } else s
   | .settle outcomes =>
-    if debitAuthorized g s then
-      let store := (Claim.retryWhole cg ⟨s.row, s.ledger⟩ (settlement s) outcomes).1
-      { s with row := store.row, ledger := store.ledger }
+    if working s && debitAuthorized g s then
+      let (store, result) := Claim.retryWhole cg ⟨s.row, s.ledger⟩ (settlement s) outcomes
+      { s with
+        row := store.row,
+        ledger := store.ledger,
+        customerDebited := s.customerDebited || store.row.status == .succeeded,
+        workerExited := result.isNone }
     else s
-  | .resolve resolution listed readAt payerOpen =>
+  | .resolve resolution listed readAt payerOpen resourceAbsence =>
     if s.row.status == .needsReconciliation && s.resolution.isNone then
       match resolution with
       | .observed =>
@@ -339,11 +405,11 @@ def step (g : Guards) (cg : Claim.Guards) (p : Restore.Params) (s : State) : Eve
             resolution := some .observed,
             commitmentOpen := false,
             ledger := if debitAuthorized g s then s.ledger - s.debitSats else s.ledger,
+            customerDebited := s.customerDebited || debitAuthorized g s,
             deficiencyMsat := if debitAuthorized g s then s.deficiencyMsat else s.costMsat }
         else s
       | .absent =>
-        if s.paidExpiry.isSome || !g.absentNeedsUnsettleable ||
-            unsettleable listed readAt payerOpen then
+        if absenceAllowed g s listed readAt payerOpen resourceAbsence then
           { s with
             row := { s.row with status := .failed },
             resolution := some .absent,
@@ -370,12 +436,14 @@ def step (g : Guards) (cg : Claim.Guards) (p : Restore.Params) (s : State) : Eve
       marker := g.restartRecovers && s.marker,
       invoice := if g.restartRecovers then s.invoice else none,
       mayRequest := false,
-      awaitingReply := false }
+      awaitingReply := false,
+      workerExited := false }
   | .restore backup =>
     { backup with
       row := { backup.row with status := startupPass p .restore backup },
       mayRequest := false,
       awaitingReply := false,
+      workerExited := false,
       requests := s.requests }
 
 @[req "PRV-51"]
@@ -423,23 +491,29 @@ theorem Single.congr {s t : State} (h : Single s) (hr : t.requests = s.requests)
     (hs : t.row.status = s.row.status) : Single t := by
   simpa [Single, hr, hm, hk, hs] using h
 
-/-- The settlement leaves the row and the ledger alone, or it is the one authorized debit on a
-row that was `running` and is now `succeeded`. -/
+/-- The settlement records process exit separately from the store. The row and ledger stay put
+or the authorized debit commits on a running row and leaves it succeeded. -/
 theorem settle_outcome (g : Guards) (cg : Claim.Guards) (p : Restore.Params) (s : State)
     (outcomes : List StoreOutcome) :
-    step g cg p s (.settle outcomes) = s ∨
+    step g cg p s (.settle outcomes) =
+      { s with workerExited := (step g cg p s (.settle outcomes)).workerExited } ∨
       (debitAuthorized g s = true ∧ s.row.status = .running ∧
         (step g cg p s (.settle outcomes)).row.status = .succeeded ∧
         step g cg p s (.settle outcomes) =
           { s with
             row := (step g cg p s (.settle outcomes)).row,
-            ledger := s.ledger - s.debitSats }) := by
-  by_cases ha : debitAuthorized g s = true
-  · rcases StopRecord.settlement_store cg ⟨s.row, s.ledger⟩ (settlement s) outcomes with h | h
-    · left; simp [step, ha, h]
+            ledger := s.ledger - s.debitSats,
+            customerDebited := true,
+            workerExited := (step g cg p s (.settle outcomes)).workerExited }) := by
+  by_cases hw : working s = true ∧ debitAuthorized g s = true
+  · obtain ⟨hw, ha⟩ := hw
+    have hrun : s.row.status = .running := by
+      simp only [working, Bool.and_eq_true, beq_iff_eq] at hw
+      exact hw.1
+    rcases StopRecord.settlement_store cg ⟨s.row, s.ledger⟩ (settlement s) outcomes with h | h
+    · left; simp [step, hw, ha, h, hrun]
     · by_cases hm : Claim.workerGuard cg s.row (settlement s).status = .moved
       · right
-        have hrun := ((Claim.workerGuard_moved_iff cg s.row (settlement s).status).mp hm).1
         have hstore : (Claim.retryWhole cg ⟨s.row, s.ledger⟩ (settlement s) outcomes).1 =
             ⟨{ s.row with status := .succeeded, revision := s.row.revision + 1 },
               s.ledger - s.debitSats⟩ := by
@@ -449,13 +523,20 @@ theorem settle_outcome (g : Guards) (cg : Claim.Guards) (p : Restore.Params) (s 
             simp [Claim.runTxn, hm]
           rw [h, hrunTxn, Claim.workerWrite_of_moved cg _ _ hm]
           simp [settlement, Claim.Written.status, Int.sub_eq_add_neg]
-        refine ⟨ha, hrun, ?_, ?_⟩ <;> simp [step, ha, hstore]
+        refine ⟨ha, hrun, ?_, ?_⟩ <;> simp [step, hw, ha, hstore]
       · left
         have hsame : Claim.runTxn cg ⟨s.row, s.ledger⟩ (settlement s) =
             (⟨s.row, s.ledger⟩, Claim.workerGuard cg s.row (settlement s).status) := by
           unfold Claim.runTxn; split <;> simp_all
-        simp [step, ha, h, hsame]
-  · left; simp [step, ha]
+        simp [step, hw, ha, h, hsame, hrun]
+  · left; simp [step, Bool.and_eq_true, hw]
+
+theorem blockPaymentPath_single (g : Guards) (s : State) (h : Single s) :
+    Single (blockPaymentPath g s) := by
+  by_cases hb : g.unapprovedPathBlocks = true
+  · obtain ⟨h1, _, _, _⟩ := h
+    cases hs : s.row.status <;> simp [blockPaymentPath, hb, hs, Single, h1]
+  · simpa [blockPaymentPath, hb] using h
 
 theorem step_single (g : Guards) (hm : g.markerBeforeRequest = true) (cg : Claim.Guards)
     (p : Restore.Params) (hq : p.quarantineOnRestore = true) (s : State) (e : Event)
@@ -465,19 +546,31 @@ theorem step_single (g : Guards) (hm : g.markerBeforeRequest = true) (cg : Claim
   | claim =>
     by_cases hqd : s.row.status = .queued
     · obtain ⟨hr, hk, hmr⟩ := h3 hqd
-      simp [step, Claim.claim, hqd, Single, hr, hk, hmr]
+      cases he : s.workerExited <;> simp [step, Claim.claim, hqd, Single, hr, hk, hmr, he]
     · have : step g cg p s .claim = s := by simp [step, Claim.claim, hqd]
       rw [this]; exact ⟨h1, h2, h3, h4⟩
   | orderAccepted => simp only [step]; split <;> exact ⟨h1, h2, h3, h4⟩
-  | renewalRead shownOff => simp only [step]; split <;> exact ⟨h1, h2, h3, h4⟩
-  | creditRead shownOff => simp only [step]; split <;> exact ⟨h1, h2, h3, h4⟩
+  | renewalRead shownOff =>
+    simp only [step]
+    split
+    · split
+      · exact blockPaymentPath_single g _ ⟨h1, h2, h3, h4⟩
+      · exact ⟨h1, h2, h3, h4⟩
+    · exact ⟨h1, h2, h3, h4⟩
+  | creditRead shownOff =>
+    simp only [step]
+    split
+    · split
+      · exact blockPaymentPath_single g _ ⟨h1, h2, h3, h4⟩
+      · exact ⟨h1, h2, h3, h4⟩
+    · exact ⟨h1, h2, h3, h4⟩
   | requestMarker =>
     simp only [step]
     split
     · rename_i hc
       simp only [working, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hc
-      have hr := h4 hc.1.1 hc.2
-      simp [Single, hr, hc.1.1]
+      have hr := h4 hc.1.1.1 hc.2
+      simp [Single, hr, hc.1.1.1]
     · exact ⟨h1, h2, h3, h4⟩
   | invoiceRequest =>
     simp only [step]
@@ -485,11 +578,11 @@ theorem step_single (g : Guards) (hm : g.markerBeforeRequest = true) (cg : Claim
     · rename_i hc
       simp only [working, maySend, hm, if_true, Bool.and_eq_true, beq_iff_eq] at hc
       obtain ⟨hr, hk⟩ := h2 hc.2.2
-      simp [Single, hr, hk, hc.1]
+      simp [Single, hr, hk, hc.1.1]
     · exact ⟨h1, h2, h3, h4⟩
   | recordedInvoice invoice => simp only [step]; split <;> exact ⟨h1, h2, h3, h4⟩
   | decideInvoice payable instant => simp only [step]; split <;> exact ⟨h1, h2, h3, h4⟩
-  | unapprovedPaymentPath => exact ⟨h1, h2, h3, h4⟩
+  | unapprovedPaymentPath => exact blockPaymentPath_single g s ⟨h1, h2, h3, h4⟩
   | payerReports expiry => simp only [step]; split <;> exact ⟨h1, h2, h3, h4⟩
   | providerPaid hash expiry =>
     simp only [step]; split <;> (try split) <;> exact ⟨h1, h2, h3, h4⟩
@@ -500,7 +593,7 @@ theorem step_single (g : Guards) (hm : g.markerBeforeRequest = true) (cg : Claim
     · rw [hs] at hdone ⊢
       simp only at hdone
       exact ⟨h1, h2, fun hqd => by simp [hdone] at hqd, fun hrn => by simp [hdone] at hrn⟩
-  | resolve resolution listed readAt payerOpen =>
+  | resolve resolution listed readAt payerOpen resourceAbsence =>
     simp only [step]
     split
     · cases resolution <;> dsimp only <;> (try split) <;>
@@ -564,6 +657,7 @@ requests and what the payer's read returns. -/
 theorem restart_recovers_marker_and_invoice (g : Guards) (hr : g.restartRecovers = true)
     (cg : Claim.Guards) (p : Restore.Params) (s : State) :
     (step g cg p s .restart).marker = s.marker ∧ (step g cg p s .restart).invoice = s.invoice ∧
+      (step g cg p s .restart).requestReadings = s.requestReadings ∧
       (step g cg p s .restart).decision = s.decision ∧
       (step g cg p s .restart).decisionAt = s.decisionAt ∧
       (step g cg p s .restart).requests = s.requests ∧
@@ -590,16 +684,15 @@ theorem step_parked (g : Guards) (cg : Claim.Guards) (p : Restore.Params)
   | invoiceRequest => simp only [step, hidle]; exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
   | recordedInvoice invoice => simp only [step]; split <;> exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
   | decideInvoice payable instant => simp only [step, hidle]; exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
-  | unapprovedPaymentPath => exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
+  | unapprovedPaymentPath =>
+    simp [step, blockPaymentPath, hnq, hnr]
+    split <;> exact ⟨⟨hnq, hnr, by first | rfl | exact hmr⟩, rfl⟩
   | payerReports expiry => simp only [step]; split <;> exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
   | providerPaid hash expiry =>
     simp only [step]; split <;> (try split) <;> exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
   | delivery at_ => simp only [step]; split <;> exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
-  | settle outcomes =>
-    rcases settle_outcome g cg p s outcomes with hs | ⟨-, hrun, -, -⟩
-    · rw [hs]; exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
-    · exact absurd hrun hnr
-  | resolve resolution listed readAt payerOpen =>
+  | settle outcomes => simp [step, hidle, Parked, hnq, hnr, hmr]
+  | resolve resolution listed readAt payerOpen resourceAbsence =>
     simp only [step]
     split
     · cases resolution <;> dsimp only <;> (try split) <;>
@@ -644,20 +737,22 @@ theorem step_keeps_refusal (g : Guards) (hf : g.refusedIsFinal = true) (cg : Cla
   cases e with
   | restore backup => simp [Event.isRestore] at he
   | decideInvoice payable instant => simp [step, mayDecide, hf, h]
-  | unapprovedPaymentPath => exact h
+  | unapprovedPaymentPath => simp [step, blockPaymentPath]; split <;> exact h
   | settle outcomes =>
     rcases settle_outcome g cg p s outcomes with hs | ⟨-, -, -, hs⟩ <;> rw [hs] <;> exact h
-  | resolve resolution listed readAt payerOpen =>
+  | resolve resolution listed readAt payerOpen resourceAbsence =>
     simp only [step]
     split
     · cases resolution <;> dsimp only <;> (try split) <;> exact h
     · exact h
   | providerPaid hash expiry => simp only [step]; split <;> (try split) <;> exact h
-  | claim => exact h
+  | claim => simp only [step]; split <;> exact h
   | restart => exact h
   | orderAccepted => simp only [step]; split <;> exact h
-  | renewalRead shownOff => simp only [step]; split <;> exact h
-  | creditRead shownOff => simp only [step]; split <;> exact h
+  | renewalRead shownOff | creditRead shownOff =>
+    simp only [step, blockPaymentPath]
+    repeat' split
+    all_goals exact h
   | requestMarker => simp only [step]; split <;> exact h
   | invoiceRequest => simp only [step]; split <;> exact h
   | recordedInvoice invoice => simp only [step]; split <;> exact h
@@ -697,7 +792,7 @@ theorem unapproved_path_blocks_handoff_and_debit (g : Guards) (hb : g.unapproved
     (cg : Claim.Guards) (p : Restore.Params) (s : State) (now : Nat) :
     payerHandoff (step g cg p s .unapprovedPaymentPath) now = none ∧
       debitAuthorized g (step g cg p s .unapprovedPaymentPath) = false := by
-  cases hinv : s.invoice <;> simp [step, hb, payerHandoff, hinv, debitAuthorized]
+  cases hinv : s.invoice <;> simp [step, blockPaymentPath, hb, payerHandoff, hinv, debitAuthorized]
 
 /-- `PRV-51` step 5: "The create treats the invoice as paid only on the provider's record showing
 it paid; the payer's report alone does not." The record of payment appears only with the
@@ -723,21 +818,25 @@ theorem paid_only_on_provider_record (g : Guards) (hp : g.paidOnProviderRecord =
   | settle outcomes =>
     rcases settle_outcome g cg p s outcomes with hs | ⟨-, -, -, hs⟩ <;> rw [hs] at h <;>
       simp [h0] at h
-  | resolve resolution listed readAt payerOpen =>
+  | resolve resolution listed readAt payerOpen resourceAbsence =>
     simp only [step] at h
     split at h
     · cases resolution <;> simp only at h <;> (try split at h) <;> simp [h0] at h
     · simp [h0] at h
-  | claim => simp [step, h0] at h
+  | claim => simp only [step] at h; split at h <;> simp [h0] at h
   | restart => simp [step, h0] at h
   | orderAccepted => simp only [step] at h; split at h <;> simp [h0] at h
-  | renewalRead shownOff => simp only [step] at h; split at h <;> simp [h0] at h
-  | creditRead shownOff => simp only [step] at h; split at h <;> simp [h0] at h
+  | renewalRead shownOff | creditRead shownOff =>
+    simp only [step, blockPaymentPath] at h
+    repeat' split at h
+    all_goals simp [h0] at h
   | requestMarker => simp only [step] at h; split at h <;> simp [h0] at h
   | invoiceRequest => simp only [step] at h; split at h <;> simp [h0] at h
   | recordedInvoice invoice => simp only [step] at h; split at h <;> simp [h0] at h
   | decideInvoice payable instant => simp only [step] at h; split at h <;> simp [h0] at h
-  | unapprovedPaymentPath => simp [step, h0] at h
+  | unapprovedPaymentPath =>
+    simp only [step, blockPaymentPath] at h
+    split at h <;> simp [h0] at h
   | delivery at_ => simp only [step] at h; split at h <;> simp [h0] at h
   | deleteCredit msat => simp only [step] at h; split at h <;> simp [h0] at h
 
@@ -769,7 +868,7 @@ theorem step_ledger (g : Guards) (cg : Claim.Guards) (p : Restore.Params) (s : S
     rcases settle_outcome g cg p s outcomes with hs | ⟨ha, -, -, -⟩
     · left; rw [hs]; exact Int.le_refl _
     · exact Or.inr ha
-  | resolve resolution listed readAt payerOpen =>
+  | resolve resolution listed readAt payerOpen resourceAbsence =>
     by_cases ha : debitAuthorized g s = true
     · exact Or.inr ha
     · left
@@ -785,7 +884,7 @@ theorem step_ledger (g : Guards) (cg : Claim.Guards) (p : Restore.Params) (s : S
     · dsimp only; omega
   | _ =>
     left
-    simp only [step]
+    simp only [step, blockPaymentPath]
     repeat' split
     all_goals exact Int.le_refl _
 
@@ -825,7 +924,7 @@ theorem step_debited_once (g : Guards) (hc : g.creditIsNotRefund = true) (cg : C
       rcases hled with hl | ⟨-, hst⟩
       · exact Or.inr ⟨by simp [hl, hdeb], hdone⟩
       · simp [hst] at hrun
-  | resolve resolution listed readAt payerOpen =>
+  | resolve resolution listed readAt payerOpen resourceAbsence =>
     simp only [step]
     split
     · rename_i hcond
@@ -844,10 +943,13 @@ theorem step_debited_once (g : Guards) (hc : g.creditIsNotRefund = true) (cg : C
     · exact ⟨hdeb, hled⟩
   | deleteCredit msat => simp only [step, hc, if_true]; exact ⟨hdeb, hled⟩
   | claim =>
-    refine ⟨hdeb, ?_⟩
-    rcases hled with hl | ⟨hl, hst⟩
-    · exact Or.inl hl
-    · exact Or.inr ⟨hl, by simp [step, Claim.claim, hst]⟩
+    simp only [step]
+    split
+    · exact ⟨hdeb, hled⟩
+    · refine ⟨hdeb, ?_⟩
+      rcases hled with hl | ⟨hl, hst⟩
+      · exact Or.inl hl
+      · exact Or.inr ⟨hl, by simp [Claim.claim, hst]⟩
   | restart =>
     refine ⟨hdeb, ?_⟩
     rcases hled with hl | ⟨hl, hst⟩
@@ -856,13 +958,24 @@ theorem step_debited_once (g : Guards) (hc : g.creditIsNotRefund = true) (cg : C
   | providerPaid hash expiry =>
     simp only [step]; split <;> (try split) <;> exact ⟨hdeb, hled⟩
   | orderAccepted => simp only [step]; split <;> exact ⟨hdeb, hled⟩
-  | renewalRead shownOff => simp only [step]; split <;> exact ⟨hdeb, hled⟩
-  | creditRead shownOff => simp only [step]; split <;> exact ⟨hdeb, hled⟩
+  | renewalRead shownOff | creditRead shownOff =>
+    rcases hled with hl | ⟨hl, hst⟩
+    · simp only [step, blockPaymentPath]
+      repeat' split
+      all_goals exact ⟨hdeb, Or.inl hl⟩
+    · simp [step, working, hst]; exact ⟨hdeb, Or.inr ⟨hl, hst⟩⟩
   | requestMarker => simp only [step]; split <;> exact ⟨hdeb, hled⟩
   | invoiceRequest => simp only [step]; split <;> exact ⟨hdeb, hled⟩
   | recordedInvoice invoice => simp only [step]; split <;> exact ⟨hdeb, hled⟩
   | decideInvoice payable instant => simp only [step]; split <;> exact ⟨hdeb, hled⟩
-  | unapprovedPaymentPath => exact ⟨hdeb, hled⟩
+  | unapprovedPaymentPath =>
+    simp only [step, blockPaymentPath]
+    split
+    · refine ⟨hdeb, ?_⟩
+      rcases hled with hl | ⟨hl, hst⟩
+      · exact Or.inl hl
+      · exact Or.inr ⟨hl, by simp [hst]⟩
+    · exact ⟨hdeb, hled⟩
   | payerReports expiry => simp only [step]; split <;> exact ⟨hdeb, hled⟩
   | delivery at_ => simp only [step]; split <;> exact ⟨hdeb, hled⟩
 
@@ -900,7 +1013,8 @@ any store outcomes and an `observed` resolution included, the tenant's ledger en
 began or exactly one authorized debit below. `Provisiond.Claim.posts_at_most_once` is the
 settlement's part of this, here through `Provisiond.StopRecord.settlement_store`. And once: for
 an authorized debit on a `running` row, a settlement with any committing try, its reply received
-or lost, posts the debit and leaves the row `succeeded`. -/
+or lost, posts the debit and leaves the row `succeeded`. The worker must still be live:
+`Provisiond.Witnesses.exhausted_settlement_stops_worker` covers an exited worker's retry. -/
 @[req "LDG-39"]
 theorem paid_delivered_settles_exactly_once (g : Guards) (hc : g.creditIsNotRefund = true)
     (cg : Claim.Guards) (p : Restore.Params) (s : State) :
@@ -908,7 +1022,7 @@ theorem paid_delivered_settles_exactly_once (g : Guards) (hc : g.creditIsNotRefu
       (run g cg p s events).ledger = s.ledger ∨
         (run g cg p s events).ledger = s.ledger - s.debitSats) ∧
       ∀ (outcomes : List StoreOutcome) (acked : Bool), debitAuthorized g s = true →
-        s.row.status = .running → StoreOutcome.committed acked ∈ outcomes →
+        working s = true → StoreOutcome.committed acked ∈ outcomes →
         (step g cg p s (.settle outcomes)).ledger = s.ledger - s.debitSats ∧
           (step g cg p s (.settle outcomes)).row.status = .succeeded := by
   constructor
@@ -925,11 +1039,14 @@ theorem paid_delivered_settles_exactly_once (g : Guards) (hc : g.creditIsNotRefu
       intro t hno h
       exact ih _ (fun e' he' => hno e' (List.mem_cons_of_mem _ he'))
         (step_debited_once g hc cg p _ _ t e (hno e List.mem_cons_self) h)
-  · intro outcomes acked ha hrun hmem
+  · intro outcomes acked ha hw hmem
+    have hrun : s.row.status = .running := by
+      simp only [working, Bool.and_eq_true, beq_iff_eq] at hw
+      exact hw.1
     have hm : Claim.workerGuard cg s.row (settlement s).status = .moved := by
       rw [Claim.workerGuard_moved_iff]
       exact ⟨hrun, by simp [Claim.holds, settlement]⟩
-    simp only [step, ha, if_true, commit_lands cg _ _ outcomes acked hmem, Claim.runTxn, hm,
+    simp only [step, hw, ha, Bool.and_self, if_true, commit_lands cg _ _ outcomes acked hmem, Claim.runTxn, hm,
       Claim.workerWrite_of_moved cg _ _ hm]
     exact ⟨by simp [settlement, Int.sub_eq_add_neg], rfl⟩
 
@@ -1018,15 +1135,17 @@ theorem paid_undelivered_is_a_deficiency (g : Guards) (cg : Claim.Guards) (p : R
     (s : State) (expiry : Nat) (hpaid : s.paidExpiry = some expiry)
     (hst : s.row.status = .needsReconciliation) (hres : s.resolution = none)
     (resolution : PayFirstPilot.Resolution) (hne : resolution ≠ .observed)
-    (listed : List Listed) (readAt : Nat) (payerOpen : List Nat) :
-    (step g cg p s (.resolve resolution listed readAt payerOpen)).resolution = some resolution ∧
-      (step g cg p s (.resolve resolution listed readAt payerOpen)).ledger = s.ledger ∧
-      (step g cg p s (.resolve resolution listed readAt payerOpen)).commitmentOpen = false ∧
-      (step g cg p s (.resolve resolution listed readAt payerOpen)).deficiencyMsat = s.costMsat ∧
+    (listed : List Listed) (readAt : Nat) (payerOpen : List Nat)
+    (resourceAbsence : Option ResourceAbsence)
+    (habsence : resolution = .absent → resourceAbsence.isSome = true) :
+    (step g cg p s (.resolve resolution listed readAt payerOpen resourceAbsence)).resolution = some resolution ∧
+      (step g cg p s (.resolve resolution listed readAt payerOpen resourceAbsence)).ledger = s.ledger ∧
+      (step g cg p s (.resolve resolution listed readAt payerOpen resourceAbsence)).commitmentOpen = false ∧
+      (step g cg p s (.resolve resolution listed readAt payerOpen resourceAbsence)).deficiencyMsat = s.costMsat ∧
       ∀ b : Ledger.Balances,
         ({ b with deficiency := b.deficiency + s.costMsat } : Ledger.Balances).available =
           b.available := by
-  have hstep : step g cg p s (.resolve resolution listed readAt payerOpen) =
+  have hstep : step g cg p s (.resolve resolution listed readAt payerOpen resourceAbsence) =
       { s with
         row := { s.row with status := .failed },
         resolution := some resolution,
@@ -1034,10 +1153,24 @@ theorem paid_undelivered_is_a_deficiency (g : Guards) (cg : Claim.Guards) (p : R
         deficiencyMsat := s.costMsat } := by
     cases resolution with
     | observed => exact absurd rfl hne
-    | absent => simp [step, hst, hres, hpaid]
+    | absent => simp [step, hst, hres, absenceAllowed, hpaid, habsence rfl]
     | abandoned => simp [step, hst, hres]
   rw [hstep]
   exact ⟨rfl, rfl, rfl, rfl, fun b => Ledger.deficiency_is_not_a_balance b _⟩
+
+/-- `PRV-51`: "An absence read may still supply evidence for a qualified resolution `absent`."
+A confirmed payment cannot establish resource absence. -/
+@[req "PRV-51"]
+theorem paid_absent_requires_resource_evidence (g : Guards) (cg : Claim.Guards)
+    (p : Restore.Params) (s : State) (hpaid : s.paidExpiry.isSome = true)
+    (hres : s.resolution = none) (listed : List Listed) (readAt : Nat) (payerOpen : List Nat)
+    (resourceAbsence : Option ResourceAbsence)
+    (h : (step g cg p s (.resolve .absent listed readAt payerOpen resourceAbsence)).resolution =
+      some .absent) :
+    resourceAbsence.isSome = true := by
+  by_cases hevidence : resourceAbsence.isSome = true
+  · exact hevidence
+  · simp [step, absenceAllowed, hpaid, hres, hevidence] at h
 
 /-- `PRV-51` step 6: a create the provider's record does not show paid resolves `absent` "only
 once every invoice the provider's record lists for the order is shown unable to settle". Where
@@ -1047,11 +1180,13 @@ unpaid, and the payer's record shows no payment to any of their hashes pending o
 theorem absent_requires_all_unsettleable (g : Guards) (hg : g.absentNeedsUnsettleable = true)
     (cg : Claim.Guards) (p : Restore.Params) (s : State) (hunpaid : s.paidExpiry = none)
     (hres : s.resolution = none) (listed : List Listed) (readAt : Nat) (payerOpen : List Nat)
-    (h : (step g cg p s (.resolve .absent listed readAt payerOpen)).resolution = some .absent) :
+    (resourceAbsence : Option ResourceAbsence)
+    (h : (step g cg p s (.resolve .absent listed readAt payerOpen resourceAbsence)).resolution = some .absent) :
     ∀ i ∈ listed, i.expiry < readAt ∧ i.paid = false ∧ i.hash ∉ payerOpen := by
   simp only [step] at h
   split at h
-  · simp only [hunpaid, hg, Option.isSome_none, Bool.not_true, Bool.false_or] at h
+  · simp only [absenceAllowed, hunpaid, hg, Option.isSome_none, Bool.false_eq_true, if_false,
+      Bool.not_true, Bool.false_or] at h
     split at h
     · rename_i hu
       intro i hi

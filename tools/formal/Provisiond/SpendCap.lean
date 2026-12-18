@@ -23,8 +23,9 @@ back. `handed` is what the payer may have acted on, and the bound is stated on i
 
 What the model omits: routing fees and the wallet's own balance (`OVR-20` keeps them with the
 payer); the calendar, since the boundaries are a given as in `Provisiond.Period`; the
-serialization of decisions, which are one at a time here; the refused decision's own record
-entry, which counts for nothing; startup validation of the two values; and the closing of an
+serialization of decisions and record retention, since decisions are one at a time here and
+entries are never pruned by time; the refused decision's own record entry, which counts for
+nothing; startup validation of the two values; and the closing of an
 incident, which is the operator's (`STO-56`), so an incident once open stays open. -/
 
 namespace Provisiond.SpendCap
@@ -69,11 +70,17 @@ structure Ceiling where
   limitMsat : Nat
   deriving DecidableEq, Repr
 
-/-- `OVR-21`'s two ceilings over the given UTC day and UTC month boundaries, from whole satoshis.
-Encode an absent configuration value as zero and keep both entries. -/
+/-- The pilot requires its day and month ceilings independently. -/
+structure PilotCeilings where
+  day : Option Ceiling
+  month : Option Ceiling
+  deriving DecidableEq, Repr
+
+/-- `OVR-21`'s two ceilings over the given UTC day and UTC month boundaries, from whole satoshis. -/
 @[req "OVR-21"]
-def pilotCeilings (days months : List Nat) (maxDailySats maxMonthlySats : Nat) : List Ceiling :=
-  [⟨days, PayFirstPilot.exactMsat maxDailySats⟩, ⟨months, PayFirstPilot.exactMsat maxMonthlySats⟩]
+def pilotCeilings (days months : List Nat) (maxDailySats maxMonthlySats : Nat) : PilotCeilings :=
+  ⟨some ⟨days, PayFirstPilot.exactMsat maxDailySats⟩,
+    some ⟨months, PayFirstPilot.exactMsat maxMonthlySats⟩⟩
 
 /-- The entries of one kind class for one provider account in window `k`. -/
 def inWindow (payable : Bool) (account : Nat) (bs : List Nat) (k : Nat) (e : Entry) : Bool :=
@@ -117,9 +124,8 @@ def World.append (w : World) (e : Entry) : World :=
 def World.source (g : Guards) (w : World) : List Entry :=
   if g.countFromRecord then w.record else w.memory
 
-/-- `OVR-21`: the invoice is payable "only where, in each window, the counted spend plus the
-invoice's decoded amount is within the ceiling", and "A missing ceiling refuses every invoice." -/
-@[req "OVR-21"]
+/-- `OVR-20`: "Their sum MUST fit within the cap". Check each supplied ceiling. -/
+@[req "OVR-20"]
 def fits (g : Guards) (cs : List Ceiling) (w : World) (account instant msat : Nat) : Bool :=
   cs.all fun c =>
     0 < c.limitMsat &&
@@ -127,9 +133,17 @@ def fits (g : Guards) (cs : List Ceiling) (w : World) (account instant msat : Na
         c.limitMsat
 
 /-- The approval: it fits every ceiling, and no recovery incident is open. -/
-@[req "OVR-21"]
+@[req "OVR-20"]
 def approve (g : Guards) (cs : List Ceiling) (w : World) (account instant msat : Nat) : Bool :=
   !(g.incidentRefuses && w.incidentOpen) && fits g cs w account instant msat
+
+/-- `OVR-21`: "A missing ceiling refuses every invoice." Check the counted spend plus
+the invoice amount against each ceiling when both are present. -/
+@[req "OVR-21"]
+def approvePilot (g : Guards) (cs : PilotCeilings) (w : World) (account instant msat : Nat) : Bool :=
+  match cs.day, cs.month with
+  | some day, some month => approve g [day, month] w account instant msat
+  | _, _ => false
 
 inductive Event
   /-- An invoice is decided, or an order put up for approval. -/
@@ -143,10 +157,9 @@ inductive Event
 
 /-- One event. How a process comes up is `Provisiond.RecoveryEntry.classify`'s: a restart reads
 the record its predecessor left, and anything else opens or continues an incident. -/
-@[req "OVR-21"]
-def step (g : Guards) (cs : List Ceiling) (w : World) : Event → World
+private def stepWith (allows : World → Nat → Nat → Nat → Bool) (w : World) : Event → World
   | .decide account instant msat =>
-    if approve g cs w account instant msat then w.append ⟨.payable, account, instant, msat⟩ else w
+    if allows w account instant msat then w.append ⟨.payable, account, instant, msat⟩ else w
   | .giveBack kind account instant msat =>
     if kind = .payable then w else w.append ⟨kind, account, instant, msat⟩
   | .comeUp event lost =>
@@ -158,9 +171,20 @@ def step (g : Guards) (cs : List Ceiling) (w : World) : Event → World
         else w.record.take (w.record.length - lost),
       incidentOpen := decide (entry ≠ .restart) }
 
+@[req "OVR-20"]
+def step (g : Guards) (cs : List Ceiling) : World → Event → World := stepWith (approve g cs)
+
 @[req "OVR-21"]
+def stepPilot (g : Guards) (cs : PilotCeilings) : World → Event → World :=
+  stepWith (approvePilot g cs)
+
+@[req "OVR-20"]
 def run (g : Guards) (cs : List Ceiling) (w : World) (events : List Event) : World :=
   events.foldl (step g cs) w
+
+@[req "OVR-21"]
+def runPilot (g : Guards) (cs : PilotCeilings) (w : World) (events : List Event) : World :=
+  events.foldl (stepPilot g cs) w
 
 theorem gross_append (es fs : List Entry) (account : Nat) (bs : List Nat) (k : Nat) :
     gross (es ++ fs) account bs k = gross es account bs k + gross fs account bs k := by
@@ -192,17 +216,14 @@ theorem zero_ceiling_refuses (g : Guards) (cs : List Ceiling) (w : World) (c : C
     have := (h.2 c hc).1
     omega
 
-/-- `OVR-21`: "A missing ceiling refuses every invoice." The day and month each have a slot in
-`pilotCeilings`, including when their value is absent. -/
+/-- `OVR-21`: "A missing ceiling refuses every invoice." -/
 @[req "OVR-21"]
-theorem missing_ceiling_refuses (g : Guards) (days months : List Nat)
-    (daily monthly : Nat) (h : daily = 0 ∨ monthly = 0) (w : World) (account instant msat : Nat) :
-    approve g (pilotCeilings days months daily monthly) w account instant msat = false := by
-  rcases h with rfl | rfl
-  · exact zero_ceiling_refuses g _ w ⟨days, 0⟩ (by simp [pilotCeilings, PayFirstPilot.exactMsat])
-      rfl account instant msat
-  · exact zero_ceiling_refuses g _ w ⟨months, 0⟩ (by simp [pilotCeilings, PayFirstPilot.exactMsat])
-      rfl account instant msat
+theorem missing_ceiling_refuses (g : Guards) (cs : PilotCeilings)
+    (h : cs.day = none ∨ cs.month = none) (w : World) (account instant msat : Nat) :
+    approvePilot g cs w account instant msat = false := by
+  rcases h with hday | hmonth
+  · simp [approvePilot, hday]
+  · cases hday : cs.day <;> simp [approvePilot, hday, hmonth]
 
 /-- `OVR-21`: "While any recovery incident record is open (`STO-56`), the deployment MUST
 record every invoice for the provider account refused." -/
@@ -220,13 +241,13 @@ theorem refund_never_frees_cap (g : Guards) (hg : g.countGross = true) (cs : Lis
     approve g cs (step g cs w (.giveBack kind backAccount backInstant backMsat)) account instant
       msat = approve g cs w account instant msat := by
   by_cases hk : kind = .payable
-  · simp [step, hk]
+  · simp [step, stepWith, hk]
   · have hgross : ∀ es : List Entry, ∀ bs k,
         gross (es ++ [⟨kind, backAccount, backInstant, backMsat⟩]) account bs k =
           gross es account bs k := by
       intro es bs k
       simp [gross, inWindow, hk]
-    simp only [step, hk, if_false, approve, fits, counted, hg, if_true, World.append, World.source]
+    simp only [step, stepWith, hk, if_false, approve, fits, counted, hg, if_true, World.append, World.source]
     split <;> simp only [hgross]
 
 /-- The bound and what keeps it through a promotion: outside an incident the record is everything
@@ -241,7 +262,7 @@ theorem step_bounded (g : Guards) (hg : g.countGross = true) (hr : g.countFromRe
   obtain ⟨hsame, hbound⟩ := h
   cases e with
   | decide account instant msat =>
-    simp only [step]
+    simp only [step, stepWith]
     split
     · rename_i happ
       have hfit := approval_fits_cap g cs w account instant msat happ
@@ -269,7 +290,7 @@ theorem step_bounded (g : Guards) (hg : g.countGross = true) (hr : g.countFromRe
         omega
     · exact ⟨hsame, hbound⟩
   | giveBack kind account instant msat =>
-    simp only [step]
+    simp only [step, stepWith]
     split
     · exact ⟨hsame, hbound⟩
     · rename_i hk
@@ -282,7 +303,7 @@ theorem step_bounded (g : Guards) (hg : g.countGross = true) (hr : g.countFromRe
       omega
   | comeUp event lost =>
     refine ⟨?_, hbound⟩
-    simp only [step, decide_eq_false_iff_not, Decidable.not_not]
+    simp only [step, stepWith, decide_eq_false_iff_not, Decidable.not_not]
     intro hrestart
     have hclosed : w.incidentOpen = false := by
       cases hopen : w.incidentOpen
@@ -318,15 +339,15 @@ day stay within `max_daily_invoice_sats` and those of any one UTC month within
 theorem window_total_bounded (g : Guards) (hg : g.countGross = true)
     (hr : g.countFromRecord = true) (hi : g.incidentRefuses = true) (days months : List Nat)
     (maxDailySats maxMonthlySats : Nat) (events : List Event) (account day month : Nat) :
-    let handed := (run g (pilotCeilings days months maxDailySats maxMonthlySats) World.empty
+    let handed := (runPilot g (pilotCeilings days months maxDailySats maxMonthlySats) World.empty
       events).handed
     gross handed account days day ≤ PayFirstPilot.exactMsat maxDailySats ∧
       gross handed account months month ≤ PayFirstPilot.exactMsat maxMonthlySats := by
-  have h := gross_never_exceeds_cap g hg hr hi
-    (pilotCeilings days months maxDailySats maxMonthlySats) events
-  exact ⟨h ⟨days, PayFirstPilot.exactMsat maxDailySats⟩ List.mem_cons_self account day,
-    h ⟨months, PayFirstPilot.exactMsat maxMonthlySats⟩
-      (List.mem_cons_of_mem _ List.mem_cons_self) account month⟩
+  let daily : Ceiling := ⟨days, PayFirstPilot.exactMsat maxDailySats⟩
+  let monthly : Ceiling := ⟨months, PayFirstPilot.exactMsat maxMonthlySats⟩
+  have h := gross_never_exceeds_cap g hg hr hi [daily, monthly] events
+  exact ⟨h daily List.mem_cons_self account day,
+    h monthly (List.mem_cons_of_mem _ List.mem_cons_self) account month⟩
 
 /-- `OVR-21`: "A restarted process counts what its predecessor counted, because the count is the
 record's." A process that restarts on a restart trace's store (`Provisiond.Restore.bootRestart`)
@@ -358,14 +379,14 @@ theorem restart_preserves_counted_spend (g : Guards) (hr : g.countFromRecord = t
   have hopen := RecoveryEntry.same_history_open_continues.1
   have hpromotion := RecoveryEntry.lossless_promotion_enters.1
   have hrecord : (step g cs w (.comeUp .processRestart lost)).record = w.record := by
-    cases hw : w.incidentOpen <;> simp [step, hw, hclosed, hopen]
+    cases hw : w.incidentOpen <;> simp [step, stepWith, hw, hclosed, hopen]
   have hincident : (step g cs w (.comeUp .processRestart lost)).incidentOpen = w.incidentOpen := by
-    cases hw : w.incidentOpen <;> simp [step, hw, hclosed, hopen]
+    cases hw : w.incidentOpen <;> simp [step, stepWith, hw, hclosed, hopen]
   refine ⟨hrecord, by rw [hincident, hboot, ht], fun account bs k => ?_,
     fun account instant msat => ?_, fun hw => ⟨?_, fun hi account instant msat => ?_⟩⟩
   · simp [World.source, hr, hrecord]
   · simp [approve, fits, World.source, hr, hrecord, hincident]
-  · simp [step, hw, hpromotion]
-  · simp [step, approve, hw, hpromotion, hi]
+  · simp [step, stepWith, hw, hpromotion]
+  · simp [step, stepWith, approve, hw, hpromotion, hi]
 
 end Provisiond.SpendCap

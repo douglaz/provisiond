@@ -660,9 +660,10 @@ any confirmed payment evidence, the offer's native currency, the retained conver
 and the claim-rechecked period, setup and cap amounts MUST survive operation retention with it,
 for as long as a late BTC-only payment can still need valuing under `LDG-39` or the order can
 still affect accrual under `LDG-75`. `OVR-21` says "A decision's provider account, instant and
-decoded amount MUST stay readable until its month window has ended." Until that window ends,
-the payable or refused decision and its UTC transaction instant MUST survive operation
-retention with the provider account and decoded amount.
+decoded amount MUST stay readable through its month window and until no in-flight decision
+transaction can still use an instant in that month." The restricted record MUST preserve
+the payable or refused verdict alongside those fields for that same interval, including
+through operation retention.
 *Amended 2026-12-17 (`pv-rpv0`): the survival clause names the invoice identity, currency,
 conversion and cap inputs.*
 

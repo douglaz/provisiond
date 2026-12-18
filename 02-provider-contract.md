@@ -294,11 +294,11 @@ operation before the next step begins:
    payer the operator runs outside the deployment holds funds and no credential the deployment
    holds. The operator obtains the encoded invoice by operation identifier from the authoritative
    primary through restricted read-only access. The read MUST return only the current payable
-   invoice, with its recorded renewal and any required credit readings, while the create is
-   unresolved, the invoice unexpired, and provider payment unrecorded. The payer independently
-   decodes it, checks the recorded fields, and pays only on an external authorization naming
-   that operation and hash. Before submitting payment, the payer MUST recheck the payable record against the
-   authoritative primary and reserve a durable pending payment under that hash. The payer MUST
+   invoice, with the renewal and any required credit readings recorded for its request, while
+   the create is unresolved, the invoice unexpired, and provider payment unrecorded. The payer
+   independently decodes it, checks the recorded fields, and pays only on an external authorization
+   naming that operation and hash. Before submitting payment, the payer MUST recheck the payable
+   record against the authoritative primary and reserve a durable pending payment under that hash. The payer MUST
    serialize this check, reservation and submission to the rail with suspending authorization
    and with any other submission for the hash. A pending or successful payment prevents another
    submission. An uncertain submission

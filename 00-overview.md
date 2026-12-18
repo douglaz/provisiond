@@ -638,7 +638,9 @@ replace neither.
   provider credit returned on delete, a customer debit, any resolution and operation retention
   each leave the counted spend where it was. `OVR-20` says "No projected refund, credit return
   or customer debit reduces gross spend." A decision's provider account, instant and decoded
-  amount MUST stay readable until its month window has ended.
+  amount MUST stay readable through its month window and until no in-flight decision
+  transaction can still use an instant in that month. A transaction can retain its start
+  instant while it waits to read the count, including across month-end.
 - **Restart and promotion.** A restarted process counts what its predecessor counted, because
   the count is the record's. A promotion or replacement of authoritative history is not a
   restart. `STO-54` says "Every promotion or replacement of authoritative history MUST enter
