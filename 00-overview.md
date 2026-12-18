@@ -501,7 +501,8 @@ routing fee. Demonstrate these safeguards before the first deployment call.
   account and approve a specific standard or custom monthly BTC- or EUR-priced VPS offer
   with the wallet option's other terms. The deployment MUST enforce a configured
   positive whole-satoshi `max_invoice_sats` per invoice in this opt-in, in addition to the
-  dedicated wallet's aggregate cap. See `PRV-51` step 3 for the invoice check.
+  dedicated wallet's aggregate cap. See `PRV-51` step 3 for the invoice check and `OVR-21`
+  for the UTC day and month ceilings on those invoices.
   Only in this operator-only profile, an EUR offer MAY use one provider-observed exchange
   rate (`lnvps_exchange_rate`) for its conversion. Record the source and freshness bound in
   the admission record. For converted quotes and acceptance, require a positive, fresh
@@ -512,8 +513,10 @@ routing fee. Demonstrate these safeguards before the first deployment call.
   payer approval. Disabling `internal_pilot` suspends as loss of admission does (clarified
   2026-12-17, `pv-siil`). The operator MUST immediately suspend every already-approved,
   unsubmitted payer authorization. A payment not yet submitted MUST NOT be submitted while
-  `internal_pilot` is off. The loss-of-admission rule above governs in-flight payments and
-  fresh approval. A pilot observation never enters the customer rate window. For customer
+  `internal_pilot` is off. An invoice decided while `internal_pilot` is off MUST be recorded
+  as refused (clarified 2026-12-18, `ADR-0054`). The loss-of-admission rule above governs
+  in-flight payments and fresh approval. A pilot observation never enters the customer rate
+  window. For customer
   EUR sales, `LDG-58` says "The rate MUST be the median of at least three independent sources."
   It also says "Each accepting pass MUST stamp its computed window rate (or null for a thin
   window) on its `STO-49` row."
@@ -596,7 +599,8 @@ funding and fee envelope, the dated evidence resolving the hosted assumptions, a
 operator will verify the invoice and reconcile it with the payer's record. If selecting the
 small-cap wallet profile, it also records the offer and cap calculation, the required-first
 evidence and the basis for each item waiting under (d). With `internal_pilot`, record the
-opt-in, `max_invoice_sats` and the approved conversion basis for the selected offer.
+opt-in, `max_invoice_sats`, the two ceilings of `OVR-21` and the approved conversion basis for
+the selected offer.
 For each approved order the operator appends its worst case with the evidence at approval.
 Someone other than the author MUST record their review before the pilot starts and again before it resumes
 after any change to its configuration.
@@ -605,6 +609,45 @@ after any change to its configuration.
 conformance, and no set of items it leaves waiting is a launch tier (`F50`). Every item, waiting
 ones included, is demonstrated before the deployment accepts customer money, admits a customer,
 has a second machine in any provider account, or uses a second provider account.
+
+**OVR-21** **The opt-in's payable invoices have a UTC day ceiling and a UTC month ceiling, per
+provider account** (added 2026-12-18, `ADR-0054`). For every provider account with
+`internal_pilot` enabled, the deployment MUST state a positive whole-satoshi
+`max_daily_invoice_sats` and a positive whole-satoshi `max_monthly_invoice_sats` (`OVR-19`) and
+MUST enforce both on every payable decision for that provider account (`PRV-51` step 3). They
+are in addition to `max_invoice_sats` and the dedicated wallet's aggregate cap (`OVR-20`) and
+replace neither.
+
+- **What is counted.** A window's counted spend is the sum, in exact millisatoshis, of the
+  decoded amounts of the invoices recorded payable for that provider account whose decision
+  instant lies in the window. The decision instant is the UTC transaction time of the
+  transaction that records the decision in the restricted record (`STO-61`). A day window
+  begins at `00:00:00Z` and ends at the same instant of the next day. The month window is the
+  billing period: `LDG-68` says "A period begins at `00:00:00Z` on the first day of a month and
+  ends at the same instant of the next". An instant on a boundary belongs to the window it
+  opens.
+- **The check.** The transaction that records a decision MUST be serialized with every other
+  decision for the same provider account. In it the deployment MUST read both windows' counted
+  spend from the durable record, never from a count held in process memory, and MUST record
+  the invoice payable only where, in each window, the counted spend plus the invoice's decoded
+  amount is within the ceiling. Otherwise it MUST record the invoice refused. `PRV-51` says "A
+  refused invoice is recorded as refused, and step 4 never pays it." A missing ceiling refuses
+  every invoice.
+- **Nothing gives spend back.** A payable decision stays counted in both its windows whatever
+  follows it. An invoice that expires unpaid or is cancelled, a failed or refunded payment,
+  provider credit returned on delete, a customer debit, any resolution and operation retention
+  each leave the counted spend where it was. `OVR-20` says "No projected refund, credit return
+  or customer debit reduces gross spend." A decision's provider account, instant and decoded
+  amount MUST stay readable through its month window and until no in-flight decision
+  transaction can still use an instant in that month. A transaction can retain its start
+  instant while it waits to read the count, including across month-end.
+- **Restart and promotion.** A restarted process counts what its predecessor counted, because
+  the count is the record's. A promotion or replacement of authoritative history is not a
+  restart. `STO-54` says "Every promotion or replacement of authoritative history MUST enter
+  the recovery-incident procedure, including a promotion expected to preserve every
+  acknowledged commit." While any recovery incident record is open (`STO-56`), the deployment MUST
+  record every invoice for the provider account refused. See `OVR-20` for the pilot's safe stop
+  and what follows a promotion.
 
 ## Deployment parameters
 
@@ -623,6 +666,9 @@ refresh freshness has a two-sweep minimum. Amended 2026-10-18 (`pv-tst`; panels 
 *Amended 2026-12-17 (`pv-fb8n`; `ADR-0053`): registered `internal_pilot` and `max_invoice_sats`
 as conditional opt-in rows. A deployment that does not opt in states neither, and no other row
 or default changes.*
+
+*Amended 2026-12-18 (`ADR-0054`): registered `max_daily_invoice_sats` and
+`max_monthly_invoice_sats` as conditional opt-in rows.*
 
 Exchange-rate parameters apply where a billing currency needs an exchange rate. See
 `LDG-4` for BTC unit conversion.
@@ -699,6 +745,8 @@ Exchange-rate parameters apply where a billing currency needs an exchange rate. 
 | Pilot spending cap, in the pilot account's billing currency, only while `OVR-20`'s pilot runs | `OVR-20` | human | no |
 | `internal_pilot`, per provider account, only for `OVR-20`'s opt-in hosted offer | `OVR-20` | boolean; false unless the operator opts in | yes, when supplied (omitted means false) |
 | `max_invoice_sats`, per provider account with `internal_pilot` enabled | `OVR-20` | positive whole satoshis, per invoice | yes, when `internal_pilot` is enabled (omitted otherwise) |
+| `max_daily_invoice_sats`, per provider account with `internal_pilot` enabled | `OVR-21` | positive whole satoshis, per UTC day | yes, when `internal_pilot` is enabled (omitted otherwise) |
+| `max_monthly_invoice_sats`, per provider account with `internal_pilot` enabled | `OVR-21` | positive whole satoshis, per UTC calendar month | yes, when `internal_pilot` is enabled (omitted otherwise) |
 
 **The deployment MUST state and enforce a finite, positive provider-call deadline**, measured
 from dispatch for each provider call, including a call that never replies. The deployment MUST

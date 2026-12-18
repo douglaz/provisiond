@@ -1007,6 +1007,47 @@ jobs:
       #   termsInForce (PRV-13b, 2026-12-17): an old clean record sells an offer whose newer
       #     terms bill overage -- newer_overage_terms_withhold_the_offer on
       #     supersededThrottleEvidence.
+      # The pilot's stop and the loss of its opt-in (OVR-20, ADR-0054), PilotStop.current:
+      #   claimGatesOnDescriptor (OPS-43 step 3, DOM-16): a create queued before the restart
+      #     with allow_orders false is claimed and its invoice made payable --
+      #     queued_create_buys_nothing_after_stop on queuedCreateAfterStop;
+      #   refuseWhileOptInOff (OVR-20, 2026-12-18): an invoice decided after internal_pilot is
+      #     turned off is payable under the admission cap -- invoice_refused_after_opt_out on
+      #     claimedCreateAfterOptOut.
+      # The opt-in's UTC day and month ceilings (OVR-21, ADR-0054), SpendCap.current:
+      #   countGross (OVR-20, OVR-21): a refund reopens the day -- refund_leaves_the_day_counted
+      #     on refundedBetweenDecisions;
+      #   countFromRecord (OVR-21, 2026-12-18): a restarted process counts from zero --
+      #     restart_keeps_the_day_counted on restartBetweenDecisions;
+      #   incidentRefuses (OVR-21, 2026-12-18): a promotion that lost a payable decision
+      #     undercounts it -- open_incident_refuses_the_invoice on promotionLosingADecision.
+      # One pay-first create (PRV-51, STO-61, LDG-39), PayFirst.current:
+      #   renewalReadGates (PRV-51 step 2): an invoice is requested with renewal still on --
+      #     renewal_on_requests_no_invoice on renewalStillOn;
+      #   creditReadGates (PRV-51 step 2): an invoice is requested with credit auto-apply
+      #     enabled or unreadable -- credit_setting_on_requests_no_invoice on
+      #     creditAutoApplyNotOff;
+      #   markerBeforeRequest (PRV-51 step 3, STO-61): a lost reply is followed by a second
+      #     request -- lost_reply_is_not_repeated on lostInvoiceReply;
+      #   restartRecovers (STO-61): a restart loses the recorded invoice --
+      #     restart_keeps_the_payable_invoice on handoffAfterRestart;
+      #   refusedIsFinal (PRV-51 step 3): a refused invoice is decided again and payable --
+      #     refusal_is_not_decided_again on refusedThenDecidedAgain;
+      #   paidOnProviderRecord (PRV-51 step 5): the payer's report alone marks the invoice
+      #     paid -- payer_report_alone_is_not_paid on payerReportAlone;
+      #   debitNeedsPaid (PRV-51 step 1): a delivered, unpaid order is debited --
+      #     unpaid_order_debits_nothing on unpaidDeliveredCreate;
+      #   unapprovedPathBlocks (PRV-51 step 2 and customer settlement): a known unapproved
+      #     payment path still allows handoff and debit --
+      #     unapproved_path_withholds_handoff_and_debit on unapprovedPaymentPath;
+      #   deliveryBeforeExpiry (PRV-51): a machine first seen at its paid expiry is debited --
+      #     delivery_at_expiry_debits_nothing on deliveredAtExpiry;
+      #   absentNeedsUnsettleable (PRV-51 step 6): a create resolves absent under a pending
+      #     payment -- pending_payment_blocks_absent on absentWithPaymentPending;
+      #   creditIsNotRefund (PRV-51): provider credit returned on delete becomes tenant
+      #     balance -- delete_credit_reaches_no_tenant on creditReturnedOnDelete.
+      # Their witnesses take PayFirstPilot's and Restore's rules written out, never from
+      # those modules' `current`, so the rows above for those modules red nothing here.
       # Each witness pins the other fields it reads, so a row reds its own witness alone.
       - name: Prove the Lean build rejects each listed guard's removal, one witness each
         id: guard_proofs
@@ -1140,6 +1181,22 @@ jobs:
           PayFirstPilot|capFallback|true|false|lateBtcOnlyPayment
           PayFirstPilot|inputsSurviveRetention|true|false|paymentAfterRetention
           PayFirstPilot|termsInForce|true|false|supersededThrottleEvidence
+          PilotStop|claimGatesOnDescriptor|true|false|queuedCreateAfterStop
+          PilotStop|refuseWhileOptInOff|true|false|claimedCreateAfterOptOut
+          SpendCap|countGross|true|false|refundedBetweenDecisions
+          SpendCap|countFromRecord|true|false|restartBetweenDecisions
+          SpendCap|incidentRefuses|true|false|promotionLosingADecision
+          PayFirst|renewalReadGates|true|false|renewalStillOn
+          PayFirst|creditReadGates|true|false|creditAutoApplyNotOff
+          PayFirst|markerBeforeRequest|true|false|lostInvoiceReply
+          PayFirst|restartRecovers|true|false|handoffAfterRestart
+          PayFirst|refusedIsFinal|true|false|refusedThenDecidedAgain
+          PayFirst|paidOnProviderRecord|true|false|payerReportAlone
+          PayFirst|debitNeedsPaid|true|false|unpaidDeliveredCreate
+          PayFirst|unapprovedPathBlocks|true|false|unapprovedPaymentPath
+          PayFirst|deliveryBeforeExpiry|true|false|deliveredAtExpiry
+          PayFirst|absentNeedsUnsettleable|true|false|absentWithPaymentPending
+          PayFirst|creditIsNotRefund|true|false|creditReturnedOnDelete
           ROWS
           )
           # Assignment validation runs on every shard on every run, including a
@@ -1176,6 +1233,7 @@ jobs:
               'Ledger': 17, 'Funding': 15, 'Runway': 27, 'Wire': 13,
               'Rescue': 17, 'Rehost': 10, 'ProviderTraffic': 10, 'Period': 16,
               'Admission': 216, 'AccountStatus': 216, 'PayFirstPilot': 10,
+              'PilotStop': 10, 'SpendCap': 10, 'PayFirst': 10,
           }
           loads = [438, 1627, 814, 720, 712, 712, 712, 712]
           assignments = [[] for _ in range(total)]
