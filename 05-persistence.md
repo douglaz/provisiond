@@ -654,12 +654,14 @@ any evidenced provider-native charges separately in their native minor units and
 Retain the originating operation and provider account identifiers, provider order and references
 to the first-unit and setup-cost entries or deficiencies as each is established. This attribution
 MUST survive operation retention and remain resolvable for reconciliation and for as long as
-it affects accrual under `LDG-75`. The retained conversion inputs (the accepted rational, its
-source, observation time, approval evidence and rounding rule) and the claim-rechecked period,
-setup and cap amounts MUST survive operation retention with it, for as long as a late BTC-only
-payment can still need valuing under `LDG-39` or the order can still affect accrual under
-`LDG-75`. *Amended 2026-12-17 (`pv-rpv0`): the survival clause names the conversion and cap
-inputs.*
+it affects accrual under `LDG-75`. The invoice's decoded amount, currency and payment hash,
+any confirmed payment evidence, the offer's native currency, the retained conversion inputs
+(the accepted rational, its source, observation time, approval evidence and rounding rule),
+and the claim-rechecked period, setup and cap amounts MUST survive operation retention with it,
+for as long as a late BTC-only payment can still need valuing under `LDG-39` or the order can
+still affect accrual under `LDG-75`.
+*Amended 2026-12-17 (`pv-rpv0`): the survival clause names the invoice identity, currency,
+conversion and cap inputs.*
 
 **STO-10** An unrecognized `status` value read back from the store MUST be a hard error,
 not a silent default. Corruption or a downgrade MUST NOT be interpreted as `queued`.

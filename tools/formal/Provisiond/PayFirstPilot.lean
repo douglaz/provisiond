@@ -1,13 +1,13 @@
 import Provisiond.Rate
 /-! The pay-first pilot's money bounds (`OVR-20`, `PRV-51`, `ADR-0052`, `ADR-0053`): what one
-invoice may cost, what stops an approved payment, which conversions need a venue, how a late
-payment is valued once its operation is gone, and which traffic terms a claim reads.
+invoice may cost under the opt-in caps, what stops an approved payment, which conversions need a
+venue, how a late payment is valued once its operation is gone, and which traffic terms a claim reads.
 
 Five small arithmetic and state models, one section each, sharing one `Guards` record.
 
 The invoice ceiling. `PRV-51` step 3 over exact naturals: native minor units, an accepted rational
 in satoshis per minor unit, and whole-satoshi caps. A zero denominator, numerator or cap yields a
-ceiling of zero, so a missing basis or cap authorizes nothing. Decoding the invoice, its currency,
+ceiling of zero. The payable decision also refuses missing inputs. Decoding the invoice, its currency,
 network, hash and expiry are outside the model; the decoded amount is an input.
 
 The stop. `OVR-20`'s payer authorizations as a list the operator's events act on. The payer is
@@ -121,6 +121,9 @@ structure Basis where
   minor : Nat
   deriving DecidableEq, Repr
 
+@[req "PRV-51"]
+def Basis.positive (b : Basis) : Bool := 0 < b.sats && 0 < b.minor
+
 /-- The offer's currency against the Lightning invoice's. `btc` is `PRV-51`'s matching pair,
 priced in millisatoshis — `LDG-4` says "use millisatoshis as the recorded native minor unit" —
 and `fiat` its fiat price with a BTC Lightning invoice, under the accepted basis. -/
@@ -128,6 +131,11 @@ inductive Pair
   | btc
   | fiat (basis : Basis)
   deriving DecidableEq, Repr
+
+@[req "PRV-51"]
+def Pair.hasBasis : Pair → Bool
+  | .btc => true
+  | .fiat b => b.positive
 
 /-- One paid period and the setup fee, in exact provider-native minor units, "before margin,
 runway or wind-down". -/
@@ -180,13 +188,14 @@ without `claimRecheckedPrice` the price accepted at admission is used instead. -
 def payableLimitMsat (g : Guards) (admission : Price) (t : Terms) : Nat :=
   invoiceCeilingMsat g (if g.claimRecheckedPrice then t else { t with claim := admission })
 
-/-- The payable or refused decision on the amount decoded from the invoice, `none` where the
-invoice carries no amount. -/
+/-- The payable or refused decision for the capped profile. `PRV-51` says to refuse "a missing
+required basis or cap" as well as "a missing decoded amount". -/
 @[req "PRV-51"]
 def payable (g : Guards) (admission : Price) (t : Terms) (decodedMsat : Option Nat) : Bool :=
   match decodedMsat with
   | none => false
-  | some a => a ≤ payableLimitMsat g admission t
+  | some a => t.pair.hasBasis && 0 < t.capAtAdmission && 0 < t.capAtDispatch &&
+      a ≤ payableLimitMsat g admission t
 
 /-- No cap raises the ceiling above the price. -/
 @[req "PRV-51"]
@@ -217,7 +226,8 @@ theorem payable_within_every_bound (g : Guards) (hc : g.leastCap = true)
     a ≤ priceCeilingMsat g t.pair t.claim ∧ a ≤ exactMsat t.capAtAdmission ∧
       a ≤ exactMsat t.capAtDispatch := by
   simp only [payable, payableLimitMsat, invoiceCeilingMsat, hc, hp, if_true,
-    decide_eq_true_eq] at h
+    Bool.and_eq_true, decide_eq_true_eq] at h
+  have := h.2
   omega
 
 /-- `OVR-20`: "The deployment MUST enforce a configured positive whole-satoshi `max_invoice_sats`
@@ -255,6 +265,20 @@ theorem missing_basis_pays_nothing (g : Guards) (admission p : Price) (b : Basis
   unfold payableLimitMsat
   split at hle <;> simp_all [priceCeilingMsat, exactMsat]
 
+/-- A missing required cap refuses the invoice even at a decoded amount of zero. -/
+@[req "PRV-51"]
+theorem missing_cap_refuses_invoice (g : Guards) (admission : Price) (t : Terms)
+    (a : Option Nat) (h : t.capAtAdmission = 0 ∨ t.capAtDispatch = 0) :
+    payable g admission t a = false := by
+  cases a <;> rcases h with h | h <;> simp [payable, h]
+
+/-- An unusable conversion basis refuses the invoice even at a decoded amount of zero. -/
+@[req "PRV-51"]
+theorem missing_basis_refuses_invoice (g : Guards) (admission p : Price) (b : Basis) (cA cD : Nat)
+    (a : Option Nat) (h : b.sats = 0 ∨ b.minor = 0) :
+    payable g admission ⟨.fiat b, p, cA, cD⟩ a = false := by
+  cases a <;> rcases h with h | h <;> simp [payable, Pair.hasBasis, Basis.positive, h]
+
 /-- An invoice with no decoded amount is refused. -/
 @[req "PRV-51"]
 theorem amountless_invoice_refused (g : Guards) (admission : Price) (t : Terms) :
@@ -266,9 +290,10 @@ a whole satoshi in between. -/
 @[req "PRV-51"]
 theorem btc_pair_compares_in_exact_msat (g : Guards) (hp : g.claimRecheckedPrice = true)
     (admission p : Price) (cA cD a : Nat) (hA : p.period + p.setup ≤ exactMsat cA)
-    (hD : p.period + p.setup ≤ exactMsat cD) :
+    (hD : p.period + p.setup ≤ exactMsat cD) (hcA : 0 < cA) (hcD : 0 < cD) :
     payable g admission ⟨.btc, p, cA, cD⟩ (some a) = decide (a ≤ p.period + p.setup) := by
-  simp only [payable, payableLimitMsat, invoiceCeilingMsat, priceCeilingMsat, hp, if_true]
+  simp only [payable, payableLimitMsat, invoiceCeilingMsat, priceCeilingMsat, hp, if_true,
+    Pair.hasBasis, hcA, hcD, decide_true, Bool.true_and]
   split
   · rw [Nat.min_eq_left (Nat.le_min.mpr ⟨hA, hD⟩)]
   · rfl
@@ -325,8 +350,8 @@ theorem claim_price_drop_strictly_lowers_the_limit (g : Guards) (hr : g.roundOnc
 
 /-! ## The stop (`OVR-20`) -/
 
-/-- A payer authorization: approved and not yet submitted, submitted to the rail (in flight or
-uncertain), or suspended. -/
+/-- A payer authorization: approved and not yet submitted, retained after submission to the rail,
+or suspended. Reconciliation is external to these events. -/
 inductive AuthState
   | approved | submitted | suspended
   deriving DecidableEq, Repr
@@ -349,10 +374,16 @@ structure Pilot where
 @[req "OVR-20"]
 def Pilot.admitted (p : Pilot) : Bool := p.internalPilot && p.conditionsHold
 
+/-- `PRV-51`: "A pending or successful payment prevents another submission." The payer checks
+for an earlier submission under the same hash, including under a different operation. -/
+@[req "PRV-51"]
+def Pilot.hashSubmitted (p : Pilot) (hash : Nat) : Bool :=
+  p.authorizations.any fun a => a.hash == hash && a.state == .submitted
+
 /-- The authorizations the payer may still submit under. -/
 @[req "PRV-51"]
 def Pilot.dispatchable (p : Pilot) : List Authorization :=
-  p.authorizations.filter (·.state == .approved)
+  p.authorizations.filter fun a => a.state == .approved && !p.hashSubmitted a.hash
 
 /-- Suspension reaches the unsubmitted authorization and nothing else: `OVR-20` says "Retain
 in-flight and uncertain payments until reconciled." -/
@@ -370,13 +401,18 @@ inductive Event
 operator MUST suspend every unsubmitted payer authorization", and on disabling the opt-in "The
 operator MUST immediately suspend every already-approved, unsubmitted payer authorization." Without
 `disableSuspends` the second sentence is absent and disabling leaves the authorizations as they
-were. An approval is given only while the pilot is admitted: "Missing approved evidence or loss of
+were. After disabling with a submitted payment, admission must be established again:
+"The pilot MUST NOT resume or end with any such payment unresolved." Regaining admission records
+the operator's recheck, including reconciliation of outstanding payments. An approval is given
+only while the pilot is admitted: "Missing approved evidence or loss of
 the profile bars an EUR pilot order or new payer approval." -/
 @[req "OVR-20"]
 def step (g : Guards) (p : Pilot) : Event → Pilot
   | .enable => { p with internalPilot := true }
   | .disable =>
     { p with internalPilot := false,
+             conditionsHold := p.conditionsHold &&
+               !p.authorizations.any (·.state == .submitted),
              authorizations :=
                if g.disableSuspends then p.authorizations.map suspend else p.authorizations }
   | .loseAdmission =>
@@ -385,9 +421,11 @@ def step (g : Guards) (p : Pilot) : Event → Pilot
   | .approve o h =>
     if p.admitted then { p with authorizations := p.authorizations ++ [⟨o, h, .approved⟩] } else p
   | .submit o h =>
-    { p with authorizations := p.authorizations.map fun a =>
-        if a.operation = o ∧ a.hash = h ∧ a.state = .approved
-        then { a with state := .submitted } else a }
+    if p.dispatchable.any (fun a => a.operation == o && a.hash == h) then
+      { p with authorizations := p.authorizations.map fun a =>
+          if a.operation = o ∧ a.hash = h ∧ a.state = .approved
+          then { a with state := .submitted } else a }
+    else p
 
 @[req "OVR-20"]
 def run (g : Guards) (p : Pilot) (events : List Event) : Pilot := events.foldl (step g) p
@@ -396,12 +434,14 @@ theorem suspend_not_approved (a : Authorization) : (suspend a).state ≠ .approv
   unfold suspend
   split <;> simp_all
 
-theorem none_approved_after_suspension (l : List Authorization) :
-    (l.map suspend).filter (·.state == .approved) = [] := by
+theorem none_approved_after_suspension (l : List Authorization) (eligible : Authorization → Bool) :
+    (l.map suspend).filter (fun a => a.state == .approved && eligible a) = [] := by
   rw [List.filter_eq_nil_iff]
   intro a ha
   obtain ⟨b, -, rfl⟩ := List.mem_map.mp ha
-  simpa using suspend_not_approved b
+  have h : ((suspend b).state == .approved) = false := by
+    simpa using suspend_not_approved b
+  simp [h]
 
 /-- Disabling the opt-in suspends every unsubmitted authorization: each is mapped through
 `suspend`, and none is left for the payer to submit under. -/
@@ -424,6 +464,27 @@ theorem loss_of_admission_suspends_every_unsubmitted (g : Guards) (p : Pilot) :
 theorem no_approval_unless_admitted (g : Guards) (p : Pilot) (h : p.admitted = false)
     (operation hash : Nat) : step g p (.approve operation hash) = p := by
   simp [step, h]
+
+/-- Flipping the setting back on cannot resume admission with a payment left in reconciliation. -/
+@[req "OVR-20"]
+theorem enable_after_disabling_with_a_submission_needs_readmission (g : Guards) (p : Pilot)
+    (h : p.authorizations.any (·.state == .submitted) = true) :
+    (step g (step g p .disable) .enable).admitted = false := by
+  simp [step, Pilot.admitted, h]
+
+/-- A retained submission blocks another payment to the same hash. -/
+@[req "PRV-51"]
+theorem submitted_hash_cannot_be_submitted_again (g : Guards) (p : Pilot) (operation hash : Nat)
+    (h : p.hashSubmitted hash = true) : step g p (.submit operation hash) = p := by
+  have blocked : p.dispatchable.any (fun a => a.operation == operation && a.hash == hash) =
+      false := by
+    apply List.any_eq_false.mpr
+    intro a ha
+    have eligible := (List.mem_filter.mp ha).2
+    by_cases hh : a.hash = hash
+    · simp [hh, h] at eligible
+    · simp [hh]
+  simp [step, blocked]
 
 /-- A submitted payment is not touched by suspension. -/
 @[req "OVR-20"]
@@ -454,7 +515,10 @@ theorem suspended_stays_suspended (g : Guards) (p : Pilot) (e : Event) (a : Auth
     · exact List.mem_append_left _ ha
     · exact ha
   | submit o h =>
-    exact List.mem_map.mpr ⟨a, ha, by simp [hs]⟩
+    simp only [step]
+    split
+    · exact List.mem_map.mpr ⟨a, ha, by simp [hs]⟩
+    · exact ha
 
 /-- One event keeps the stop: if nothing was dispatchable while not admitted, nothing is after. -/
 @[req "OVR-20"]
@@ -484,12 +548,11 @@ theorem step_keeps_the_stop (g : Guards) (hg : g.disableSuspends = true) (p : Pi
       exact absurd (show p.admitted = false from h') (by simp [hadm])
   | submit o hash =>
     intro h'
-    have h0 := h h'
-    simp only [Pilot.dispatchable, List.filter_eq_nil_iff] at h0 ⊢
-    intro a ha
-    obtain ⟨b, hb, rfl⟩ := List.mem_map.mp ha
-    have hb0 := h0 b hb
-    split <;> simp_all
+    have same : (step g p (.submit o hash)).admitted = p.admitted := by
+      simp only [step]
+      split <;> rfl
+    rw [same] at h'
+    simp [step, h h']
 
 /-- While the pilot is disabled, or an admission condition has failed, no authorization is left
 that the payer may submit under — after any sequence of enabling, disabling, losing and regaining
@@ -608,7 +671,7 @@ def acceptBasis (p : Pilot) (freshness now : Nat) (o : Option ProviderRate) : Op
   match o with
   | none => none
   | some o =>
-    if p.admitted && 0 < o.basis.sats && 0 < o.basis.minor && o.observedAt ≤ now &&
+    if p.admitted && o.basis.positive && o.observedAt ≤ now &&
         now ≤ o.observedAt + freshness
     then some o.basis else none
 
@@ -627,9 +690,9 @@ theorem accepted_basis_is_positive_and_fresh (p : Pilot) (freshness now : Nat) (
   simp only [acceptBasis] at h
   split at h
   · rename_i hc
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+    simp only [Basis.positive, Bool.and_eq_true, decide_eq_true_eq] at hc
     cases h
-    exact ⟨hc.1.1.1.1, rfl, hc.1.1.1.2, hc.1.1.2, hc.1.2, hc.2⟩
+    exact ⟨hc.1.1.1, rfl, hc.1.1.2.1, hc.1.1.2.2, hc.1.2, hc.2⟩
   · cases h
 
 /-! ## Valuing a late payment (`LDG-39`, `STO-61`) -/
@@ -656,14 +719,16 @@ rational with one "round up once to a native minor unit", and "For a payment wit
 ceiling, cap this fallback at the claim-rechecked paid period plus setup fee." Without
 `capFallback` the rounded quotient stands. -/
 @[req "LDG-39"]
-def nativeCost (g : Guards) (t : Terms) (nativeCharge : Option Nat) (paidMsat : Nat) : Nat :=
+def nativeCost (g : Guards) (t : Terms) (nativeCharge : Option Nat) (paidMsat : Nat) : Option Nat :=
   match t.pair, nativeCharge with
-  | .btc, _ => paidMsat
-  | .fiat _, some charge => charge
+  | .btc, _ => some paidMsat
+  | .fiat _, some charge => some charge
   | .fiat b, none =>
-    let quotient := ceilDiv (paidMsat * b.minor) (1000 * b.sats)
-    if g.capFallback && paidMsat ≤ invoiceCeilingMsat g t
-    then min quotient (t.claim.period + t.claim.setup) else quotient
+    if b.positive then
+      let quotient := ceilDiv (paidMsat * b.minor) (1000 * b.sats)
+      some <| if g.capFallback && paidMsat ≤ invoiceCeilingMsat g t
+        then min quotient (t.claim.period + t.claim.setup) else quotient
+    else none
 
 /-- The valuation as read from the record. With neither the retained inputs nor a native charge
 there is none: `LDG-39` says to "retain its evidence for native-cost reconciliation". -/
@@ -671,8 +736,15 @@ there is none: `LDG-39` says to "retain its evidence for native-cost reconciliat
 def valuePayment (g : Guards) (r : Record) (nativeCharge : Option Nat) (paidMsat : Nat) :
     Option Nat :=
   match r.terms with
-  | some t => some (nativeCost g t nativeCharge paidMsat)
+  | some t => nativeCost g t nativeCharge paidMsat
   | none => nativeCharge
+
+/-- Without an evidenced native charge or a usable basis, keep the payment unvalued. -/
+@[req "LDG-39"]
+theorem unusable_basis_leaves_payment_unvalued (g : Guards) (account hash : Nat) (t : Terms)
+    (b : Basis) (hpair : t.pair = .fiat b) (hb : b.positive = false) (paidMsat : Nat) :
+    valuePayment g ⟨account, hash, some t⟩ none paidMsat = none := by
+  simp [valuePayment, nativeCost, hpair, hb]
 
 /-- Retention changes no valuation. -/
 @[req "STO-61"]
@@ -682,25 +754,24 @@ theorem retention_changes_no_valuation (g : Guards) (hs : g.inputsSurviveRetenti
       valuePayment g r nativeCharge paidMsat := by
   simp [afterRetention, hs]
 
-/-- A payment evidenced only in BTC, within the invoice ceiling, arriving after operation
-retention, is valued, and at no more than the claim-rechecked paid period plus setup fee. -/
+/-- With a usable basis, a payment evidenced only in BTC within the invoice ceiling is valued
+after operation retention at no more than the claim-rechecked paid period plus setup fee. -/
 @[req "LDG-39"]
 theorem late_btc_only_payment_valued_within_the_price (g : Guards) (hc : g.capFallback = true)
     (hs : g.inputsSurviveRetention = true) (r : Record) (t : Terms) (ht : r.terms = some t)
-    (paidMsat : Nat) (hp : paidMsat ≤ invoiceCeilingMsat g t) :
+    (hb : t.pair.hasBasis = true) (paidMsat : Nat) (hp : paidMsat ≤ invoiceCeilingMsat g t) :
     ∃ v, valuePayment g (afterRetention g r) none paidMsat = some v ∧
       v ≤ t.claim.period + t.claim.setup := by
-  refine ⟨nativeCost g t none paidMsat, ?_, ?_⟩
-  · simp [afterRetention, hs, valuePayment, ht]
-  · have hle := invoiceCeiling_le_price g t
-    unfold nativeCost
-    cases hpair : t.pair with
-    | btc =>
-      simp only [hpair, priceCeilingMsat] at hle ⊢
-      omega
-    | fiat b =>
-      simp only [hc, hp, decide_true, Bool.and_self, if_true]
-      exact Nat.min_le_right _ _
+  simp only [afterRetention, hs, if_true, valuePayment, ht, nativeCost]
+  cases hpair : t.pair with
+  | btc =>
+    have hle := invoiceCeiling_le_price g t
+    simp only [hpair, priceCeilingMsat] at hle
+    exact ⟨paidMsat, rfl, Nat.le_trans hp hle⟩
+  | fiat b =>
+    simp only [hpair, Pair.hasBasis] at hb
+    simp only [hb, hc, hp, decide_true, Bool.and_self, if_true]
+    exact ⟨_, rfl, Nat.min_le_right _ _⟩
 
 /-- The cap removes rounding excess and nothing else: a payment of exactly the converted price,
 under a positive basis and caps that do not bind, is valued at the whole native price. -/
@@ -710,8 +781,9 @@ theorem full_payment_is_valued_at_the_whole_price (g : Guards) (hc : g.capFallba
     (cA cD : Nat)
     (hin : priceCeilingMsat g (.fiat b) p ≤ invoiceCeilingMsat g ⟨.fiat b, p, cA, cD⟩) :
     nativeCost g ⟨.fiat b, p, cA, cD⟩ none (priceCeilingMsat g (.fiat b) p) =
-      p.period + p.setup := by
-  simp only [nativeCost, hc, hin, decide_true, Bool.and_self, if_true]
+      some (p.period + p.setup) := by
+  simp only [nativeCost, Basis.positive, hs, hm, hc, hin, decide_true, Bool.and_self, if_true,
+    Option.some.injEq]
   apply Nat.min_eq_right
   apply le_ceilDiv _ _ _ (Nat.mul_pos (by decide) hs)
   simp only [priceCeilingMsat, convertedSats, hr, if_true, exactMsat]
