@@ -15,8 +15,8 @@ caller supplies. An account's status is `Provisiond.AccountStatus`'s and a listi
 compared by `Provisiond.Admission.listingStale`.
 
 `failover` is a step the operation does not have. It stands for any path that would place an
-admitted create again, whether a timer, a restart or a resolution, and the model carries it to
-state what `blockAmbiguousReselect` forbids.
+admitted create again, whether a timer, a restart or a resolution, to state what
+`blockAmbiguousReselect` forbids.
 
 The inputs supply the offer match, sale verdict and commitment price for priceable accounts.
 Account identifiers are numbers here. See `Provisiond.Admission.createAdmission` for the full
@@ -35,8 +35,7 @@ namespace Provisiond.Selection
   and holds the offer, sellable.
 * `blockAmbiguousReselect` (`ADR-0014`): "Once admitted, the create is bound to its chosen
   account for the operation's life."
-* `oneCommitmentPerRequest` (`API-11`): "A re-send under the same key returns the stored
-  operation". -/
+* `oneCommitmentPerRequest`: replay precedes selection. See `API-11`. -/
 structure Guards where
   requireAssigned : Bool
   requireHealthy : Bool
@@ -164,7 +163,7 @@ inductive Event
 
 /-- One event.
 
-* `admit`: `API-69` says "A re-send under the same key returns the stored operation". Otherwise
+* `admit`: `API-69` says "Replay is resolved at step 5a, before selection or a second commitment". Otherwise
   the request is placed, and its commitment opened by `Provisiond.Ledger.step`, which admits it
   only where the balance funds it (`LDG-9`, `LDG-35`). A refusal leaves the state as it was.
 * `order`: sent once, for a create still `queued`. A request that never left or that the provider

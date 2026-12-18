@@ -32,9 +32,8 @@ different times. See `WIR-17` for the request and `WIR-29` for the catalogue.
 - **A weighted or pluggable score** over price, region, quota and load. Rejected: a score
   nobody can state in one sentence cannot be explained to the customer it placed, and the
   inputs beyond price are not facts the admitting transaction holds.
-- **Choosing at claim instead of admission.** Rejected: the commitment is opened at admission
-  against one account's price (`LDG-11`), so a later choice would either reprice an open
-  commitment or pick by something other than what the customer was charged.
+- **Choosing at claim instead of admission.** A later choice could require repricing an
+  open commitment. See `LDG-11` and `API-7`.
 
 ## Consequences
 

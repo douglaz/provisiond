@@ -697,11 +697,9 @@ can bound a purchase priced at an attacker-influenceable rate (`LDG-41`). `WIR-9
 cap details; `API-7` owns tail combination and ordering.
 
 **`provider_account` is optional** (*amended 2026-12-18, `ADR-0055`*). A body that carries the
-member names the provider account, as before. A body that omits it is placed under `API-69`, and the
-operation view answering the `202` carries the account chosen (`WIR-10`). Where present the
-member MUST be a string: `null` is `invalid_request` naming `/provider_account` (`WIR-9a`), not
-an omission. The member is part of the body `WIR-3` fingerprints, so one key sent with the
-member and again without it is two different requests (`API-11`). To request a particular
+member names the provider account. For a body that omits it, see `API-69`. Where present the
+member MUST be a string: `null` is `invalid_request` naming `/provider_account` (see `WIR-9a`).
+See `WIR-3` and `API-11` for idempotency. To request a particular
 catalogue row, send its `provider_account` with its `id` as the request's `offer`. For the
 unnamed variant of the fixture above, remove only `provider_account`. See `API-69` for
 matching and selection.
@@ -1068,11 +1066,11 @@ fixture is a claim about a legal configuration, and this one asserted the illega
 *Amended 2026-10-22 (`pv-p3k`; panel r62, `docs/research/panels-2026-10/r62/`; owner decision 2026-10-22): applied the reviewed ordering-capability change.*
 
 **AMENDED 2026-12-18 (`ADR-0055`) — one catalogue across the tenant's provider accounts.** Under
-customer auth the response also carries `offers`, containing every row `WIR-30` returns for
-each account in `providers`, in the same row shape. Operator auth carries no `offers` member.
-`WIR-2` says "clients MUST ignore unknown
-response fields". See `WIR-30` for quote semantics and `API-69` for the separate
-admission-time snapshot and listing freshness gate.
+customer auth the response also carries `offers`. Include the full per-account offer list
+for each account in `providers`, using the per-account row shape (see `WIR-30`). Operator auth
+carries no `offers` member.
+
+`WIR-2` says "clients MUST ignore unknown response fields". See `API-69` for admission.
 
 **WIR-30** **AMENDED** `GET /v1/providers/{account}/offers` — customer prices only (`LDG-26`), an
 unassigned account `404`s (`WIR-36`), and **an account whose `STO-47` status is not `healthy` `404`s
@@ -1099,7 +1097,7 @@ list that `WIR-29`'s create refusal then rejects at purchase*:
 ```
 
 *Amended 2026-12-18 (`ADR-0055`): each row carries `provider_account`, the account of this
-route, so a row reads the same here and in `WIR-29`'s `offers`.*
+route. See `WIR-29` for the collection.*
 
 **`install_strategies` is the offer's subset of `DOM-13`'s strategies, and it gates them.** The
 account's `capabilities` (`WIR-29`) say what the driver can do at all; eligibility for a

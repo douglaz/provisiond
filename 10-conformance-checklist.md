@@ -5166,9 +5166,10 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       `provider_account` added and assert `conflict` with
       `details.reason: "idempotency_mismatch"`. Send `provider_account: null` and assert
       `invalid_request` naming `/provider_account`. Read `GET /v1/providers` as the tenant and
-      assert `offers` holds exactly the rows `WIR-30` returns for each account `providers`
-      lists, each row naming its `provider_account`, and that operator auth carries no
-      `offers`. With A cheaper when all rates are present, make only A's commitment
+      assert `offers` matches the combined results of reading `GET /v1/providers/{account}/offers`
+      for the accounts in `providers`, including `provider_account` on every row. Assert the
+      operator response omits `offers`. With A cheaper when all rates are present, make only
+      A's commitment
       unpriceable for want of a rate and assert a new unnamed create is admitted on B.
       Then make every eligible account unpriceable for want of a rate and assert the
       response matches the tail refusal for a create naming the first eligible account in

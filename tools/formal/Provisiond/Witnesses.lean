@@ -5553,8 +5553,8 @@ def ordersDisabledCheapest (g : Selection.Guards) : Option Nat :=
   admittedOn { selectionGuardsOn with requireAllowOrders := g.requireAllowOrders }
     { cheapAccount with allowOrders := false }
 
-/-- `API-69`'s fourth condition, which `DOM-16` withholds while `allow_orders` is false. The
-create lands on the account that orders. -/
+/-- The create lands on the account that declares the matching ordering capability.
+See `API-69` and `DOM-16`. -/
 @[req "API-69"]
 theorem order_disabled_account_is_passed_over :
     ordersDisabledCheapest Selection.current = some 2 := by decide
@@ -5622,7 +5622,7 @@ def replayedCreate (g : Selection.Guards) : Nat × Int :=
      .admit none [cheapAccount, dearAccount] listingAgeLimit]
   (s.balances.commitments.length, s.balances.reserved)
 
-/-- `API-69`: "A re-send under the same key returns the stored operation". One commitment of
+/-- `API-69`: "Replay is resolved at step 5a, before selection or a second commitment". One commitment of
 5,000 satoshis. -/
 @[req "API-69"]
 theorem replay_opens_no_second_commitment : replayedCreate Selection.current = (1, 5000) := by
