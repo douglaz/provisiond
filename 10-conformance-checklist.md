@@ -5136,3 +5136,71 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       both ceilings. Separately, disable `internal_pilot` after a create is claimed and
       assert its invoice is recorded refused and no payer authorization is submitted.
       (`OVR-21`, `OVR-20`, `STO-54`, `STO-56`, `STO-61`, `LDG-68`)
+
+## Account selection at create admission (`ADR-0055`, added 2026-12-18)
+
+- [ ] **CNF-383** — **An unnamed create ranks eligible accounts within one driver kind and
+      refuses ambiguity across driver kinds.** Assign one tenant accounts A, B and C of one
+      driver kind and make them eligible for one offer identifier. A prices the lowest
+      commitment. B and C price an equal higher one, with B's `provider_account` sorting before
+      C's by UTF-8 bytes.
+      Configure a fourth account the tenant is not assigned to, listing the same identifier
+      and pricing below A.
+      Submit a create with no `provider_account`
+      and assert it is admitted on A: the operation view names A, one commitment is open at
+      A's price and one operation is queued. Repeat with the unassigned account of another
+      driver kind and assert the same outcome. In separate runs, before the create, record A
+      `account_unreachable`, `credentials_rejected` and `terminated`; set A's `allow_orders`
+      false; remove A's `list_offers` capability with A assigned, `healthy` and `allow_orders`
+      true; age A's stored listing past the offer-listing age; remove A's stored listing;
+      remove the offer from it; make the offer unsellable there; and remove the tenant's
+      assignment to A. Assert each create is admitted on B, never on C and never on the
+      fourth account. With A's listing exactly as old as the offer-listing age, assert the
+      create is admitted on A.
+      With no account eligible, assert `409` `conflict` with
+      `details.reason: "no_eligible_provider_account"`, `retryable: true` and no
+      `details.refusals`; assert the balance, the available balance, the commitments, the
+      operations and the idempotency receipts are unchanged and no provider call was made;
+      then make one account eligible, send the same request and key again and assert it is
+      admitted. With only A and B eligible and of different driver kinds, keep the same
+      offer identifier in both listings. Assert an unnamed create fails `409` `conflict` with
+      `details.reason: "ambiguous_offer_identifier"`, `retryable: false`, no named account and
+      no `details.refusals`. Assert the balance and available balance are unchanged and the
+      refusal creates no commitment, operation, idempotency receipt or provider call. In
+      separate runs, name A and then B in the request and assert admission on the named account.
+      With A eligible and cheapest, assert a create naming B is admitted on B. Assert a create
+      naming an unhealthy account is refused `conflict` with `details.reason: "state"` and placed
+      nowhere. Replay an admitted unnamed create under its key and assert the stored
+      operation is returned with one commitment and one operation, including after its account
+      stops being eligible and another prices lower. Send that key again with
+      `provider_account` added and assert `conflict` with
+      `details.reason: "idempotency_mismatch"`. Send `provider_account: null` and assert
+      `invalid_request` naming `/provider_account`. Read `GET /v1/providers` as the tenant and
+      assert `offers` matches the combined results of reading `GET /v1/providers/{account}/offers`
+      for the accounts in `providers`, including `provider_account` on every row. Assert the
+      operator response omits `offers`. With A cheaper when all rates are present, make only
+      A's commitment unpriceable for want of a rate and assert a new unnamed create is admitted on B.
+      Then make every eligible account unpriceable for want of a rate and assert the
+      response matches the tail refusal for a create naming the first eligible account in
+      identifier order, including `halted`/`rate_unavailable` and `details.not_checked`.
+      Run the latter case with and without `max_commitment_sats`.
+      (`API-69`, `API-17b`, `API-57`, `API-11`, `DOM-10`, `DOM-16`, `SEC-46`, `LDG-11`,
+      `LDG-35`, `LDG-40`, `PRV-44`, `WIR-17`, `WIR-29`, `WIR-30`, `WIR-9a`)
+- [ ] **CNF-384** — **An admitted create never moves to another account.** With A and B
+      eligible and of one driver kind, admit an unnamed create on A. Let the provider accept
+      A's order and lose the reply. Assert the create is `needs_reconciliation` on A with its
+      commitment retained.
+      Across an engine restart, a sweep pass, a replay of the create's key and an operator
+      resolution, assert no order, key upload or other mutation for the create reaches B, that
+      B's provider record holds no order or machine from it, and that the operation still
+      names A. Repeat with A recorded `account_unreachable` after the lost reply and assert the
+      same. Separately, let A reject the order before accepting it. Assert the create settles
+      `failed` on A, its commitment is released in full, the available balance is what it was
+      before the create, and no request for that operation reached B. Record A
+      `credentials_rejected`, submit a fresh create under a new key and assert it is admitted
+      on B with one new commitment. Repeat with A left eligible and cheapest and assert the
+      fresh create is admitted on A. Separately, with an unnamed create admitted on A and
+      still `queued`, record A `terminated` and assert the create is failed
+      `conflict`/`account_terminated` with its commitment released, as a create that named A
+      is, and that nothing for it reaches B. (`API-69`, `API-11`, `API-51`, `OPS-11`,
+      `OPS-12`, `LDG-32`, `API-63`)

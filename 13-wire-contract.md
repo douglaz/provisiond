@@ -138,7 +138,7 @@ agent to parse English. Minimum keys:
 | `halted` | `retry_after_ms`, `gate` (`"solvency"` \| `"rate_unavailable"`) |
 | `overloaded` | `retry_after_ms` (`STO-55`; added 2026-09-12) |
 | `gone` | `retained_until` — and the safe reaction is to read machines and balance, never re-issue (`DOM-21`) |
-| `conflict` | `reason` (`"idempotency_mismatch"` \| `"state"` \| `"credential_already_replaced"` (`API-56`) \| `"suspension_in_flight"` (`WIR-41`) \| `"tenant_suspended"` (`API-58`) \| `"case_closed"` (`WIR-43`) \| `"signup_window_closed"` (`API-34`) \| `"deposit_already_attributed"` (`WIR-42`) \| `"cancellation_committed"` (`OPS-42`) \| `"price_moved"` (`OPS-43`; with `shortfall_native` and `currency`) \| `"account_terminated"` (`API-63`) \| `"incomplete_record"` (`OPS-23`) \| `"cut_off"` (`OPS-21`)) |
+| `conflict` | `reason` (`"idempotency_mismatch"` \| `"state"` \| `"credential_already_replaced"` (`API-56`) \| `"suspension_in_flight"` (`WIR-41`) \| `"tenant_suspended"` (`API-58`) \| `"case_closed"` (`WIR-43`) \| `"signup_window_closed"` (`API-34`) \| `"deposit_already_attributed"` (`WIR-42`) \| `"cancellation_committed"` (`OPS-42`) \| `"price_moved"` (`OPS-43`; with `shortfall_native` and `currency`) \| `"account_terminated"` (`API-63`) \| `"incomplete_record"` (`OPS-23`) \| `"cut_off"` (`OPS-21`) \| `"no_eligible_provider_account"` \| `"ambiguous_offer_identifier"` (both `API-69`)) |
 | `unsupported` | `provider_account`, `capability` (`DOM-10`) |
 | `authentication` | `reason` (`"token"` \| `"unknown_principal"`) |
 | `integrity` | `expected`, `observed` where disclosable (`SEC-16`) |
@@ -164,6 +164,11 @@ invalid_request category; they do not select between error kinds.
 `incomplete_record` conflict reason for missing api-filled admission fields.*
 
 *Amended 2026-10-18 (`pv-tst`, `pv-f7a`; panels r58 and r58b, `docs/research/panels-2026-10/r58/` and `docs/research/panels-2026-10/r58/r58b/`; `ADR-0044`): added the cut-off conflict reason.*
+
+*Amended 2026-12-18 (`ADR-0055`): added the `no_eligible_provider_account` and
+`ambiguous_offer_identifier` conflict reasons. See `API-69` for their admission conditions.*
+
+`API-69` says “`409` `conflict` with `details.reason: "ambiguous_offer_identifier"` and `retryable: false`”.
 
 **On create and extend-runway tail refusals** (*amended 2026-10-04, `ADR-0030`*), `details.refusals` is the ordered list of
 `WIR-9` inner objects and `details.not_checked` is a list of `{check, because}` objects; `API-7`
@@ -693,6 +698,14 @@ fails `invalid_request` (not `insufficient_balance`) **before** any commitment o
 can bound a purchase priced at an attacker-influenceable rate (`LDG-41`). `WIR-9a` owns its
 cap details; `API-7` owns tail combination and ordering.
 
+**`provider_account` is optional** (*amended 2026-12-18, `ADR-0055`*). A body that carries the
+member names the provider account. For a body that omits it, see `API-69`. Where present the
+member MUST be a string: `null` is `invalid_request` naming `/provider_account` (see `WIR-9a`).
+See `WIR-3` and `API-11` for idempotency. To request a particular catalogue row, send its
+`provider_account` with its `id` as the request's `offer`. For the unnamed variant of the fixture
+above, remove only `provider_account`. See `API-69` for selection and the
+`ambiguous_offer_identifier` refusal.
+
 *`WIR-18` — `POST /v1/machines/adopt` — is withdrawn with adopt (`ADR-0020`). It returns as a
 synchronous operator route in `API-48`'s list, answering with the machine view.*
 
@@ -1036,11 +1049,11 @@ never true.* **At admission, a create naming an account that is not `healthy` MU
 `conflict` with `details.reason: "state"`** — the catalogue read is advisory and a termination can
 land between the two calls, so omission from the listing is not by itself the control. At claim,
 `OPS-43`'s step 1 and `API-63` govern.
+For an assigned, healthy account with no offer rows:
 `{"providers": [{"account": "hetzner-robot-1", "kind": "hetzner_robot",
-"capabilities": ["provision_bare_metal", "delete_machine", "power_control", "rescue_ssh", "install_rootfs_via_rescue", "install_raw_disk_via_rescue", "list_offers"]}]}` (`OVR-2`, `DOM-16`,
-`DOM-22`). **This view is a subset of the driver's descriptor (`PRV-44`)**: `kind` and
-`capabilities` are the descriptor's fields, rendered; nothing here is declared anywhere else, and
-the descriptor's other fields do not reach the customer surface (*stated 2026-09-08, `ADR-0018`*).
+"capabilities": ["provision_bare_metal", "delete_machine", "power_control", "rescue_ssh", "install_rootfs_via_rescue", "install_raw_disk_via_rescue", "list_offers"]}], "offers": []}` (`OVR-2`, `DOM-16`,
+`DOM-22`). **Render each `providers` entry's `kind` and `capabilities` from the account's
+descriptor.** The customer entry omits other descriptor fields (see `PRV-44` and `ADR-0018`).
 
 **AMENDED 2026-09-02 — the fixture declared `allow_orders: true` on an account that could not
 delete.** `WIR-37` makes every example here a test input, and this one described an account
@@ -1053,6 +1066,13 @@ fixture is a claim about a legal configuration, and this one asserted the illega
 
 *Amended 2026-10-22 (`pv-p3k`; panel r62, `docs/research/panels-2026-10/r62/`; owner decision 2026-10-22): applied the reviewed ordering-capability change.*
 
+**AMENDED 2026-12-18 (`ADR-0055`) — one catalogue across the tenant's provider accounts.** Under
+customer auth the response also carries `offers`. Include the full per-account offer list
+for each account in `providers`, using the per-account row shape (see `WIR-30`). Operator auth
+carries no `offers` member.
+
+`WIR-2` says "clients MUST ignore unknown response fields". See `API-69` for admission.
+
 **WIR-30** **AMENDED** `GET /v1/providers/{account}/offers` — customer prices only (`LDG-26`), an
 unassigned account `404`s (`WIR-36`), and **an account whose `STO-47` status is not `healthy` `404`s
 on this route too** — *added 2026-09-04, because the health filter went onto the collection route
@@ -1061,6 +1081,7 @@ list that `WIR-29`'s create refusal then rejects at purchase*:
 
 ```json
 {"offers": [{
+  "provider_account": "hetzner-robot-1",
   "id": "market:12345", "name": "Auction dedicated server", "kind": "bare_metal", "regions": ["fsn1"],
   "recurring_price": {"amount_sats": 90, "period": "hour"},
   "setup_fee_sats": 0,
@@ -1075,6 +1096,9 @@ list that `WIR-29`'s create refusal then rejects at purchase*:
   "guest_requirements": null
 }]}
 ```
+
+*Amended 2026-12-18 (`ADR-0055`): each row carries `provider_account`, the account of this
+route. See `WIR-29` for the collection.*
 
 **`install_strategies` is the offer's subset of `DOM-13`'s strategies, and it gates them.** The
 account's `capabilities` (`WIR-29`) say what the driver can do at all; eligibility for a

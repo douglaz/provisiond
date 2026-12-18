@@ -261,6 +261,7 @@ the five classes.** Steps 1–5 are common to every authenticated write:
     ordinary tail's absent-offer verdict. No provider call or admission write is made here.
     On admission, retain the named offer's kind as machine_kind in the create's
     request_summary offer snapshot in the same transaction as the operation and commitment.
+    *Amended 2026-12-18 (`ADR-0055`): see `API-69` for unnamed creates.*
 
 For the non-create tails, capability-check placement and precedence belong to DOM-10.
 
@@ -1133,6 +1134,71 @@ verb operator-only after `F28` found two of three entitlement mechanisms require
 the self-serve product had deleted, and on 2026-09-08 the verb went because no launch driver can
 price a machine it did not buy. When adopt returns it returns operator-only, with entitlement by
 assignment, and synchronous.*
+
+**API-69** **ADDED 2026-12-18 (`ADR-0055`) — an unnamed create resolves its provider account at
+admission.** Where `POST /v1/machines` omits `provider_account` (see `WIR-17`), the deployment MUST
+determine eligibility and resolve the account from the snapshot used for the purchase tail,
+inside the transaction at `API-7` step 5d (see `LDG-11` and `LDG-35`). Selection makes no provider
+call and no write.
+
+A provider account is eligible only where all four of these hold in that snapshot:
+
+1. the caller's tenant holds an assignment to it (`DOM-3`, `API-17b`, `API-57`, `STO-36`);
+2. its stored status is `healthy` (see `STO-47`, `WIR-29` and `SEC-46`);
+3. its stored listing has a `read_at` no older than the stated offer-listing age (`OVR-19`) and
+   holds an offer with the request's `offer` identifier that is sellable under `PRV-13b` and
+   `PRV-31`; and
+4. its descriptor declares both the ordering capability matching that offer's kind and
+   `list_offers` under `DOM-10`. See `DOM-16` for `allow_orders` and `OPS-43` step 4 for the
+   claim-time `list_offers` check.
+
+Compare the supplied `offer` string against each account's listing. Matching strings can
+identify different offers across driver kinds (see the Offer table in `01-domain-model.md`).
+Test the offer's sale terms. The requested region, image and provider options pass through for
+the chosen account independently of eligibility. See `PRV-47` for driver validation.
+
+After determining eligibility, compare only the eligible accounts' driver `kind` values (see
+`PRV-44` and `WIR-29`). If they span more than one driver kind, the deployment MUST refuse the
+create as `409` `conflict` with `details.reason: "ambiguous_offer_identifier"` and `retryable: false`.
+To disambiguate, the caller names a `provider_account` (see `WIR-17`).
+
+When the eligible accounts share one driver kind, the deployment MUST choose the one with the
+lowest required commitment in satoshis, priced as the `API-7` tail would price the request on
+that account, and among equal commitments the one whose identifier, the `provider_account`
+string (see `DOM-2`), is lowest by the bytes of its UTF-8 encoding. An eligible account whose
+commitment the snapshot cannot price for want of a rate orders after every account it can
+price. If all eligible accounts lack a rate, choose by the same identifier order and run the
+tail on that account. See `API-7` and `WIR-9a` for the tail refusal.
+
+The create then continues at step 5d exactly as a create naming the chosen provider account,
+and every refusal after selection is that account's own: the admission MUST NOT try a second
+account. The chosen account is recorded on the operation in the admitting transaction and is
+used as `provider_account` in the operation and machine views (see `WIR-10` and `WIR-11`). From
+that write on, every requirement that speaks of a create naming a provider account reads the
+chosen one for this create. See `API-63` and `OPS-43`.
+
+**No eligible provider account is a refusal that commits nothing.** The create MUST be refused
+`conflict` with `details.reason: "no_eligible_provider_account"` and `retryable: true`
+(see `WIR-9` and `WIR-9a`). The same request and key, sent again, is evaluated afresh.
+
+Both selection refusals occur before tail collection. They MUST omit `details.refusals` and
+identify no account or per-account reason. No commitment opens, no operation is enqueued, the
+tenant's balance and available balance are unchanged, no idempotency receipt is written (see
+`STO-35`), and no provider call is made.
+
+**A create that names its provider account never reaches the selector.**
+
+**One request, one commitment, one provider account.** Replay is resolved at step 5a, before
+selection or a second commitment. `API-11` says "Re-sending the same key with a byte-equivalent
+request MUST return the existing operation."
+Once admitted, the create is bound to its chosen account for the operation's life. No claim,
+restart, restore, reconciliation or resolution selects again or places the order on another
+account, whether the create is `queued`, `running`, accepted by the provider or in
+`needs_reconciliation` (see `OPS-12` and `ADR-0014`). See `OPS-11` and `LDG-32` for settlement
+after rejection. The caller may submit a fresh create (see `API-51`), with any selection based
+on its own admission snapshot.
+
+See `OVR-20` for the pilot gate.
 
 **API-64** **ADDED 2026-09-08 (`ADR-0017`) — a stalled episode is retried by an operator, and by
 nothing else.** `POST /v1/episodes/{id}/actions/retry` (`WIR-51`) is **operator-only** (`WIR-34`)
