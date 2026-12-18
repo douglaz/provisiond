@@ -1,45 +1,33 @@
 import Provisiond.Rate
-/-! The pay-first pilot's money bounds (`OVR-20`, `PRV-51`, `ADR-0052`, `ADR-0053`): what one
-invoice may cost under the opt-in caps, what stops an approved payment, which conversions need a
-venue, how a late payment is valued once its operation is gone, and which traffic terms a claim reads.
+/-! Pay-first pilot arithmetic and state transitions (`OVR-20`, `PRV-51`, `ADR-0052`, `ADR-0053`).
+The sections share `Guards`.
 
-Five small arithmetic and state models, one section each, sharing one `Guards` record.
+* Invoice ceiling (`PRV-51` step 3). The decoded amount is an input to `payable`.
+* Payer authorization (`OVR-20`, `PRV-51`). The events act on a list of authorizations.
+  `PRV-51` says the payer "pays only on an external authorization naming that operation and hash".
+* Unit identity and rate window (`LDG-4`, `LDG-40`, `LDG-58`). `customerRate` uses
+  `Provisiond.Rate.atPass`.
+* Late valuation (`LDG-39`, `STO-61`). `valuePayment` reads a retained `Record`.
+* Traffic terms (`PRV-13b`, `OPS-43`). The functions take provider-local day ordinals, as in
+  `Provisiond.Admission`, and the result of the live allowance gate as inputs.
 
-The invoice ceiling. `PRV-51` step 3 over exact naturals: native minor units, an accepted rational
-in satoshis per minor unit, and whole-satoshi caps. A zero denominator, numerator or cap yields a
-ceiling of zero. The payable decision also refuses missing inputs. Decoding the invoice, its currency,
-network, hash and expiry are outside the model; the decoded amount is an input.
+The declarations cover arithmetic and event sequences. Invoice decoding, provider behaviour, and
+serialization with the payer and rail sit outside those declarations.
 
-The stop. `OVR-20`'s payer authorizations as a list the operator's events act on. The payer is
-outside the deployment and reads no deployment setting: `PRV-51` says it "pays only on an external
-authorization naming that operation and hash", so what stops a payment is the authorization's
-state. Serialization of the payer's check with suspension, the rail and the provider are inputs
-the model does not carry.
-
-Unit identity and the rate window. `LDG-4`'s fixed BTC conversion against `LDG-58`'s window, whose
-estimator is `Provisiond.Rate.atPass`. A pass row carries the number of independent sources its
-observation is the median of; quorum, staleness and acceptance order stay in `Provisiond.Rate`.
-
-Late valuation. `LDG-39`'s native deficiency for a confirmed payment with no authorized customer
-debit, read from `STO-61`'s retained record. The ordinary customer debit, the opening rate and the
-routing fee are outside it.
-
-Traffic terms. `PRV-13b`'s sale test on the declared bound and dated evidence, and `OPS-43`'s
-re-test at claim. Days are natural-number ordinals supplied as provider-local, as in
-`Provisiond.Admission`. The live allowance gate is an input, and which of the descriptor or the
-offer declares the bound is outside the model.
-
-Nothing here proves an implementation, a provider's behaviour or a payer's. -/
+`AGENTS.md` says "A claim about what another requirement says carries that requirement's
+own words." -/
 
 namespace Provisiond.PayFirstPilot
 
-/-- One field per rule a dated text added or clarified. `roundOnce`, `claimRecheckedPrice` and
-`leastCap` are `PRV-51` step 3 (2026-12-17, `ADR-0053`); `disableSuspends` is `OVR-20`'s
-clarification of 2026-12-17 (`pv-siil`); `btcUnitIdentity` is `LDG-4`'s BTC unit conversion
-(2026-12-15); `pilotRateOutsideWindow` is `OVR-20`'s single-source basis (2026-12-17, `ADR-0053`);
-`capFallback` is `LDG-39`'s BTC-only fallback (2026-12-17); `inputsSurviveRetention` is `STO-61`'s
-survival clause (2026-12-17, `pv-rpv0`); `termsInForce` is `PRV-13b`'s dated throttle evidence
-(2026-12-17, `ADR-0053`). Each has a refused and an admitted witness in `Provisiond.Witnesses`. -/
+/-- See `Provisiond.Witnesses` for the guard witnesses.
+
+* `roundOnce`, `claimRecheckedPrice`, `leastCap` (`PRV-51` step 3, `ADR-0053`)
+* `disableSuspends` (`OVR-20`, `pv-siil`)
+* `btcUnitIdentity` (`LDG-4`)
+* `pilotRateOutsideWindow` (`OVR-20`, `ADR-0053`)
+* `capFallback` (`LDG-39`)
+* `inputsSurviveRetention` (`STO-61`, `pv-rpv0`)
+* `termsInForce` (`PRV-13b`, `ADR-0053`) -/
 structure Guards where
   roundOnce : Bool
   claimRecheckedPrice : Bool
@@ -124,9 +112,8 @@ structure Basis where
 @[req "PRV-51"]
 def Basis.positive (b : Basis) : Bool := 0 < b.sats && 0 < b.minor
 
-/-- The offer's currency against the Lightning invoice's. `btc` is `PRV-51`'s matching pair,
-priced in millisatoshis — `LDG-4` says "use millisatoshis as the recorded native minor unit" —
-and `fiat` its fiat price with a BTC Lightning invoice, under the accepted basis. -/
+/-- The offer's currency against the Lightning invoice's (`PRV-51`). `btc` prices in millisatoshis
+(`LDG-4` says "use millisatoshis as the recorded native minor unit"). `fiat` carries a `Basis`. -/
 inductive Pair
   | btc
   | fiat (basis : Basis)
@@ -137,16 +124,19 @@ def Pair.hasBasis : Pair → Bool
   | .btc => true
   | .fiat b => b.positive
 
-/-- One paid period and the setup fee, in exact provider-native minor units, "before margin,
-runway or wind-down". -/
+/-- `PRV-51` says "exact provider-native minor units for one paid period plus the setup fee,
+before margin, runway or wind-down". -/
 structure Price where
   period : Nat
   setup : Nat
   deriving DecidableEq, Repr
 
-/-- What `STO-61` retains with the request marker: the claim-rechecked amounts, the pair with its
-basis, and the operator cap in whole satoshis as configured at admission and at dispatch —
-`OVR-20`'s `max_invoice_sats` at those two instants. -/
+/-- `STO-61` says "With the request marker, retain the exact claim-rechecked minor amounts and
+currency for the paid period and setup fee, and the applicable admission and dispatch caps."
+`STO-61` says "For cross-currency conversion retain the accepted exact rational in satoshis per
+native minor unit".
+
+See `OVR-20` for `max_invoice_sats`. -/
 structure Terms where
   pair : Pair
   claim : Price
@@ -579,8 +569,8 @@ def needsExchangeRate (g : Guards) : Currency → Bool
   | .btc => !g.btcUnitIdentity
   | .eur => true
 
-/-- `LDG-40`'s create row with no rate available — "it is a purchase priced at an unknown rate" —
-for a currency that needs one. `windowRate` is what `Provisiond.Rate.rate` returns. -/
+/-- Create verdict for a currency and a supplied rate (`LDG-40`). `windowRate` is what
+`Provisiond.Rate.rate` returns. -/
 @[req "LDG-40"]
 def createHalts (g : Guards) (c : Currency) (windowRate : Option Nat) : Bool :=
   needsExchangeRate g c && windowRate.isNone
@@ -605,8 +595,8 @@ theorem btc_unit_conversion_is_exact (sats : Nat) :
   unfold ceilDiv exactMsat
   omega
 
-/-- One row offered to `LDG-58`'s window: a pass whose observation is the median of `sources`
-independent sources, or the pilot's one provider-observed exchange rate. -/
+/-- Input rows for `customerWindow`. A `pass` carries its source count and price
+(`LDG-58`). A `pilot` row carries its price (`OVR-20`). -/
 inductive RateRow
   | pass (sources price : Nat)
   | pilot (price : Nat)
@@ -616,12 +606,15 @@ def RateRow.price : RateRow → Nat
   | .pass _ price => price
   | .pilot price => price
 
-/-- `LDG-58`: "The rate MUST be the median of at least three independent sources." `OVR-20`: "A
-pilot observation never enters the customer rate window." Without `pilotRateOutsideWindow` the
-pilot's observation is taken as a pass would be. -/
+/-- `LDG-58` says "The rate MUST be the median of at least three independent sources."
+`LDG-58` says "The count MUST be odd, so the median is an observed price rather than an average
+of two."
+
+`OVR-20` says "A pilot observation never enters the customer rate window." Clearing
+`pilotRateOutsideWindow` lets pilot rows through. -/
 @[req "LDG-58"]
 def RateRow.entersWindow (g : Guards) : RateRow → Bool
-  | .pass sources _ => 3 ≤ sources
+  | .pass sources _ => 3 ≤ sources && sources % 2 == 1
   | .pilot _ => !g.pilotRateOutsideWindow
 
 @[req "LDG-58"]
@@ -654,8 +647,13 @@ theorem customer_rate_unmoved_by_a_pilot_observation (g : Guards)
 @[req "LDG-58"]
 theorem fewer_than_three_sources_never_enter (g : Guards) (sources price : Nat)
     (h : sources < 3) : (RateRow.pass sources price).entersWindow g = false := by
-  simp [RateRow.entersWindow]
-  omega
+  simp [RateRow.entersWindow, Nat.not_le_of_lt h]
+
+/-- A pass with an even source count is excluded from the customer window. -/
+@[req "LDG-58"]
+theorem even_source_count_never_enters (g : Guards) (sources price : Nat)
+    (h : sources % 2 = 0) : (RateRow.pass sources price).entersWindow g = false := by
+  simp [RateRow.entersWindow, h]
 
 /-- The pilot's provider-observed rate: a cents-to-satoshis rational and its observation time. -/
 structure ProviderRate where
@@ -697,27 +695,32 @@ theorem accepted_basis_is_positive_and_fresh (p : Pilot) (freshness now : Nat) (
 
 /-! ## Valuing a late payment (`LDG-39`, `STO-61`) -/
 
-/-- `STO-61`'s retained record for one pay-first invoice: the provider account, the invoice's
-payment hash, and the conversion and cap inputs. -/
+/-- Inputs to `valuePayment`. `STO-61` says "Retain the originating operation and provider account
+identifiers". `STO-61` says "Retain the decoded invoice amount, currency, network, payment hash and
+expiry".
+
+`STO-61` says "The invoice's decoded amount, currency and payment hash, any confirmed payment
+evidence, the offer's native currency, the retained conversion inputs (the accepted rational, its
+source, observation time, approval evidence and rounding rule), and the claim-rechecked period,
+setup and cap amounts MUST survive operation retention with it". -/
 structure Record where
   account : Nat
   hash : Nat
   terms : Option Terms
   deriving DecidableEq, Repr
 
-/-- Operation retention. `STO-61` says the conversion inputs and the claim-rechecked amounts
-"MUST survive operation retention with it"; without `inputsSurviveRetention` only the attribution
-is left. -/
+/-- Operation retention (`STO-61`). Clearing `inputsSurviveRetention` drops `terms` from the
+record. -/
 @[req "STO-61"]
 def afterRetention (g : Guards) (r : Record) : Record :=
   if g.inputsSurviveRetention then r else { r with terms := none }
 
-/-- The native cost of a confirmed payment. `LDG-39`: "For matching currencies, the confirmed
-invoice payment supplies the native amount." For a cross-currency payment the evidenced native
-charge is used where there is one; otherwise the paid millisatoshis are divided by the accepted
-rational with one "round up once to a native minor unit", and "For a payment within the invoice
-ceiling, cap this fallback at the claim-rechecked paid period plus setup fee." Without
-`capFallback` the rounded quotient stands. -/
+/-- `LDG-39` says "For matching currencies, the confirmed invoice payment supplies the native
+amount." `LDG-39` says "For a cross-currency payment, use the evidenced native charge where
+available." The BTC-only branch uses the retained basis and rounds up with `ceilDiv`.
+
+`LDG-39` says "For a payment within the invoice ceiling, cap this fallback at the claim-rechecked
+paid period plus setup fee." Clearing `capFallback` leaves the rounded quotient. -/
 @[req "LDG-39"]
 def nativeCost (g : Guards) (t : Terms) (nativeCharge : Option Nat) (paidMsat : Nat) : Option Nat :=
   match t.pair, nativeCharge with
@@ -800,10 +803,8 @@ inductive Resolution
   | observed | absent | abandoned
   deriving DecidableEq, Repr
 
-/-- `LDG-39`'s pay-first settlement debits "against the original commitment": only an observed
-resolution with that commitment still open. Every other confirmed payment is the operator's:
-"those costs authorize neither a debit from available balance nor a debit from a later
-commitment". -/
+/-- `LDG-39` says "Debit against the original commitment." This predicate accepts an observed
+resolution with its commitment still open. -/
 @[req "LDG-39"]
 def customerDebitAuthorized (resolution : Resolution) (commitmentOpen : Bool) : Bool :=
   match resolution with
@@ -845,14 +846,16 @@ def components (account hash setupPortion total : Nat) : List Deficiency :=
   [⟨.unrecoverableSetupFee, account, hash, min setupPortion total⟩,
    ⟨.unrecoverableFirstUnit, account, hash, total - setupPortion⟩]
 
-/-- Record the deficiency for a confirmed payment with no authorized customer debit. Where the
-payment cannot be valued, nothing is recorded yet. -/
+/-- Record a valued deficiency once per invoice and provider account. Subsequent evidence leaves
+the recorded split intact. -/
 @[req "LDG-39"]
 def recordDeficiency (g : Guards) (ds : List Deficiency) (r : Record) (nativeCharge : Option Nat)
     (setupPortion paidMsat : Nat) : List Deficiency :=
-  match valuePayment g r nativeCharge paidMsat with
-  | none => ds
-  | some total => (components r.account r.hash setupPortion total).foldl post ds
+  if ds.any (fun d => d.account == r.account && d.hash == r.hash) then ds
+  else
+    match valuePayment g r nativeCharge paidMsat with
+    | none => ds
+    | some total => (components r.account r.hash setupPortion total).foldl post ds
 
 /-- The two components are the whole valued cost, neither more nor less. -/
 @[req "LDG-39"]
@@ -861,30 +864,66 @@ theorem components_total_the_valued_cost (account hash setupPortion total : Nat)
   simp [components]
   omega
 
-def covered (ds : List Deficiency) (d : Deficiency) : Prop :=
-  d.nativeMinor = 0 ∨ ds.any (·.sameKey d) = true
+private theorem component_absent_of_invoice_absent (ds : List Deficiency) (d : Deficiency)
+    (h : ds.any (fun e => e.account == d.account && e.hash == d.hash) = false) :
+    ds.any (·.sameKey d) = false := by
+  apply List.any_eq_false.mpr
+  intro e he
+  have hkey := Bool.eq_false_iff.mpr (List.any_eq_false.mp h e he)
+  simp [Deficiency.sameKey, Bool.and_assoc, hkey]
 
-theorem post_of_covered (ds : List Deficiency) (d : Deficiency) (h : covered ds d) :
-    post ds d = ds := by
-  unfold post
-  exact if_pos h
+private theorem post_fresh_component (ds : List Deficiency) (d : Deficiency)
+    (h : ds.any (·.sameKey d) = false) :
+    post ds d = ds ++ [d].filter (fun e => e.nativeMinor != 0) := by
+  by_cases hz : d.nativeMinor = 0 <;> simp [post, h, hz]
 
-theorem covered_after_post (ds : List Deficiency) (d : Deficiency) : covered (post ds d) d := by
-  unfold post
-  split
-  · assumption
-  · right
-    simp [Deficiency.sameKey]
+/-- The first valued recording for an invoice and provider account posts exactly the native total. -/
+@[req "LDG-39"]
+theorem recording_totals_the_valued_cost (g : Guards) (ds : List Deficiency) (r : Record)
+    (nativeCharge : Option Nat) (setupPortion paidMsat total : Nat)
+    (hfresh : ds.any (fun d => d.account == r.account && d.hash == r.hash) = false)
+    (hv : valuePayment g r nativeCharge paidMsat = some total) :
+    (((recordDeficiency g ds r nativeCharge setupPortion paidMsat).filter
+      (fun d => d.account == r.account && d.hash == r.hash)).map (·.nativeMinor)).sum =
+      total := by
+  let fee : Deficiency := ⟨.unrecoverableSetupFee, r.account, r.hash, min setupPortion total⟩
+  let unit : Deficiency := ⟨.unrecoverableFirstUnit, r.account, r.hash, total - setupPortion⟩
+  have hfee := post_fresh_component ds fee (component_absent_of_invoice_absent ds fee hfresh)
+  have hunit : (post ds fee).any (·.sameKey unit) = false := by
+    have h := component_absent_of_invoice_absent ds unit hfresh
+    rw [hfee, List.any_append, h]
+    by_cases hz : fee.nativeMinor = 0 <;> simp [hz, Deficiency.sameKey, fee, unit]
+  have hempty := List.filter_eq_nil_iff.mpr (List.any_eq_false.mp hfresh)
+  simp only [recordDeficiency, hfresh, Bool.false_eq_true, if_false, hv, components,
+    List.foldl_cons, List.foldl_nil]
+  change (((post (post ds fee) unit).filter _).map (·.nativeMinor)).sum = total
+  rw [post_fresh_component _ _ hunit, hfee]
+  by_cases hf : min setupPortion total = 0 <;> by_cases hu : total - setupPortion = 0 <;>
+    simp [List.filter_append, hempty, hf, hu, fee, unit] <;> omega
 
-theorem covered_mono (ds : List Deficiency) (d e : Deficiency) (h : covered ds d) :
-    covered (post ds e) d := by
-  unfold post
-  split
-  · exact h
-  · rcases h with h | h
-    · exact Or.inl h
-    · right
-      rw [List.any_append, h, Bool.true_or]
+/-- Once a positive valuation has been recorded, replay leaves the ledger intact for any setup
+portion and payment evidence. -/
+@[req "LDG-39"]
+theorem replay_preserves_recording (g : Guards) (ds : List Deficiency) (r : Record)
+    (nativeCharge replayCharge : Option Nat) (setupPortion replaySetupPortion paidMsat
+      replayPaidMsat total : Nat) (hv : valuePayment g r nativeCharge paidMsat = some total)
+    (hpos : 0 < total) :
+    recordDeficiency g (recordDeficiency g ds r nativeCharge setupPortion paidMsat) r replayCharge
+      replaySetupPortion replayPaidMsat = recordDeficiency g ds r nativeCharge setupPortion paidMsat := by
+  by_cases hrecorded : ds.any (fun d => d.account == r.account && d.hash == r.hash) = true
+  · simp [recordDeficiency, hrecorded]
+  · have hsum := recording_totals_the_valued_cost g ds r nativeCharge setupPortion paidMsat total
+      (Bool.eq_false_iff.mpr hrecorded) hv
+    have hposted : (recordDeficiency g ds r nativeCharge setupPortion paidMsat).any
+        (fun d => d.account == r.account && d.hash == r.hash) = true := by
+      cases h : (recordDeficiency g ds r nativeCharge setupPortion paidMsat).any
+          (fun d => d.account == r.account && d.hash == r.hash)
+      · have hempty := List.filter_eq_nil_iff.mpr (List.any_eq_false.mp h)
+        simp [hempty] at hsum
+        omega
+      · rfl
+    generalize recordDeficiency g ds r nativeCharge setupPortion paidMsat = posted at hposted ⊢
+    simp [recordDeficiency, hposted]
 
 /-- Recording the same payment again — a replay, or evidence that arrives a second time — changes
 nothing. -/
@@ -893,16 +932,13 @@ theorem recording_is_idempotent (g : Guards) (ds : List Deficiency) (r : Record)
     (nativeCharge : Option Nat) (setupPortion paidMsat : Nat) :
     recordDeficiency g (recordDeficiency g ds r nativeCharge setupPortion paidMsat) r nativeCharge
       setupPortion paidMsat = recordDeficiency g ds r nativeCharge setupPortion paidMsat := by
-  unfold recordDeficiency
-  cases valuePayment g r nativeCharge paidMsat with
-  | none => rfl
+  cases hv : valuePayment g r nativeCharge paidMsat with
+  | none => simp [recordDeficiency, hv]
   | some total =>
-    simp only [components, List.foldl_cons, List.foldl_nil]
-    generalize Deficiency.mk .unrecoverableSetupFee r.account r.hash (min setupPortion total) = fee
-    generalize Deficiency.mk .unrecoverableFirstUnit r.account r.hash (total - setupPortion) = unit
-    rw [post_of_covered (post (post ds fee) unit) fee
-        (covered_mono _ _ _ (covered_after_post ds fee)),
-      post_of_covered (post (post ds fee) unit) unit (covered_after_post _ unit)]
+    rcases Nat.eq_zero_or_pos total with rfl | hpos
+    · simp [recordDeficiency, hv, components, post]
+    · exact replay_preserves_recording g ds r nativeCharge nativeCharge setupPortion setupPortion
+        paidMsat paidMsat total hv hpos
 
 /-- No two records share a cause, provider account and invoice hash, whatever is posted. -/
 @[req "LDG-39"]
@@ -926,7 +962,7 @@ theorem one_record_per_cause_account_and_hash (ds : List Deficiency) (d : Defici
 
 /-! ## Traffic terms at sale and at claim (`PRV-13b`, `PRV-44`, `OPS-43`) -/
 
-/-- `PRV-44`'s `traffic_bound`, with the explicit null as `undeclared`. -/
+/-- Traffic bound cases (`PRV-13b`, `PRV-44`). -/
 inductive TrafficBound
   | undeclared
   | unlimited
@@ -966,10 +1002,10 @@ def throttleEvidenced (g : Guards) (offer today gb : Nat) (evidence : List Evide
         evidence.all fun f =>
           !f.applies offer today || f.observedOn < e.observedOn || f.supports gb)
 
-/-- `PRV-13b` on the traffic dimension. "An offer with no declared traffic bound MUST NOT be
-sold." An unlimited offer is sellable; an allowance only past the live gate, an input here; a
-throttle only at a positive threshold with matching evidence — "Without matching evidence, treat
-the bound as undeclared". -/
+/-- `PRV-13b` says "An offer with no declared traffic bound MUST NOT be sold."
+`PRV-13b` says "An offer with `traffic_bound: unlimited` is sellable on this dimension."
+The allowance branch reads `liveGate`. The throttle branch checks the threshold and
+`throttleEvidenced`. -/
 @[req "PRV-13b"]
 def trafficSellable (g : Guards) (offer today : Nat) (evidence : List Evidence) (liveGate : Bool) :
     TrafficBound → Bool
@@ -987,9 +1023,9 @@ def Request.mutates : Request → Bool
   | .listOffers => false
   | .keyUpload | .order => true
 
-/-- `OPS-43`'s sale re-test at claim, on the bound the claim's own read declares: "before any
-provider mutation, the worker MUST re-test the create's named offer for sale". A refusal leaves
-the List offers read as the only request. -/
+/-- `OPS-43` says "before any provider mutation, the worker MUST re-test the create's named offer
+for sale". `claim` passes `atClaim` to `trafficSellable`. A refusal leaves the List offers read
+as the only request. -/
 @[req "OPS-43"]
 def claim (g : Guards) (offer today : Nat) (evidence : List Evidence) (liveGate : Bool)
     (atClaim : TrafficBound) : List Request :=
@@ -1059,11 +1095,10 @@ theorem refused_claim_mutates_nothing (g : Guards) (offer today : Nat) (evidence
     (claim g offer today evidence liveGate atClaim).any Request.mutates = false := by
   simp [claim, h, Request.mutates]
 
-/-- An offer admitted on a throttle bound whose declared bound differs at claim is refused before
-any mutation, under the evidence that admitted it and with no live allowance gate passed — unless
-the bound it now declares is `unlimited`, which `PRV-13b` sells on this dimension without
-evidence. The re-test reads the bound declared at claim; this set holds no comparison with the
-bound disclosed at acceptance (`pv-eijz`). -/
+/-- With the same evidence and a false live allowance gate, a changed bound other than
+`unlimited` leaves an offer admitted on a throttle bound with no mutating request at claim
+(`OPS-43`, `pv-eijz`). `PRV-13b` says "An offer with `traffic_bound: unlimited` is sellable on
+this dimension." -/
 @[req "OPS-43"]
 theorem changed_bound_at_claim_is_refused (g : Guards) (hg : g.termsInForce = true)
     (offer today gb : Nat) (evidence : List Evidence) (atClaim : TrafficBound)

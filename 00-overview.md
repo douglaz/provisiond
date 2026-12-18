@@ -697,8 +697,8 @@ Exchange-rate parameters apply where a billing currency needs an exchange rate. 
 | Recovery directory | `RSC-20` | absolute path | yes |
 | Recovery-key inventory procedure | `RSC-21` | human | no |
 | Pilot spending cap, in the pilot account's billing currency, only while `OVR-20`'s pilot runs | `OVR-20` | human | no |
-| `internal_pilot`, per provider account, only for `OVR-20`'s opt-in hosted offer | `OVR-20` | boolean; false unless the operator opts in | yes |
-| `max_invoice_sats`, per provider account with `internal_pilot` enabled | `OVR-20` | positive whole satoshis, per invoice | yes |
+| `internal_pilot`, per provider account, only for `OVR-20`'s opt-in hosted offer | `OVR-20` | boolean; false unless the operator opts in | yes, when supplied (omitted means false) |
+| `max_invoice_sats`, per provider account with `internal_pilot` enabled | `OVR-20` | positive whole satoshis, per invoice | yes, when `internal_pilot` is enabled (omitted otherwise) |
 
 **The deployment MUST state and enforce a finite, positive provider-call deadline**, measured
 from dispatch for each provider call, including a call that never replies. The deployment MUST
