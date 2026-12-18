@@ -188,6 +188,8 @@ def payable (g : Guards) (admission : Price) (t : Terms) (decodedMsat : Option N
   | none => false
   | some a => a ≤ payableLimitMsat g admission t
 
+/-- No cap raises the ceiling above the price. -/
+@[req "PRV-51"]
 theorem invoiceCeiling_le_price (g : Guards) (t : Terms) :
     invoiceCeilingMsat g t ≤ priceCeilingMsat g t.pair t.claim := by
   simp only [invoiceCeilingMsat]
@@ -195,6 +197,8 @@ theorem invoiceCeiling_le_price (g : Guards) (t : Terms) :
   · exact Nat.min_le_left _ _
   · exact Nat.le_refl _
 
+/-- A lower total price never has a higher price ceiling. -/
+@[req "PRV-51"]
 theorem priceCeiling_mono (g : Guards) (hr : g.roundOnce = true) (pair : Pair) (p q : Price)
     (h : p.period + p.setup ≤ q.period + q.setup) :
     priceCeilingMsat g pair p ≤ priceCeilingMsat g pair q := by
@@ -341,14 +345,18 @@ structure Pilot where
   authorizations : List Authorization
   deriving DecidableEq, Repr
 
+/-- The pilot is admitted while the opt-in is enabled and every admission condition holds. -/
+@[req "OVR-20"]
 def Pilot.admitted (p : Pilot) : Bool := p.internalPilot && p.conditionsHold
 
 /-- The authorizations the payer may still submit under. -/
+@[req "PRV-51"]
 def Pilot.dispatchable (p : Pilot) : List Authorization :=
   p.authorizations.filter (·.state == .approved)
 
 /-- Suspension reaches the unsubmitted authorization and nothing else: `OVR-20` says "Retain
 in-flight and uncertain payments until reconciled." -/
+@[req "OVR-20"]
 def suspend (a : Authorization) : Authorization :=
   if a.state = .approved then { a with state := .suspended } else a
 
@@ -448,6 +456,8 @@ theorem suspended_stays_suspended (g : Guards) (p : Pilot) (e : Event) (a : Auth
   | submit o h =>
     exact List.mem_map.mpr ⟨a, ha, by simp [hs]⟩
 
+/-- One event keeps the stop: if nothing was dispatchable while not admitted, nothing is after. -/
+@[req "OVR-20"]
 theorem step_keeps_the_stop (g : Guards) (hg : g.disableSuspends = true) (p : Pilot) (e : Event)
     (h : p.admitted = false → p.dispatchable = []) :
     (step g p e).admitted = false → (step g p e).dispatchable = [] := by
@@ -747,6 +757,7 @@ structure Deficiency where
   deriving DecidableEq, Repr
 
 /-- `LDG-39`: "Record each component once per provider account and invoice hash". -/
+@[req "LDG-39"]
 def Deficiency.sameKey (d e : Deficiency) : Bool :=
   d.cause == e.cause && d.account == e.account && d.hash == e.hash
 
@@ -862,11 +873,13 @@ structure Evidence where
 
 /-- A record for this offer dated no later than today. `OPS-43` says "Date bounds MUST resolve
 against provider-local today at the time of the check." -/
+@[req "OPS-43"]
 def Evidence.applies (e : Evidence) (offer today : Nat) : Bool :=
   e.offer == offer && e.observedOn ≤ today
 
 /-- The record shows the terms "throttle bandwidth above the stated threshold without billed
 overage or post-pay traffic charges". -/
+@[req "PRV-13b"]
 def Evidence.supports (e : Evidence) (gb : Nat) : Bool :=
   e.thresholdGb == gb && !e.billedOverage
 
