@@ -69,8 +69,9 @@ invoices is then bounded in total and unbounded in how soon it reaches that tota
 - After a restart with `allow_orders` false, the invoices that can still become payable belong
   to creates claimed before it, one invoice each, each within the cap its create was admitted
   under.
-- `tools/formal/` gains `Provisiond.SpendCap` for the ceilings and `Provisiond.PilotStop` for
-  the stop lever and the loss of the opt-in. Each guard has a refused and an admitted
+- `tools/formal/` gains `Provisiond.SpendCap` for the ceilings, `Provisiond.PilotStop` for
+  the stop lever and the loss of the opt-in, and `Provisiond.PayFirst` for the pay-first
+  create's steps from its claim to its resolution. Each guard has a refused and an admitted
   witness and a row in `.github/workflows/ci.yml`. A theorem is not conformance
   (`ADR-0025`), and the checklist items stay open until a running implementation demonstrates
   them.
