@@ -509,7 +509,11 @@ routing fee. Demonstrate these safeguards before the first deployment call.
   Use that accepted rate for the create's claim re-check, including across restart.
   See `PRV-51` for the invoice ceiling and `LDG-39` for settlement and deficiency accounting.
   Missing approved evidence or loss of the profile bars an EUR pilot order or new
-  payer approval. A pilot observation never enters the customer rate window. For customer
+  payer approval. Disabling `internal_pilot` suspends as loss of admission does (clarified
+  2026-12-17, `pv-siil`). The operator MUST immediately suspend every already-approved,
+  unsubmitted payer authorization. A payment not yet submitted MUST NOT be submitted while
+  `internal_pilot` is off. The loss-of-admission rule above governs in-flight payments and
+  fresh approval. A pilot observation never enters the customer rate window. For customer
   EUR sales, `LDG-58` says "The rate MUST be the median of at least three independent sources."
   It also says "Each accepting pass MUST stamp its computed window rate (or null for a thin
   window) on its `STO-49` row."
