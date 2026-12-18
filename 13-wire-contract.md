@@ -138,7 +138,7 @@ agent to parse English. Minimum keys:
 | `halted` | `retry_after_ms`, `gate` (`"solvency"` \| `"rate_unavailable"`) |
 | `overloaded` | `retry_after_ms` (`STO-55`; added 2026-09-12) |
 | `gone` | `retained_until` — and the safe reaction is to read machines and balance, never re-issue (`DOM-21`) |
-| `conflict` | `reason` (`"idempotency_mismatch"` \| `"state"` \| `"credential_already_replaced"` (`API-56`) \| `"suspension_in_flight"` (`WIR-41`) \| `"tenant_suspended"` (`API-58`) \| `"case_closed"` (`WIR-43`) \| `"signup_window_closed"` (`API-34`) \| `"deposit_already_attributed"` (`WIR-42`) \| `"cancellation_committed"` (`OPS-42`) \| `"price_moved"` (`OPS-43`; with `shortfall_native` and `currency`) \| `"account_terminated"` (`API-63`) \| `"incomplete_record"` (`OPS-23`) \| `"cut_off"` (`OPS-21`)) |
+| `conflict` | `reason` (`"idempotency_mismatch"` \| `"state"` \| `"credential_already_replaced"` (`API-56`) \| `"suspension_in_flight"` (`WIR-41`) \| `"tenant_suspended"` (`API-58`) \| `"case_closed"` (`WIR-43`) \| `"signup_window_closed"` (`API-34`) \| `"deposit_already_attributed"` (`WIR-42`) \| `"cancellation_committed"` (`OPS-42`) \| `"price_moved"` (`OPS-43`; with `shortfall_native` and `currency`) \| `"account_terminated"` (`API-63`) \| `"incomplete_record"` (`OPS-23`) \| `"cut_off"` (`OPS-21`) \| `"no_eligible_provider_account"` (`API-69`)) |
 | `unsupported` | `provider_account`, `capability` (`DOM-10`) |
 | `authentication` | `reason` (`"token"` \| `"unknown_principal"`) |
 | `integrity` | `expected`, `observed` where disclosable (`SEC-16`) |
@@ -164,6 +164,9 @@ invalid_request category; they do not select between error kinds.
 `incomplete_record` conflict reason for missing api-filled admission fields.*
 
 *Amended 2026-10-18 (`pv-tst`, `pv-f7a`; panels r58 and r58b, `docs/research/panels-2026-10/r58/` and `docs/research/panels-2026-10/r58/r58b/`; `ADR-0044`): added the cut-off conflict reason.*
+
+*Amended 2026-12-18 (`ADR-0055`): added the `no_eligible_provider_account` conflict reason.
+`API-69` owns when it is returned and its `retryable` value.*
 
 **On create and extend-runway tail refusals** (*amended 2026-10-04, `ADR-0030`*), `details.refusals` is the ordered list of
 `WIR-9` inner objects and `details.not_checked` is a list of `{check, because}` objects; `API-7`
@@ -693,6 +696,33 @@ fails `invalid_request` (not `insufficient_balance`) **before** any commitment o
 can bound a purchase priced at an attacker-influenceable rate (`LDG-41`). `WIR-9a` owns its
 cap details; `API-7` owns tail combination and ordering.
 
+**`provider_account` is optional** (*amended 2026-12-18, `ADR-0055`*). A body that carries the
+member names the provider account, as before. A body that omits it is placed under `API-69`, and the
+operation view answering the `202` carries the account chosen (`WIR-10`). Where present the
+member MUST be a string: `null` is `invalid_request` naming `/provider_account` (`WIR-9a`), not
+an omission. The member is part of the body `WIR-3` fingerprints, so one key sent with the
+member and again without it is two different requests (`API-11`). An offer identifier is
+scoped to its driver (`01-domain-model.md`'s offer entity), and a body that omits the account
+asks for that identifier on whichever assigned account lists it; a caller that means one row
+of `WIR-29`'s catalogue names that row's `provider_account`. The create above with no account
+named:
+
+```json
+{
+  "offer": "market:12345",
+  "region": "fsn1",
+  "hostname": "worker-2",
+  "image": null,
+  "ssh_public_keys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexamplekeyxxxxxxxxxxxxxxxxxxxxxxxx"],
+  "user_data": null,
+  "labels": {"team": "batch"},
+  "runway_seconds": 2592000,
+  "max_commitment_sats": 90000,
+  "acknowledge_purchase": true,
+  "provider_options": {}
+}
+```
+
 *`WIR-18` — `POST /v1/machines/adopt` — is withdrawn with adopt (`ADR-0020`). It returns as a
 synchronous operator route in `API-48`'s list, answering with the machine view.*
 
@@ -1053,6 +1083,50 @@ fixture is a claim about a legal configuration, and this one asserted the illega
 
 *Amended 2026-10-22 (`pv-p3k`; panel r62, `docs/research/panels-2026-10/r62/`; owner decision 2026-10-22): applied the reviewed ordering-capability change.*
 
+**AMENDED 2026-12-18 (`ADR-0055`) — one catalogue across the tenant's provider accounts.** Under
+customer auth the response also carries `offers`: for each account `providers` lists, every row
+`WIR-30` returns for that account, in `WIR-30`'s row shape, with `provider_account` naming the
+account. An account `providers` omits contributes no row. `providers` and its fields are
+unchanged, and a client that does not know `offers` ignores it (`WIR-2`). Operator auth
+carries no `offers` member. A row is a quote, as on `WIR-30`, and no promise of placement:
+`API-69` owns which account a create that names none lands on, and it reads the accounts at
+admission. A tenant assigned two accounts that list one auction server reads:
+
+```json
+{"providers": [
+  {"account": "hetzner-robot-1", "kind": "hetzner_robot",
+   "capabilities": ["provision_bare_metal", "delete_machine", "power_control", "rescue_ssh", "install_rootfs_via_rescue", "install_raw_disk_via_rescue", "list_offers"]},
+  {"account": "hetzner-robot-2", "kind": "hetzner_robot",
+   "capabilities": ["provision_bare_metal", "delete_machine", "power_control", "rescue_ssh", "install_rootfs_via_rescue", "install_raw_disk_via_rescue", "list_offers"]}],
+ "offers": [
+  {"provider_account": "hetzner-robot-1",
+   "id": "market:12345", "name": "Auction dedicated server", "kind": "bare_metal", "regions": ["fsn1"],
+   "recurring_price": {"amount_sats": 90, "period": "hour"},
+   "setup_fee_sats": 0,
+   "first_unit_sats": 90,
+   "billing_unit_seconds": 3600,
+   "min_runway_seconds": 3600,
+   "quoted_at": "2026-08-12T13:59:00Z", "binding": false,
+   "max_rate_outage_seconds": 21600,
+   "traffic_bound": "unlimited",
+   "install_strategies": ["rootfs_via_rescue", "raw_disk"],
+   "max_image_bytes": 107374182400,
+   "guest_requirements": null},
+  {"provider_account": "hetzner-robot-2",
+   "id": "market:12345", "name": "Auction dedicated server", "kind": "bare_metal", "regions": ["fsn1"],
+   "recurring_price": {"amount_sats": 92, "period": "hour"},
+   "setup_fee_sats": 0,
+   "first_unit_sats": 92,
+   "billing_unit_seconds": 3600,
+   "min_runway_seconds": 3600,
+   "quoted_at": "2026-08-12T13:58:30Z", "binding": false,
+   "max_rate_outage_seconds": 21600,
+   "traffic_bound": "unlimited",
+   "install_strategies": ["rootfs_via_rescue", "raw_disk"],
+   "max_image_bytes": 107374182400,
+   "guest_requirements": null}]}
+```
+
 **WIR-30** **AMENDED** `GET /v1/providers/{account}/offers` — customer prices only (`LDG-26`), an
 unassigned account `404`s (`WIR-36`), and **an account whose `STO-47` status is not `healthy` `404`s
 on this route too** — *added 2026-09-04, because the health filter went onto the collection route
@@ -1061,6 +1135,7 @@ list that `WIR-29`'s create refusal then rejects at purchase*:
 
 ```json
 {"offers": [{
+  "provider_account": "hetzner-robot-1",
   "id": "market:12345", "name": "Auction dedicated server", "kind": "bare_metal", "regions": ["fsn1"],
   "recurring_price": {"amount_sats": 90, "period": "hour"},
   "setup_fee_sats": 0,
@@ -1075,6 +1150,9 @@ list that `WIR-29`'s create refusal then rejects at purchase*:
   "guest_requirements": null
 }]}
 ```
+
+*Amended 2026-12-18 (`ADR-0055`): each row carries `provider_account`, the account of this
+route, so a row reads the same here and in `WIR-29`'s `offers`.*
 
 **`install_strategies` is the offer's subset of `DOM-13`'s strategies, and it gates them.** The
 account's `capabilities` (`WIR-29`) say what the driver can do at all; eligibility for a

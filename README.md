@@ -123,6 +123,7 @@ that followed from them.** They live in `docs/adr/`, and each records what was r
 | `0052` | Proposed wallet option and small-cap amendment for a constrained hosted LNVPS pilot. See `OVR-20` and the [hosted evidence and assumptions](08-provider-notes.md#hosted-lnvps-pilot) |
 | `0053` | Approved conversion for pay-first BTC invoices, an evidence-gated throttle bound and an opt-in small-cap hosted LNVPS EUR rate. See [ADR-0053](docs/adr/0053-hosted-lnvps-eur-custom-offers-and-throttled-traffic.md) |
 | `0054` | UTC day and month ceiling specification amendment accepted 2026-12-18. `OVR-21` owns the rule. Both ceiling values and any pilot go-ahead remain separate pending owner decisions |
+| `0055` | A create may leave the provider account unnamed, and the choice among the caller's assigned accounts is made once, at admission. No failover inside an operation; `0014` is unchanged. `API-69` owns the rule |
 
 **Read `ADR-0002` through `ADR-0004` before `12-billing-and-ledger.md`**, and read `ADR-0003`'s
 dissent before treating satoshi denomination as settled. The credential question is settled:
