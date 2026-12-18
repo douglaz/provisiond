@@ -5097,3 +5097,33 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       authorize a customer EUR sale. Then demonstrate the customer path with independent
       sources and the retained window verdict. (`OVR-20`, `PRV-51`, `STO-61`, `LDG-39`,
       `LDG-58`)
+
+## Pilot invoice ceilings (`ADR-0054`, added 2026-12-18)
+
+- [ ] **CNF-381** — **The opt-in's payable invoices stop at the UTC day ceiling.** Only for a
+      deployment with `internal_pilot` enabled for a provider account. Refuse startup while
+      either ceiling is missing, zero, negative or fractional, and start a deployment without
+      the opt-in that states neither. Use the 10,643,000 msat invoice and 12,000-sat cap of
+      `CNF-379` with a day ceiling of 21,285 sats. Assert the first invoice is recorded
+      payable and a second one decided in the same UTC day is recorded refused, with no
+      payable handoff and no second invoice request. Raise the ceiling to 21,286 sats in a
+      separate run and assert both are payable. Decide the second invoice at `00:00:00Z` of
+      the next day instead and assert it is payable and counted in the new day. Assert a
+      second opted-in provider account keeps its own count. After the first decision, in
+      separate runs, let its invoice expire unpaid, refund its payment, return provider credit
+      on delete, post the customer debit, resolve the create `absent` and run operation
+      retention. Assert the second invoice is still refused in each. Restart the engine
+      between the two decisions and assert the same refusal. Race two decisions for one
+      provider account and assert exactly one is payable. (`OVR-21`, `OVR-19`, `PRV-51`,
+      `STO-61`)
+- [ ] **CNF-382** — **The month ceiling holds across days, restarts and a promotion.** Only for
+      a deployment with `internal_pilot` enabled for a provider account. With a day ceiling of
+      12,000 sats and a month ceiling of 31,928 sats, decide one 10,643,000 msat invoice on
+      each of three UTC days of one month. Assert the first two are recorded payable and the
+      third refused although its day has room, and that an invoice decided at `00:00:00Z` on
+      the first day of the next month is payable. Promote the standby with every acknowledged commit preserved. Assert
+      the promotion enters the recovery incident, the counted spend equals what the old
+      primary counted, and every invoice decided while the incident's record is open is
+      recorded refused. Separately, disable `internal_pilot` after a create is claimed and
+      assert its invoice is recorded refused and no payer authorization is submitted.
+      (`OVR-21`, `OVR-20`, `STO-54`, `STO-56`, `LDG-68`)

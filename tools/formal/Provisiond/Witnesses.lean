@@ -17,6 +17,8 @@ import Provisiond.Admission
 import Provisiond.AccountStatus
 import Provisiond.ProviderTraffic
 import Provisiond.PayFirstPilot
+import Provisiond.PilotStop
+import Provisiond.SpendCap
 /-! Historical defects as executable witnesses. Each one looked correct, was nearly built or was
 built, and broke; each is retained here so the trap cannot be re-laid without a red build.
 
@@ -4986,5 +4988,160 @@ theorem changed_threshold_is_refused_at_claim :
       (.throttledNoOverageGb 300) = [.listOffers] := by decide
 
 end PayFirstPilot
+
+section PilotStop
+
+/-! ## The pilot's stop lever and the loss of its opt-in -/
+
+/-- Every `Provisiond.PayFirstPilot` guard on, written out: no `ci.yml` row for that module
+reaches a witness of this section. -/
+def pilotGuardsOn : PayFirstPilot.Guards := ⟨true, true, true, true, true, true, true, true, true⟩
+
+/-- One provider account with ordering allowed, the opt-in on and a 12,000-satoshi
+`max_invoice_sats`, after the given events. What its payable invoices come to. -/
+def pilotStopPayable (g : PilotStop.Guards) (events : List PilotStop.Event) : Nat :=
+  PilotStop.payableMsat (PilotStop.run g pilotGuardsOn ⟨true, true, 12000, []⟩ events).creates
+
+/-- A create admitted at the rehearsal's price, the restart with `allow_orders` false, then its
+claim and its 10,643-satoshi invoice. -/
+def queuedCreateAfterStop (g : PilotStop.Guards) : Nat :=
+  pilotStopPayable { g with refuseWhileOptInOff := true }
+    [.admit ⟨450, 0⟩ pilotTerms, .stop, .claim 0, .decide 0 10643000]
+
+/-- `OVR-20`: "a create still queued and unclaimed is refused at its claim". Nothing becomes
+payable for it. -/
+@[req "OPS-43"]
+theorem queued_create_buys_nothing_after_stop :
+    queuedCreateAfterStop PilotStop.current = 0 := by decide
+/-- Gated at admission alone, the create queued before the stop is claimed and its invoice is
+payable. -/
+@[req "OPS-43"]
+theorem ungated_claim_orders_after_stop :
+    queuedCreateAfterStop { PilotStop.current with claimGatesOnDescriptor := false } =
+      10643000 := by decide
+
+/-- `OVR-20`: "A create already claimed is not stopped by either step and can still send its
+order, before or after the restart". Claimed before the stop, the same create's invoice is
+payable after it: the residue the stop leaves, and one admission cap bounds it. -/
+@[req "OVR-20"]
+theorem claimed_create_orders_after_stop :
+    pilotStopPayable ⟨true, true⟩
+      [.admit ⟨450, 0⟩ pilotTerms, .claim 0, .stop, .decide 0 10643000] = 10643000 ∧
+    pilotStopPayable ⟨true, true⟩
+      [.admit ⟨450, 0⟩ pilotTerms, .claim 0, .stop, .decide 0 10643000,
+       .admit ⟨450, 0⟩ pilotTerms, .claim 1, .decide 1 10643000] = 10643000 := by decide
+
+/-- A create claimed while the opt-in was on, whose invoice is decided after `internal_pilot` is
+turned off. -/
+def claimedCreateAfterOptOut (g : PilotStop.Guards) : Nat :=
+  pilotStopPayable { g with claimGatesOnDescriptor := true }
+    [.admit ⟨450, 0⟩ pilotTerms, .claim 0, .disable, .decide 0 10643000]
+
+/-- `OVR-20`: "An invoice decided while `internal_pilot` is off MUST be recorded as refused". -/
+@[req "OVR-20"]
+theorem invoice_refused_after_opt_out :
+    claimedCreateAfterOptOut PilotStop.current = 0 := by decide
+/-- Under the cap the create was admitted with, the invoice is payable after the opt-in is gone. -/
+@[req "OVR-20"]
+theorem admission_cap_pays_after_opt_out :
+    claimedCreateAfterOptOut { PilotStop.current with refuseWhileOptInOff := false } =
+      10643000 := by decide
+
+end PilotStop
+
+section SpendCap
+
+/-! ## The opt-in's UTC day and month ceilings -/
+
+/-- Every `Provisiond.SpendCap` guard on, written out. -/
+def spendGuardsOn : SpendCap.Guards := ⟨true, true, true⟩
+
+/-- Day boundaries at 86,400-second steps and one month boundary thirty days in. -/
+def utcDays : List Nat := [86400, 172800, 259200]
+def utcMonths : List Nat := [2592000]
+
+/-- A day ceiling of 21,285 satoshis, one below two 10,643-satoshi invoices, under a month
+ceiling that does not bind. -/
+def dayCeiling : List SpendCap.Ceiling := SpendCap.pilotCeilings utcDays utcMonths 21285 1000000
+
+/-- What provider account 1 was handed in the first UTC day, after the given events. -/
+def handedInFirstDay (g : SpendCap.Guards) (cs : List SpendCap.Ceiling)
+    (events : List SpendCap.Event) : Nat :=
+  SpendCap.gross (SpendCap.run g cs .empty events).handed 1 utcDays 0
+
+/-- Two 10,643-satoshi invoices decided in one UTC day, the first one's payment refunded in
+between. -/
+def refundedBetweenDecisions (g : SpendCap.Guards) : Nat :=
+  handedInFirstDay { g with countFromRecord := true, incidentRefuses := true } dayCeiling
+    [.decide 1 100 10643000, .giveBack .refund 1 200 10643000, .decide 1 300 10643000]
+
+/-- `OVR-20`: "No projected refund, credit return or customer debit reduces gross spend." The
+second invoice is refused. -/
+@[req "OVR-21"]
+theorem refund_leaves_the_day_counted :
+    refundedBetweenDecisions SpendCap.current = 10643000 := by decide
+/-- Netted against the count, the refund reopens the day and both invoices are payable. -/
+@[req "OVR-21"]
+theorem netted_refund_reopens_the_day :
+    refundedBetweenDecisions { SpendCap.current with countGross := false } = 21286000 := by decide
+
+/-- The same two invoices with a process restart between their decisions. -/
+def restartBetweenDecisions (g : SpendCap.Guards) : Nat :=
+  handedInFirstDay { g with countGross := true, incidentRefuses := true } dayCeiling
+    [.decide 1 100 10643000, .comeUp .processRestart 0, .decide 1 300 10643000]
+
+/-- `OVR-21`: "A restarted process counts what its predecessor counted, because the count is the
+record's." The second invoice is refused. -/
+@[req "OVR-21"]
+theorem restart_keeps_the_day_counted :
+    restartBetweenDecisions SpendCap.current = 10643000 := by decide
+/-- A count held in process memory starts again at zero and both invoices are payable. -/
+@[req "OVR-21"]
+theorem memory_count_forgets_the_day :
+    restartBetweenDecisions { SpendCap.current with countFromRecord := false } = 21286000 := by
+  decide
+
+/-- The same two invoices with a promotion between them that lost the first decision. -/
+def promotionLosingADecision (g : SpendCap.Guards) : Nat :=
+  handedInFirstDay { g with countGross := true, countFromRecord := true } dayCeiling
+    [.decide 1 100 10643000, .comeUp .promotion 1, .decide 1 300 10643000]
+
+/-- `OVR-21`: "While that incident's record is open (`STO-56`), the deployment MUST record every
+invoice for the provider account refused." The second invoice is refused. -/
+@[req "OVR-21"]
+theorem open_incident_refuses_the_invoice :
+    promotionLosingADecision SpendCap.current = 10643000 := by decide
+/-- Decided against the promoted record, which no longer holds the first decision, the second
+invoice is payable and the day holds both. -/
+@[req "OVR-21"]
+theorem lost_decision_is_undercounted :
+    promotionLosingADecision { SpendCap.current with incidentRefuses := false } = 21286000 := by
+  decide
+
+/-- `OVR-21`: "An instant on a boundary belongs to the window it opens." A ceiling one satoshi
+higher admits both invoices in one day. Under the lower one, a second invoice decided at the
+first instant of the next day is payable and counted there, and a second provider account keeps
+its own count. -/
+@[req "OVR-21"]
+theorem day_window_is_half_open_and_per_account :
+    handedInFirstDay spendGuardsOn (SpendCap.pilotCeilings utcDays utcMonths 21286 1000000)
+      [.decide 1 100 10643000, .decide 1 300 10643000] = 21286000 ∧
+    (SpendCap.run spendGuardsOn dayCeiling .empty
+      [.decide 1 100 10643000, .decide 1 86400 10643000, .decide 2 300 10643000]).handed =
+      [⟨.payable, 1, 100, 10643000⟩, ⟨.payable, 1, 86400, 10643000⟩,
+       ⟨.payable, 2, 300, 10643000⟩] := by decide
+
+/-- A 12,000-satoshi day ceiling under a month ceiling of 31,928 satoshis, one below three
+10,643-satoshi invoices. One invoice on each of three days: the third is refused although its
+day has room, and one decided at the first instant of the next month is payable. -/
+@[req "OVR-21"]
+theorem month_ceiling_holds_across_days :
+    (SpendCap.run spendGuardsOn (SpendCap.pilotCeilings utcDays utcMonths 12000 31928) .empty
+      [.decide 1 100 10643000, .decide 1 86500 10643000, .decide 1 172900 10643000,
+       .decide 1 2592000 10643000]).handed =
+      [⟨.payable, 1, 100, 10643000⟩, ⟨.payable, 1, 86500, 10643000⟩,
+       ⟨.payable, 1, 2592000, 10643000⟩] := by decide
+
+end SpendCap
 
 end Provisiond.Witnesses

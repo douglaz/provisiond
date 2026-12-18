@@ -1007,6 +1007,22 @@ jobs:
       #   termsInForce (PRV-13b, 2026-12-17): an old clean record sells an offer whose newer
       #     terms bill overage -- newer_overage_terms_withhold_the_offer on
       #     supersededThrottleEvidence.
+      # The pilot's stop and the loss of its opt-in (OVR-20, ADR-0054), PilotStop.current:
+      #   claimGatesOnDescriptor (OPS-43 step 3, DOM-16): a create queued before the restart
+      #     with allow_orders false is claimed and its invoice made payable --
+      #     queued_create_buys_nothing_after_stop on queuedCreateAfterStop;
+      #   refuseWhileOptInOff (OVR-20, 2026-12-18): an invoice decided after internal_pilot is
+      #     turned off is payable under the admission cap -- invoice_refused_after_opt_out on
+      #     claimedCreateAfterOptOut.
+      # The opt-in's UTC day and month ceilings (OVR-21, ADR-0054), SpendCap.current:
+      #   countGross (OVR-20, OVR-21): a refund reopens the day -- refund_leaves_the_day_counted
+      #     on refundedBetweenDecisions;
+      #   countFromRecord (OVR-21, 2026-12-18): a restarted process counts from zero --
+      #     restart_keeps_the_day_counted on restartBetweenDecisions;
+      #   incidentRefuses (OVR-21, 2026-12-18): a promotion that lost a payable decision
+      #     undercounts it -- open_incident_refuses_the_invoice on promotionLosingADecision.
+      # PilotStop's witnesses take PayFirstPilot's rules written out, never from that module's
+      # `current`, so the rows above for it red nothing here.
       # Each witness pins the other fields it reads, so a row reds its own witness alone.
       - name: Prove the Lean build rejects each listed guard's removal, one witness each
         id: guard_proofs
@@ -1140,6 +1156,11 @@ jobs:
           PayFirstPilot|capFallback|true|false|lateBtcOnlyPayment
           PayFirstPilot|inputsSurviveRetention|true|false|paymentAfterRetention
           PayFirstPilot|termsInForce|true|false|supersededThrottleEvidence
+          PilotStop|claimGatesOnDescriptor|true|false|queuedCreateAfterStop
+          PilotStop|refuseWhileOptInOff|true|false|claimedCreateAfterOptOut
+          SpendCap|countGross|true|false|refundedBetweenDecisions
+          SpendCap|countFromRecord|true|false|restartBetweenDecisions
+          SpendCap|incidentRefuses|true|false|promotionLosingADecision
           ROWS
           )
           # Assignment validation runs on every shard on every run, including a
@@ -1176,6 +1197,7 @@ jobs:
               'Ledger': 17, 'Funding': 15, 'Runway': 27, 'Wire': 13,
               'Rescue': 17, 'Rehost': 10, 'ProviderTraffic': 10, 'Period': 16,
               'Admission': 216, 'AccountStatus': 216, 'PayFirstPilot': 10,
+              'PilotStop': 10, 'SpendCap': 10,
           }
           loads = [438, 1627, 814, 720, 712, 712, 712, 712]
           assignments = [[] for _ in range(total)]
