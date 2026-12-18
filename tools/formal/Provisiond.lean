@@ -25,6 +25,7 @@ import Provisiond.StopRecord
 import Provisiond.PilotStop
 import Provisiond.SpendCap
 import Provisiond.PayFirst
+import Provisiond.Selection
 import Provisiond.Witnesses
 import Provisiond.RestoreIndependent
 import Provisiond.WalHistory
