@@ -1,8 +1,7 @@
 import Provisiond.Admission
 import Provisiond.Claim
 import Provisiond.Ledger
-/-! `API-69`: a create that names no provider account is placed, at admission, on one of the
-provider accounts assigned to the caller's tenant (`ADR-0055`).
+/-! `API-69`: an unnamed create resolves its provider account at admission (`ADR-0055`).
 
 One `State` is one create request under one idempotency key: the tenant's ledger, the operation
 stored under the key, and the provider accounts on which an order for it has landed. A fresh
@@ -33,6 +32,8 @@ namespace Provisiond.Selection
 * `requireListOffers`: the descriptor declares `list_offers` (`API-69`, `DOM-10`).
 * `requireFreshSellable` (`API-7`, `OVR-19`): the stored listing is within the offer-listing age
   and holds the offer, sellable.
+* `rejectCrossDriverCollision`: eligible accounts spanning multiple driver kinds refuse admission
+  (`API-69`).
 * `blockAmbiguousReselect` (`ADR-0014`): "Once admitted, the create is bound to its chosen
   account for the operation's life."
 * `oneCommitmentPerRequest`: replay precedes selection. See `API-11`. -/
@@ -42,6 +43,7 @@ structure Guards where
   requireAllowOrders : Bool
   requireListOffers : Bool
   requireFreshSellable : Bool
+  rejectCrossDriverCollision : Bool
   blockAmbiguousReselect : Bool
   oneCommitmentPerRequest : Bool
   deriving DecidableEq, Repr
@@ -54,15 +56,18 @@ def current : Guards := {
     requireAllowOrders := true,
     requireListOffers := true,
     requireFreshSellable := true,
+    rejectCrossDriverCollision := true,
     blockAmbiguousReselect := true,
     oneCommitmentPerRequest := true }
 
-/-- One provider account as the admitting snapshot shows it to one request: whether the caller's
-tenant is assigned to it, its status, whether its descriptor declares the ordering capability for
+/-- One provider account as the admitting snapshot shows it to one request: its driver kind,
+whether the caller's tenant is assigned to it, its status, whether its descriptor declares the
+ordering capability for
 the offer's kind and `list_offers`, the age of its stored listing, and the required commitment in
 satoshis of the named offer where that listing holds it sellable. -/
 structure Account where
   id : Nat
+  driverKind : Nat
   assigned : Bool
   status : AccountStatus.Status
   allowOrders : Bool
@@ -97,10 +102,18 @@ def first : List Account → Option Account
     | none => some a
     | some b => some (if precedes a b then a else b)
 
-/-- Select the least expensive eligible account, breaking ties by account identifier (`API-69`). -/
+/-- Whether every candidate belongs to a single driver kind, allowing the empty list. -/
+def singleDriverKind : List Account → Bool
+  | [] => true
+  | a :: rest => rest.all (·.driverKind == a.driverKind)
+
+/-- `API-69` says "When the eligible accounts share one driver kind, the deployment MUST choose
+the one with the lowest required commitment in satoshis". -/
 @[req "API-69"]
 def select (g : Guards) (limit : Nat) (accounts : List Account) : Option Account :=
-  first (accounts.filter (eligible g limit))
+  let candidates := accounts.filter (eligible g limit)
+  if g.rejectCrossDriverCollision && !singleDriverKind candidates then none
+  else first candidates
 
 /-- `API-69`: "A create that names its provider account never reaches the selector."
 This projection reads the named row's assignment, health, capability, listing age and sale
@@ -243,9 +256,10 @@ theorem first_mem {accounts : List Account} {a : Account} (h : first accounts = 
 /-- A chosen account is one of the snapshot's and passed the eligibility test. -/
 theorem select_mem {g : Guards} {limit : Nat} {accounts : List Account} {a : Account}
     (h : select g limit accounts = some a) : a ∈ accounts ∧ eligible g limit a = true := by
-  have hm := first_mem h
-  simp only [List.mem_filter] at hm
-  exact hm
+  simp only [select] at h
+  split at h
+  · contradiction
+  · exact List.mem_filter.mp (first_mem h)
 
 /-- `API-69`: "the caller's tenant holds an assignment to it". Under the
 assignment rule, whatever the other rules, the account the selector returns is one of the
@@ -291,6 +305,38 @@ theorem none_eligible_refuses_without_commitment (g : Guards) (lg : Ledger.Guard
       obtain ⟨hm, he⟩ := select_mem hc
       rw [h a hm] at he
       cases he
+  refine ⟨hs, ?_⟩
+  simp only [step, place, hs]
+  split <;> rfl
+
+/-- A collision among eligible accounts leaves the entire admission state unchanged. -/
+@[req "API-69"]
+theorem cross_driver_collision_refuses_without_commitment (g : Guards)
+    (hc : g.rejectCrossDriverCollision = true) (lg : Ledger.Guards) (s : State)
+    (limit : Nat) (accounts : List Account) (a b : Account)
+    (ha : a ∈ accounts) (hb : b ∈ accounts)
+    (hea : eligible g limit a = true) (heb : eligible g limit b = true)
+    (hk : a.driverKind ≠ b.driverKind) :
+    select g limit accounts = none ∧ step g lg s (.admit none accounts limit) = s := by
+  let candidates := accounts.filter (eligible g limit)
+  have ha' : a ∈ candidates := List.mem_filter.mpr ⟨ha, hea⟩
+  have hb' : b ∈ candidates := List.mem_filter.mpr ⟨hb, heb⟩
+  have mixed : singleDriverKind candidates = false := by
+    apply Bool.eq_false_iff.mpr
+    intro same
+    cases shape : candidates with
+    | nil => simp [shape] at ha'
+    | cons head rest =>
+      rw [shape] at ha' hb' same
+      have kind (x : Account) (hx : x ∈ head :: rest) : x.driverKind = head.driverKind := by
+        rcases List.mem_cons.mp hx with rfl | hx
+        · rfl
+        · exact beq_iff_eq.mp (List.all_eq_true.mp same x hx)
+      exact hk ((kind a ha').trans (kind b hb').symm)
+  have hs : select g limit accounts = none := by
+    change (if g.rejectCrossDriverCollision && !singleDriverKind candidates then none
+      else first candidates) = none
+    simp [hc, mixed]
   refine ⟨hs, ?_⟩
   simp only [step, place, hs]
   split <;> rfl

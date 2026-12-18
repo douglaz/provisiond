@@ -1060,6 +1060,8 @@ jobs:
       #   requireFreshSellable (API-7, OVR-19): the cheapest account's listing is past the
       #     offer-listing age, or no longer holds the offer --
       #     stale_or_gone_offer_is_passed_over on staleListingOfferGone;
+      #   rejectCrossDriverCollision (API-69): eligible accounts span driver kinds --
+      #     cross_driver_collision_leaves_state_unchanged on crossDriverCollision;
       #   blockAmbiguousReselect (ADR-0014): a create whose order reply was lost is ordered
       #     again on a second account -- lost_reply_stays_on_its_account on
       #     lostReplyThenFailover;
@@ -1220,6 +1222,7 @@ jobs:
           Selection|requireAllowOrders|true|false|ordersDisabledCheapest
           Selection|requireListOffers|true|false|noListOffersCheapest
           Selection|requireFreshSellable|true|false|staleListingOfferGone
+          Selection|rejectCrossDriverCollision|true|false|crossDriverCollision
           Selection|blockAmbiguousReselect|true|false|lostReplyThenFailover
           Selection|oneCommitmentPerRequest|true|false|replayedCreate
           ROWS

@@ -5493,6 +5493,7 @@ def selectionGuardsOn : Selection.Guards := {
   requireAllowOrders := true
   requireListOffers := true
   requireFreshSellable := true
+  rejectCrossDriverCollision := true
   blockAmbiguousReselect := true
   oneCommitmentPerRequest := true }
 
@@ -5510,6 +5511,7 @@ def listingAgeLimit : Nat := 3600
 listing pricing the offer at a 5,000-satoshi commitment. -/
 def cheapAccount : Selection.Account := {
   id := 1
+  driverKind := 0
   assigned := true
   status := .healthy
   allowOrders := true
@@ -5610,6 +5612,29 @@ theorem stale_or_gone_offer_is_chosen :
     staleListingOfferGone { Selection.current with requireFreshSellable := false } =
       (some 1, some 1) := by decide
 
+/-- The same offer identifier appears on two otherwise eligible accounts of different driver
+kinds. -/
+def crossDriverCollision (g : Selection.Guards) : Selection.State :=
+  selectionRun { selectionGuardsOn with rejectCrossDriverCollision := g.rejectCrossDriverCollision }
+    [.admit none [cheapAccount, { dearAccount with driverKind := 1 }] listingAgeLimit]
+
+@[req "API-69"]
+theorem cross_driver_collision_leaves_state_unchanged :
+    crossDriverCollision Selection.current = Selection.State.fresh selectionLedger := by decide
+
+@[req "API-69"]
+theorem cross_driver_collision_opens_commitment_without_guard :
+    let s := crossDriverCollision { Selection.current with rejectCrossDriverCollision := false }
+    s.placement.map (·.account) = some 1 ∧ s.balances.reserved = 5000 := by decide
+
+/-- Only eligible accounts contribute a driver kind to the comparison. -/
+@[req "API-69"]
+theorem ineligible_driver_kind_does_not_block_selection :
+    let other := { dearAccount with id := 3, driverKind := 1, assigned := false }
+    let accounts := [cheapAccount, dearAccount, other]
+    (selectionRun selectionGuardsOn [.admit none accounts listingAgeLimit]).placement.map
+      (·.account) = some 1 := by decide
+
 /-- A listing exactly as old as the offer-listing age is current (`API-7`), and with no account
 eligible the request is refused with the ledger untouched. -/
 @[req "API-69"]
@@ -5671,7 +5696,8 @@ theorem named_create_reads_its_own_account :
       requireHealthy := false
       requireAllowOrders := false
       requireListOffers := false
-      requireFreshSellable := false }
+      requireFreshSellable := false
+      rejectCrossDriverCollision := false }
     let unhealthy := [{ cheapAccount with status := .accountUnreachable }, dearAccount]
     (selectionRun selectionGuardsOn
       [.admit (some 2) [cheapAccount, dearAccount] listingAgeLimit]).placement.map (·.account) =

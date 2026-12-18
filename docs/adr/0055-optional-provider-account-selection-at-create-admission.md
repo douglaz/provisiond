@@ -4,10 +4,10 @@
 
 ## Context
 
-A tenant may hold assignments to several provider accounts (`API-57`, `API-62`). Until this
-decision a create had to name its account. A tenant assigned three accounts therefore read
-three catalogues, chose among them itself, and learned that its choice was unreachable,
-rejected, terminated or closed to orders only from the refusal.
+Until this decision, a create had to name its account. A tenant with several assignments
+read a catalogue per account, chose one, and learned that its choice was unreachable,
+rejected, terminated or closed to orders only from the refusal. See `API-57` and `API-62`
+for assignments.
 
 The design has to reconcile purchasing convenience with the risk of two orders or two
 commitments for one request. `ADR-0014` records the consequences when someone other than
@@ -18,6 +18,9 @@ the caller decides what the caller's balance will buy.
 Allow the caller to delegate the account choice at admission (`API-69`). The admitting
 snapshot makes the choice explainable even when a catalogue read and a create arrive at
 different times. See `WIR-17` for the request and `WIR-29` for the catalogue.
+
+Equal identifier strings can denote different offers across driver kinds (see the Offer table
+in `01-domain-model.md`). See `API-69` for ambiguity handling and `WIR-17` to name the account.
 
 ## Considered options
 
