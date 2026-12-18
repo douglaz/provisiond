@@ -1153,13 +1153,22 @@ A provider account is eligible only where all four of these hold in that snapsho
 4. its descriptor declares the ordering capability matching that offer's kind (`DOM-10`), which
    `DOM-16` withholds while `allow_orders` is false.
 
+Compare the supplied `offer` string against each account's listing, including across driver
+kinds. In the domain model's Offer table, `id` is a "Driver-scoped offer identifier, opaque to
+clients", so matching strings can identify different offers. The sale test uses the offer's
+terms. Eligibility does not separately test the requested region, image or provider options.
+The create retains those inputs for the chosen account. `PRV-47` requires the driver to
+"validate every value it forwards to the provider, including provider options" before any
+provider mutation.
+
 Among the eligible provider accounts the deployment MUST choose the one with the lowest
 required commitment in satoshis (`LDG-9`), priced as the tail would price the request on that
 account, and among equal commitments the one whose identifier, the `provider_account` string
 (`DOM-2`), is lowest by the bytes of its UTF-8 encoding. An eligible account whose commitment
-the snapshot cannot price, for want of a rate (`LDG-40`), orders after every account it can
-price. The rule reads nothing else: no weight, region preference, quota, load figure or earlier
-choice.
+the snapshot cannot price for want of a rate orders after every account it can price. If all
+eligible accounts lack a rate, choose by the same identifier order and run the tail on that
+account. `API-7` collects `halted`/`rate_unavailable` there and says "The cap and balance
+checks MUST NOT run without a rate". See `WIR-9a` for the resulting `not_checked` entries.
 
 The create then continues at step 5d exactly as a create naming the chosen provider account,
 and every refusal after selection is that account's own: the admission MUST NOT try a second
@@ -1176,10 +1185,7 @@ opens, no operation is enqueued, the tenant's balance and available balance are 
 `STO-35` receipt is written and no provider call is made. The refusal names no account and
 gives no reason per account. The same request and key, sent again, is evaluated afresh.
 
-**A create that names its provider account never reaches the selector.** It is admitted or
-refused as it was before this requirement: step 5d, the tail and `WIR-29`'s refusal of an
-account that is not `healthy` read the named account alone, and no other account, eligible or
-not, changes its outcome.
+**A create that names its provider account never reaches the selector.**
 
 **One request, one commitment, one provider account.** A re-send under the same key returns the
 stored operation at step 5a (`API-11`), before any selection, and opens no second commitment.
@@ -1192,10 +1198,7 @@ next purchase is a fresh create submitted by the caller (`API-51`), selected fro
 conditions as they then stand: it lands on another account only where the first is no longer
 eligible or no longer first in the order.
 
-**Selection widens nothing.** It reads the assignments `API-57` and `API-62` write and changes
-none, so a tenant is never placed on a provider account it is not assigned to. `OVR-20`'s pilot
-keeps its one dedicated provider account and its one machine, and a second machine or a second
-provider account still waits on every item of `10-conformance-checklist.md` (`ADR-0049`).
+See `OVR-20` for the pilot gate.
 
 **API-64** **ADDED 2026-09-08 (`ADR-0017`) — a stalled episode is retried by an operator, and by
 nothing else.** `POST /v1/episodes/{id}/actions/retry` (`WIR-51`) is **operator-only** (`WIR-34`)

@@ -253,7 +253,7 @@ theorem select_mem {g : Guards} {limit : Nat} {accounts : List Account} {a : Acc
   simp only [List.mem_filter] at hm
   exact hm
 
-/-- `API-69`: "a tenant is never placed on a provider account it is not assigned to". Under the
+/-- `API-69`: "the caller's tenant holds an assignment to it". Under the
 assignment rule, whatever the other rules, the account the selector returns is one of the
 snapshot's and the caller's tenant holds an assignment to it. -/
 @[req "API-17b"]

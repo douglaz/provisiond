@@ -5519,7 +5519,7 @@ def unassignedCheapest (g : Selection.Guards) : Option Nat :=
   admittedOn { selectionGuardsOn with requireAssigned := g.requireAssigned }
     { cheapAccount with assigned := false }
 
-/-- `API-69`: "a tenant is never placed on a provider account it is not assigned to". The create
+/-- `API-69`: "the caller's tenant holds an assignment to it". The create
 lands on the assigned account. -/
 @[req "API-17b"]
 theorem unassigned_account_is_passed_over : unassignedCheapest Selection.current = some 2 := by

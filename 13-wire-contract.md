@@ -701,27 +701,10 @@ member names the provider account, as before. A body that omits it is placed und
 operation view answering the `202` carries the account chosen (`WIR-10`). Where present the
 member MUST be a string: `null` is `invalid_request` naming `/provider_account` (`WIR-9a`), not
 an omission. The member is part of the body `WIR-3` fingerprints, so one key sent with the
-member and again without it is two different requests (`API-11`). An offer identifier is
-scoped to its driver (`01-domain-model.md`'s offer entity), and a body that omits the account
-asks for that identifier on whichever assigned account lists it; a caller that means one row
-of `WIR-29`'s catalogue names that row's `provider_account`. The create above with no account
-named:
-
-```json
-{
-  "offer": "market:12345",
-  "region": "fsn1",
-  "hostname": "worker-2",
-  "image": null,
-  "ssh_public_keys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexamplekeyxxxxxxxxxxxxxxxxxxxxxxxx"],
-  "user_data": null,
-  "labels": {"team": "batch"},
-  "runway_seconds": 2592000,
-  "max_commitment_sats": 90000,
-  "acknowledge_purchase": true,
-  "provider_options": {}
-}
-```
+member and again without it is two different requests (`API-11`). To request a particular
+catalogue row, send its `provider_account` with its `id` as the request's `offer`. For the
+unnamed variant of the fixture above, remove only `provider_account`. See `API-69` for
+matching and selection.
 
 *`WIR-18` — `POST /v1/machines/adopt` — is withdrawn with adopt (`ADR-0020`). It returns as a
 synchronous operator route in `API-48`'s list, answering with the machine view.*
@@ -1066,9 +1049,10 @@ never true.* **At admission, a create naming an account that is not `healthy` MU
 `conflict` with `details.reason: "state"`** — the catalogue read is advisory and a termination can
 land between the two calls, so omission from the listing is not by itself the control. At claim,
 `OPS-43`'s step 1 and `API-63` govern.
+For an assigned, healthy account with no offer rows:
 `{"providers": [{"account": "hetzner-robot-1", "kind": "hetzner_robot",
-"capabilities": ["provision_bare_metal", "delete_machine", "power_control", "rescue_ssh", "install_rootfs_via_rescue", "install_raw_disk_via_rescue", "list_offers"]}]}` (`OVR-2`, `DOM-16`,
-`DOM-22`). **This view is a subset of the driver's descriptor (`PRV-44`)**: `kind` and
+"capabilities": ["provision_bare_metal", "delete_machine", "power_control", "rescue_ssh", "install_rootfs_via_rescue", "install_raw_disk_via_rescue", "list_offers"]}], "offers": []}` (`OVR-2`, `DOM-16`,
+`DOM-22`). **A `providers` entry presents a subset of the driver's descriptor (`PRV-44`)**: `kind` and
 `capabilities` are the descriptor's fields, rendered; nothing here is declared anywhere else, and
 the descriptor's other fields do not reach the customer surface (*stated 2026-09-08, `ADR-0018`*).
 
@@ -1084,48 +1068,11 @@ fixture is a claim about a legal configuration, and this one asserted the illega
 *Amended 2026-10-22 (`pv-p3k`; panel r62, `docs/research/panels-2026-10/r62/`; owner decision 2026-10-22): applied the reviewed ordering-capability change.*
 
 **AMENDED 2026-12-18 (`ADR-0055`) — one catalogue across the tenant's provider accounts.** Under
-customer auth the response also carries `offers`: for each account `providers` lists, every row
-`WIR-30` returns for that account, in `WIR-30`'s row shape, with `provider_account` naming the
-account. An account `providers` omits contributes no row. `providers` and its fields are
-unchanged, and a client that does not know `offers` ignores it (`WIR-2`). Operator auth
-carries no `offers` member. A row is a quote, as on `WIR-30`, and no promise of placement:
-`API-69` owns which account a create that names none lands on, and it reads the accounts at
-admission. A tenant assigned two accounts that list one auction server reads:
-
-```json
-{"providers": [
-  {"account": "hetzner-robot-1", "kind": "hetzner_robot",
-   "capabilities": ["provision_bare_metal", "delete_machine", "power_control", "rescue_ssh", "install_rootfs_via_rescue", "install_raw_disk_via_rescue", "list_offers"]},
-  {"account": "hetzner-robot-2", "kind": "hetzner_robot",
-   "capabilities": ["provision_bare_metal", "delete_machine", "power_control", "rescue_ssh", "install_rootfs_via_rescue", "install_raw_disk_via_rescue", "list_offers"]}],
- "offers": [
-  {"provider_account": "hetzner-robot-1",
-   "id": "market:12345", "name": "Auction dedicated server", "kind": "bare_metal", "regions": ["fsn1"],
-   "recurring_price": {"amount_sats": 90, "period": "hour"},
-   "setup_fee_sats": 0,
-   "first_unit_sats": 90,
-   "billing_unit_seconds": 3600,
-   "min_runway_seconds": 3600,
-   "quoted_at": "2026-08-12T13:59:00Z", "binding": false,
-   "max_rate_outage_seconds": 21600,
-   "traffic_bound": "unlimited",
-   "install_strategies": ["rootfs_via_rescue", "raw_disk"],
-   "max_image_bytes": 107374182400,
-   "guest_requirements": null},
-  {"provider_account": "hetzner-robot-2",
-   "id": "market:12345", "name": "Auction dedicated server", "kind": "bare_metal", "regions": ["fsn1"],
-   "recurring_price": {"amount_sats": 92, "period": "hour"},
-   "setup_fee_sats": 0,
-   "first_unit_sats": 92,
-   "billing_unit_seconds": 3600,
-   "min_runway_seconds": 3600,
-   "quoted_at": "2026-08-12T13:58:30Z", "binding": false,
-   "max_rate_outage_seconds": 21600,
-   "traffic_bound": "unlimited",
-   "install_strategies": ["rootfs_via_rescue", "raw_disk"],
-   "max_image_bytes": 107374182400,
-   "guest_requirements": null}]}
-```
+customer auth the response also carries `offers`, containing every row `WIR-30` returns for
+each account in `providers`, in the same row shape. Operator auth carries no `offers` member.
+`WIR-2` says "clients MUST ignore unknown
+response fields". See `WIR-30` for quote semantics and `API-69` for the separate
+admission-time snapshot and listing freshness gate.
 
 **WIR-30** **AMENDED** `GET /v1/providers/{account}/offers` — customer prices only (`LDG-26`), an
 unassigned account `404`s (`WIR-36`), and **an account whose `STO-47` status is not `healthy` `404`s

@@ -1,7 +1,6 @@
 # A create may leave the provider account unnamed; the choice is made once, at admission
 
-**Status:** accepted (2026-12-18). Using a second real provider account is not part of this
-decision and stays under `OVR-20`.
+**Status:** accepted (2026-12-18). See `OVR-20` for pilot admission.
 
 ## Context
 
@@ -10,30 +9,15 @@ decision a create had to name its account. A tenant assigned three accounts ther
 three catalogues, chose among them itself, and learned that its choice was unreachable,
 rejected, terminated or closed to orders only from the refusal.
 
-The question was how far the deployment may go in choosing for the caller. `ADR-0014` sets the
-limit on one side: a create cannot be placed a second time, and the next purchase is a fresh
-create submitted by the caller. The risk it guards against is the one that matters here too,
-two machines or two commitments for one request.
+The design has to reconcile purchasing convenience with the risk of two orders or two
+commitments for one request. `ADR-0014` records the consequences when someone other than
+the caller decides what the caller's balance will buy.
 
 ## Decision
 
-The deployment chooses the account for a create that names none, once, in the transaction that
-admits the create and opens its commitment. Nothing chooses again after that. An admitted
-create belongs to its account whatever happens to the account or to the order, and a create
-that fails is followed, if at all, by a new create from the caller, which is chosen for afresh.
-
-`ADR-0014` is unchanged. This decision adds no path on which an operation orders twice,
-because it adds no step after admission at all: the choice is an input to the one order
-`ADR-0014` already allows, not a second order.
-
-The choice is by a fixed rule over facts the admitting transaction already reads, so that the
-same catalogue and the same account states give the same account, and an operator can say
-why a create landed where it did.
-
-`API-69` owns the rule: who is eligible, the order among the eligible, the refusal when nobody
-is, and what binds an admitted create to its account. `WIR-17` owns the optional request
-member, and `WIR-29` the catalogue a tenant reads across its accounts. This record restates
-none of them.
+Allow the caller to delegate the account choice at admission (`API-69`). The admitting
+snapshot makes the choice explainable even when a catalogue read and a create arrive at
+different times. See `WIR-17` for the request and `WIR-29` for the catalogue.
 
 ## Considered options
 
@@ -56,19 +40,6 @@ none of them.
 
 - `04-api-contract.md` gains `API-69`; `WIR-17`, `WIR-29`, `WIR-30` and `WIR-9a` are amended;
   `CNF-383` and `CNF-384` exercise the rule.
-- A create that names its account behaves as it did. A caller that wants a particular account
-  keeps the means to say so.
-- An account that stops being eligible stops receiving new unnamed creates without anyone
-  acting, and starts again when the condition clears. Creates already admitted to it are not
-  moved; `SEC-46` and `API-63` still say what happens to them.
-- The caller of a failed create decides whether to buy again. The deployment does not decide
-  for it, which keeps `ADR-0014`'s principle that an operator may not choose what a
-  customer's balance buys.
-- Choosing by the lowest commitment sends new creates to the cheapest eligible account until
-  it stops being cheapest or eligible. `SEC-43`'s distribution is of tenants across accounts,
-  which assignment still decides; selection works inside one tenant's assignment.
-- `tools/formal/` gains `Provisiond.Selection`. Each guard has a refused and an admitted
-  witness and a row in `.github/workflows/ci.yml`. The order among eligible accounts is stated
-  in `API-69` and carried by the model's selector, and no theorem is claimed about it. A
-  theorem is not conformance (`ADR-0025`), and the checklist items stay open until a running
-  implementation demonstrates them.
+- `Provisiond.Selection` formalizes the safety properties of `API-69`. The selection
+  witnesses are exercised by the `Selection` rows in `.github/workflows/ci.yml`. See
+  `ADR-0025` for what the proofs establish and how they relate to conformance.

@@ -5142,14 +5142,16 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
 - [ ] **CNF-383** — **A create that names no provider account lands on the eligible assigned
       account with the lowest commitment.** Assign one tenant accounts A, B and C whose stored
       listings hold one offer identifier, A pricing the lowest required commitment and B and C
-      an equal higher one, with B's label ordering before C's. Configure a fourth account the
-      tenant is not assigned to, pricing below A. Submit a create with no `provider_account`
+      an equal higher one, with B's `provider_account` sorting before C's by UTF-8 bytes.
+      Configure a fourth account the tenant is not assigned to, pricing below A.
+      Submit a create with no `provider_account`
       and assert it is admitted on A: the operation view names A, one commitment is open at
       A's price and one operation is queued. In separate runs, before the create, record A
       `account_unreachable`, `credentials_rejected` and `terminated`; set A's `allow_orders`
-      false; age A's stored listing past the offer-listing age; remove the offer from A's
-      stored listing; make it unsellable there; and remove the tenant's assignment to A. Assert
-      each create is admitted on B, never on C and never on the fourth account. With A's
+      false; age A's stored listing past the offer-listing age; remove A's stored listing;
+      remove the offer from it; make the offer unsellable there; and remove the tenant's
+      assignment to A. Assert each create is admitted on B, never on C and never on the
+      fourth account. With A's
       listing exactly as old as the offer-listing age, assert the create is admitted on A.
       With no account eligible, assert `409` `conflict` with
       `details.reason: "no_eligible_provider_account"`, `retryable: true` and no
@@ -5157,8 +5159,8 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       operations and the idempotency receipts are unchanged and no provider call was made;
       then make one account eligible, send the same request and key again and assert it is
       admitted. With A eligible and cheapest, assert a create naming B is admitted on B, and
-      that a create naming an account that is not `healthy` is refused as `WIR-29` requires
-      and placed nowhere. Replay an admitted unnamed create under its key and assert the stored
+      that a create naming an unhealthy account is refused `conflict` with `details.reason:
+      "state"` and placed nowhere. Replay an admitted unnamed create under its key and assert the stored
       operation is returned with one commitment and one operation, including after its account
       stops being eligible and another prices lower. Send that key again with
       `provider_account` added and assert `conflict` with
@@ -5166,8 +5168,14 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       `invalid_request` naming `/provider_account`. Read `GET /v1/providers` as the tenant and
       assert `offers` holds exactly the rows `WIR-30` returns for each account `providers`
       lists, each row naming its `provider_account`, and that operator auth carries no
-      `offers`. (`API-69`, `API-17b`, `API-57`, `API-11`, `DOM-16`, `SEC-46`, `LDG-11`,
-      `LDG-35`, `WIR-17`, `WIR-29`, `WIR-30`, `WIR-9a`)
+      `offers`. With A cheaper when all rates are present, make only A's commitment
+      unpriceable for want of a rate and assert a new unnamed create is admitted on B.
+      Then make every eligible account unpriceable for want of a rate and assert the
+      response matches the tail refusal for a create naming the first eligible account in
+      identifier order, including `halted`/`rate_unavailable` and `details.not_checked`.
+      Run the latter case with and without `max_commitment_sats`.
+      (`API-69`, `API-17b`, `API-57`, `API-11`, `DOM-16`, `SEC-46`, `LDG-11`,
+      `LDG-35`, `LDG-40`, `WIR-17`, `WIR-29`, `WIR-30`, `WIR-9a`)
 - [ ] **CNF-384** — **An admitted create never moves to another account.** With A and B
       eligible and an unnamed create admitted on A, let the provider accept A's order and lose
       the reply. Assert the create is `needs_reconciliation` on A with its commitment retained.
