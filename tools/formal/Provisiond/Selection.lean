@@ -29,8 +29,8 @@ namespace Provisiond.Selection
 
 * `requireAssigned` (`API-17b`, `DOM-3`): "the caller's tenant holds an assignment to it".
 * `requireHealthy` (`WIR-29`, `SEC-46`): the account's status is `healthy`.
-* `requireAllowOrders` (`DOM-16`): the descriptor "declares the ordering capability matching
-  that offer's kind".
+* `requireAllowOrders`: the descriptor declares the matching ordering capability. See `DOM-16`.
+* `requireListOffers`: the descriptor declares `list_offers` (`API-69`, `DOM-10`).
 * `requireFreshSellable` (`API-7`, `OVR-19`): the stored listing is within the offer-listing age
   and holds the offer, sellable.
 * `blockAmbiguousReselect` (`ADR-0014`): "Once admitted, the create is bound to its chosen
@@ -40,6 +40,7 @@ structure Guards where
   requireAssigned : Bool
   requireHealthy : Bool
   requireAllowOrders : Bool
+  requireListOffers : Bool
   requireFreshSellable : Bool
   blockAmbiguousReselect : Bool
   oneCommitmentPerRequest : Bool
@@ -51,19 +52,21 @@ def current : Guards := {
     requireAssigned := true,
     requireHealthy := true,
     requireAllowOrders := true,
+    requireListOffers := true,
     requireFreshSellable := true,
     blockAmbiguousReselect := true,
     oneCommitmentPerRequest := true }
 
 /-- One provider account as the admitting snapshot shows it to one request: whether the caller's
 tenant is assigned to it, its status, whether its descriptor declares the ordering capability for
-the offer's kind, the age of its stored listing, and the required commitment in satoshis of the
-named offer where that listing holds it sellable. -/
+the offer's kind and `list_offers`, the age of its stored listing, and the required commitment in
+satoshis of the named offer where that listing holds it sellable. -/
 structure Account where
   id : Nat
   assigned : Bool
   status : AccountStatus.Status
   allowOrders : Bool
+  listOffers : Bool
   listingAge : Nat
   offer : Option Nat
   deriving DecidableEq, Repr
@@ -79,6 +82,7 @@ def eligible (g : Guards) (limit : Nat) (a : Account) : Bool :=
   (!g.requireAssigned || a.assigned) &&
     (!g.requireHealthy || a.status == .healthy) &&
     (!g.requireAllowOrders || a.allowOrders) &&
+    (!g.requireListOffers || a.listOffers) &&
     (!g.requireFreshSellable || (!Admission.listingStale a.listingAge limit && a.offer.isSome))
 
 /-- `API-69`'s order: the lower required commitment, then the lower account identifier. -/
@@ -93,8 +97,7 @@ def first : List Account → Option Account
     | none => some a
     | some b => some (if precedes a b then a else b)
 
-/-- `API-69`: "Among the eligible provider accounts the deployment MUST choose the one with the
-lowest required commitment in satoshis". -/
+/-- Select the least expensive eligible account, breaking ties by account identifier (`API-69`). -/
 @[req "API-69"]
 def select (g : Guards) (limit : Nat) (accounts : List Account) : Option Account :=
   first (accounts.filter (eligible g limit))
@@ -254,24 +257,24 @@ theorem unassigned_account_never_chosen (g : Guards) (ha : g.requireAssigned = t
   obtain ⟨hm, he⟩ := select_mem h
   refine ⟨hm, ?_⟩
   simp only [eligible, ha, Bool.not_true, Bool.false_or, Bool.and_eq_true] at he
-  exact he.1.1.1
+  exact he.1.1.1.1
 
 /-- `API-69`: "A provider account is eligible only where all four of these hold in that
-snapshot". The chosen account is assigned, `healthy`, declares the ordering capability, and has
-a listing no older than the offer-listing age that holds the offer. -/
+snapshot". The chosen account is assigned, `healthy`, declares both capabilities, and has a
+listing no older than the offer-listing age that holds the offer. -/
 @[req "API-69"]
 theorem select_only_eligible (g : Guards) (ha : g.requireAssigned = true)
-    (hh : g.requireHealthy = true) (ho : g.requireAllowOrders = true)
+    (hh : g.requireHealthy = true) (ho : g.requireAllowOrders = true) (hl : g.requireListOffers = true)
     (hf : g.requireFreshSellable = true) (limit : Nat) (accounts : List Account) (a : Account)
     (h : select g limit accounts = some a) :
     a ∈ accounts ∧ a.assigned = true ∧ a.status = .healthy ∧ a.allowOrders = true ∧
-      a.listingAge ≤ limit ∧ a.offer.isSome = true := by
+      a.listOffers = true ∧ a.listingAge ≤ limit ∧ a.offer.isSome = true := by
   obtain ⟨hm, he⟩ := select_mem h
-  simp only [eligible, ha, hh, ho, hf, Bool.not_true, Bool.false_or, Bool.and_eq_true,
+  simp only [eligible, ha, hh, ho, hl, hf, Bool.not_true, Bool.false_or, Bool.and_eq_true,
     Bool.not_eq_true', beq_iff_eq] at he
-  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4, h5⟩ := he
-  refine ⟨hm, h1, h2, h3, ?_, h5⟩
-  simp only [Admission.listingStale, decide_eq_false_iff_not] at h4
+  obtain ⟨⟨⟨⟨hAssigned, hHealthy⟩, hOrders⟩, hList⟩, hAge, hOffer⟩ := he
+  refine ⟨hm, hAssigned, hHealthy, hOrders, hList, ?_, hOffer⟩
+  simp only [Admission.listingStale, decide_eq_false_iff_not] at hAge
   omega
 
 /-- `API-69`: "No eligible provider account is a refusal that commits nothing." Where no account

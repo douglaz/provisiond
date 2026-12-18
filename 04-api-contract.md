@@ -1148,8 +1148,9 @@ A provider account is eligible only where all four of these hold in that snapsho
 3. its stored listing has a `read_at` no older than the stated offer-listing age (`OVR-19`) and
    holds an offer with the request's `offer` identifier that is sellable under `PRV-13b` and
    `PRV-31`; and
-4. its descriptor declares the ordering capability matching that offer's kind under `DOM-10`
-   (see `DOM-16`).
+4. its descriptor declares both the ordering capability matching that offer's kind and
+   `list_offers` under `DOM-10`. See `DOM-16` for `allow_orders` and `OPS-43` step 4 for the
+   claim-time `list_offers` check.
 
 Compare the supplied `offer` string against each account's listing, including across driver
 kinds. Matching strings can identify different offers (see the Offer table in

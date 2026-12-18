@@ -5148,10 +5148,11 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       and assert it is admitted on A: the operation view names A, one commitment is open at
       A's price and one operation is queued. In separate runs, before the create, record A
       `account_unreachable`, `credentials_rejected` and `terminated`; set A's `allow_orders`
-      false; age A's stored listing past the offer-listing age; remove A's stored listing;
+      false; remove A's `list_offers` capability with A assigned, `healthy` and `allow_orders`
+      true; age A's stored listing past the offer-listing age; remove A's stored listing;
       remove the offer from it; make the offer unsellable there; and remove the tenant's
       assignment to A. Assert each create is admitted on B, never on C and never on the
-      fourth account. With A's
+      fourth account. B declares `list_offers` in every run. With A's
       listing exactly as old as the offer-listing age, assert the create is admitted on A.
       With no account eligible, assert `409` `conflict` with
       `details.reason: "no_eligible_provider_account"`, `retryable: true` and no
@@ -5175,7 +5176,7 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       response matches the tail refusal for a create naming the first eligible account in
       identifier order, including `halted`/`rate_unavailable` and `details.not_checked`.
       Run the latter case with and without `max_commitment_sats`.
-      (`API-69`, `API-17b`, `API-57`, `API-11`, `DOM-16`, `SEC-46`, `LDG-11`,
+      (`API-69`, `API-17b`, `API-57`, `API-11`, `DOM-10`, `DOM-16`, `SEC-46`, `LDG-11`,
       `LDG-35`, `LDG-40`, `WIR-17`, `WIR-29`, `WIR-30`, `WIR-9a`)
 - [ ] **CNF-384** — **An admitted create never moves to another account.** With A and B
       eligible and an unnamed create admitted on A, let the provider accept A's order and lose

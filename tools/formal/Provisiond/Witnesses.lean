@@ -5487,7 +5487,14 @@ section Selection
 
 /-- Every `Provisiond.Selection` guard on, written out. Each witness below takes one field from
 the guards it is given and the rest from here. -/
-def selectionGuardsOn : Selection.Guards := ⟨true, true, true, true, true, true⟩
+def selectionGuardsOn : Selection.Guards := {
+  requireAssigned := true
+  requireHealthy := true
+  requireAllowOrders := true
+  requireListOffers := true
+  requireFreshSellable := true
+  blockAmbiguousReselect := true
+  oneCommitmentPerRequest := true }
 
 /-- Every `Provisiond.Ledger` rule on, written out: no `ci.yml` row for that module reaches a
 witness of this section. -/
@@ -5499,12 +5506,19 @@ def selectionLedger : Ledger.Balances := ⟨20000, [], 0, 0⟩
 /-- An offer-listing age of 3,600 seconds. -/
 def listingAgeLimit : Nat := 3600
 
-/-- Account 1, assigned, `healthy`, ordering, its listing 60 seconds old, pricing the offer at a
-5,000-satoshi commitment. -/
-def cheapAccount : Selection.Account := ⟨1, true, .healthy, true, 60, some 5000⟩
+/-- Account 1, assigned, `healthy`, able to order and list offers, with a 60-second-old
+listing pricing the offer at a 5,000-satoshi commitment. -/
+def cheapAccount : Selection.Account := {
+  id := 1
+  assigned := true
+  status := .healthy
+  allowOrders := true
+  listOffers := true
+  listingAge := 60
+  offer := some 5000 }
 
 /-- Account 2, the same at 9,000 satoshis. -/
-def dearAccount : Selection.Account := ⟨2, true, .healthy, true, 60, some 9000⟩
+def dearAccount : Selection.Account := { cheapAccount with id := 2, offer := some 9000 }
 
 /-- One request, under one key, from the 20,000-satoshi ledger. -/
 def selectionRun (g : Selection.Guards) (events : List Selection.Event) : Selection.State :=
@@ -5563,6 +5577,19 @@ theorem order_disabled_account_is_passed_over :
 theorem order_disabled_account_is_chosen :
     ordersDisabledCheapest { Selection.current with requireAllowOrders := false } = some 1 := by
   decide
+
+/-- The cheaper account can order and has a fresh listing but lacks `list_offers`. -/
+def noListOffersCheapest (g : Selection.Guards) : Option Nat :=
+  admittedOn { selectionGuardsOn with requireListOffers := g.requireListOffers }
+    { cheapAccount with listOffers := false }
+
+@[req "API-69"]
+theorem account_without_list_offers_is_passed_over :
+    noListOffersCheapest Selection.current = some 2 := by decide
+
+@[req "API-69"]
+theorem account_without_list_offers_is_chosen :
+    noListOffersCheapest { Selection.current with requireListOffers := false } = some 1 := by decide
 
 /-- The cheaper account's listing is 3,601 seconds old; then, read afresh, it no longer holds the
 offer at all. The account each create is admitted on. -/
@@ -5639,7 +5666,12 @@ another is eligible; and with every rule of the selector off the named create is
 same. -/
 @[req "API-69"]
 theorem named_create_reads_its_own_account :
-    let off : Selection.Guards := ⟨false, false, false, false, true, true⟩
+    let off := { selectionGuardsOn with
+      requireAssigned := false
+      requireHealthy := false
+      requireAllowOrders := false
+      requireListOffers := false
+      requireFreshSellable := false }
     let unhealthy := [{ cheapAccount with status := .accountUnreachable }, dearAccount]
     (selectionRun selectionGuardsOn
       [.admit (some 2) [cheapAccount, dearAccount] listingAgeLimit]).placement.map (·.account) =

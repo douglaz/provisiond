@@ -1055,6 +1055,8 @@ jobs:
       #     terminated -- unhealthy_account_is_passed_over on unhealthyCheapest;
       #   requireAllowOrders (DOM-16): the cheapest account has allow_orders false --
       #     order_disabled_account_is_passed_over on ordersDisabledCheapest;
+      #   requireListOffers (DOM-10): the cheapest account lacks list_offers --
+      #     account_without_list_offers_is_passed_over on noListOffersCheapest;
       #   requireFreshSellable (API-7, OVR-19): the cheapest account's listing is past the
       #     offer-listing age, or no longer holds the offer --
       #     stale_or_gone_offer_is_passed_over on staleListingOfferGone;
@@ -1216,6 +1218,7 @@ jobs:
           Selection|requireAssigned|true|false|unassignedCheapest
           Selection|requireHealthy|true|false|unhealthyCheapest
           Selection|requireAllowOrders|true|false|ordersDisabledCheapest
+          Selection|requireListOffers|true|false|noListOffersCheapest
           Selection|requireFreshSellable|true|false|staleListingOfferGone
           Selection|blockAmbiguousReselect|true|false|lostReplyThenFailover
           Selection|oneCommitmentPerRequest|true|false|replayedCreate
