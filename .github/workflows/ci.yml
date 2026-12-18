@@ -1046,6 +1046,8 @@ jobs:
       #     payment -- pending_payment_blocks_absent on absentWithPaymentPending;
       #   creditIsNotRefund (PRV-51): provider credit returned on delete becomes tenant
       #     balance -- delete_credit_reaches_no_tenant on creditReturnedOnDelete.
+      # Their witnesses take PayFirstPilot's and Restore's rules written out, never from
+      # those modules' `current`, so the rows above for those modules red nothing here.
       # A create that names no provider account (API-69, ADR-0055), Selection.current:
       #   requireAssigned (API-17b, DOM-3): the cheapest provider account is one the tenant
       #     was never assigned -- unassigned_account_is_passed_over on unassignedCheapest;
@@ -1061,9 +1063,7 @@ jobs:
       #     lostReplyThenFailover;
       #   oneCommitmentPerRequest (API-11): a replay under the same key opens a second
       #     commitment -- replay_opens_no_second_commitment on replayedCreate.
-      # Its witnesses take Ledger's rules written out, never from that module's `current`.
-      # Their witnesses take PayFirstPilot's and Restore's rules written out, never from
-      # those modules' `current`, so the rows above for those modules red nothing here.
+      # Selection uses explicit Ledger rules and a projection of the named admission checks.
       # Each witness pins the other fields it reads, so a row reds its own witness alone.
       - name: Prove the Lean build rejects each listed guard's removal, one witness each
         id: guard_proofs

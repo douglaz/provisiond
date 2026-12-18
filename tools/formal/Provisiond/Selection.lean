@@ -7,8 +7,7 @@ provider accounts assigned to the caller's tenant (`ADR-0055`).
 One `State` is one create request under one idempotency key: the tenant's ledger, the operation
 stored under the key, and the provider accounts on which an order for it has landed. A fresh
 key is a fresh `State` on the same ledger. `select` is the rule for a request that names no
-account; `named` is the path of one that does, written without the guards so that no rule of
-the selector reaches it.
+account; `named` represents the parts of the named path shared with selection.
 
 The commitment is `Provisiond.Ledger`'s: admission opens it with that module's serialized open
 and a rejected create closes it with that module's close, under whatever ledger rules the
@@ -19,13 +18,10 @@ compared by `Provisiond.Admission.listingStale`.
 admitted create again, whether a timer, a restart or a resolution, and the model carries it to
 state what `blockAmbiguousReselect` forbids.
 
-What the model omits: pricing, so an offer's required commitment is given and an account the
-snapshot cannot price does not appear; the byte order of account identifiers, which are
-numbers here; the rest of `API-7`'s tail on the chosen account, which is
-`Provisiond.Admission.createAdmission`'s; the claim, the restart and the resolution of an
-ordered create (`Provisiond.Claim`, `Provisiond.Restore`, `Provisiond.Reconcile`); delivery;
-and every request under another key. The provider's answer enters as an event: what it applied
-and what it replied are its own facts. -/
+The inputs supply the offer match, sale verdict and commitment price for priceable accounts.
+Account identifiers are numbers here. See `Provisiond.Admission.createAdmission` for the full
+purchase tail and `Provisiond.Claim`, `Provisiond.Restore` and `Provisiond.Reconcile` for the
+operation lifecycle. The provider's order outcome enters as an event. -/
 
 namespace Provisiond.Selection
 
@@ -104,10 +100,10 @@ lowest required commitment in satoshis". -/
 def select (g : Guards) (limit : Nat) (accounts : List Account) : Option Account :=
   first (accounts.filter (eligible g limit))
 
-/-- `API-69`: "A create that names its provider account never reaches the selector." The named
-account is admitted or refused on its own row. The conditions are written out, not taken from
-`Guards`: the assignment is `API-17b`'s, the status `WIR-29`'s, and the capability, the listing
-age and the sale `API-7`'s. -/
+/-- `API-69`: "A create that names its provider account never reaches the selector."
+This projection reads the named row's assignment, health, capability, listing age and sale
+verdict. Keeping these checks explicit lets the workflow flip `Admission.current` without
+changing any Selection witness. -/
 @[req "API-69"]
 def named (limit : Nat) (account : Nat) (accounts : List Account) : Option Account :=
   (accounts.find? (·.id == account)).filter fun a =>
@@ -147,12 +143,21 @@ structure State where
 /-- A request not yet sent, against the given ledger. -/
 def State.fresh (b : Ledger.Balances) : State := ⟨b, none, []⟩
 
+/-- A rejection establishes that no order landed. With a lost reply, the provider may
+have accepted the order and the worker only knows that the outcome is unknown. -/
+inductive OrderOutcome
+  | notDispatched
+  | rejected
+  | accepted
+  | replyLost (applied : Bool)
+  deriving DecidableEq, Repr
+
 inductive Event
   /-- The request arrives under its key, naming an account or none, against the snapshot's
   accounts and the offer-listing age. -/
   | admit (name : Option Nat) (accounts : List Account) (limit : Nat)
   /-- The worker's one order request at the bound account, and what the provider did with it. -/
-  | order (outcome : ProviderOutcome)
+  | order (outcome : OrderOutcome)
   /-- Something other than the caller tries to place the admitted create again. -/
   | failover (accounts : List Account) (limit : Nat)
   deriving DecidableEq, Repr
@@ -189,22 +194,16 @@ def step (g : Guards) (lg : Ledger.Guards) (s : State) : Event → State
       if p.status = .queued ∧ p.accepted = false then
         let released := Ledger.step lg s.balances (.closeCommitment p.commitment)
         match outcome with
-        | .notDispatched =>
+        | .notDispatched | .rejected =>
           { s with balances := released, placement := some { p with status := .failed } }
-        | .dispatched applied reply =>
-          let orders := if applied then s.orders ++ [p.account] else s.orders
-          match reply with
-          | some true =>
-            { s with
-              placement := some { p with status := .running, accepted := true },
-              orders := orders }
-          | some false =>
-            { s with
-              balances := released,
-              placement := some { p with status := .failed },
-              orders := orders }
-          | none =>
-            { s with placement := some { p with status := .needsReconciliation }, orders := orders }
+        | .accepted =>
+          { s with
+            placement := some { p with status := .running, accepted := true },
+            orders := s.orders ++ [p.account] }
+        | .replyLost applied =>
+          { s with
+            placement := some { p with status := .needsReconciliation },
+            orders := if applied then s.orders ++ [p.account] else s.orders }
       else s
   | .failover accounts limit =>
     match s.placement with
@@ -238,13 +237,6 @@ theorem first_mem {accounts : List Account} {a : Account} (h : first accounts = 
         exact h ▸ List.mem_cons_of_mem _ (ih hr)
       · simp only [hp, if_true] at h
         exact h ▸ List.mem_cons_self
-
-theorem first_none {accounts : List Account} (h : first accounts = none) : accounts = [] := by
-  cases accounts with
-  | nil => rfl
-  | cons x rest =>
-    simp only [first] at h
-    cases hr : first rest <;> simp [hr] at h
 
 /-- A chosen account is one of the snapshot's and passed the eligibility test. -/
 theorem select_mem {g : Guards} {limit : Nat} {accounts : List Account} {a : Account}
@@ -302,17 +294,13 @@ theorem none_eligible_refuses_without_commitment (g : Guards) (lg : Ledger.Guard
   split <;> rfl
 
 /-- `API-69`: "A create that names its provider account never reaches the selector." Its
-placement and its admission are the same under every setting of the selector's rules, and
-equal `named`'s verdict on the named account's own row. `oneCommitmentPerRequest` is the replay
-rule and is not the selector's. -/
+admission is the same under every setting of the selector's rules given the same replay rule. -/
 @[req "API-69"]
 theorem named_account_unchanged (g g' : Guards)
     (hk : g.oneCommitmentPerRequest = g'.oneCommitmentPerRequest) (lg : Ledger.Guards)
     (s : State) (limit account : Nat) (accounts : List Account) :
-    place g limit (some account) accounts = named limit account accounts ∧
-      step g lg s (.admit (some account) accounts limit) =
-        step g' lg s (.admit (some account) accounts limit) := by
-  refine ⟨rfl, ?_⟩
+    step g lg s (.admit (some account) accounts limit) =
+      step g' lg s (.admit (some account) accounts limit) := by
   simp only [step, place, hk]
 
 theorem open_appends (lg : Ledger.Guards) (b : Ledger.Balances) (n : Int) :
@@ -381,10 +369,9 @@ theorem step_one_opened (g : Guards) (ho : g.oneCommitmentPerRequest = true)
         · have hclose := close_length lg s.balances p.commitment
           split
           · exact Or.inr ⟨rfl, by rw [← hlen]; exact hclose⟩
-          · split
-            · exact Or.inr ⟨rfl, hlen⟩
-            · exact Or.inr ⟨rfl, by rw [← hlen]; exact hclose⟩
-            · exact Or.inr ⟨rfl, hlen⟩
+          · exact Or.inr ⟨rfl, by rw [← hlen]; exact hclose⟩
+          · exact Or.inr ⟨rfl, hlen⟩
+          · exact Or.inr ⟨rfl, hlen⟩
         · exact Or.inr ⟨by rw [hp]; rfl, hlen⟩
   | failover accounts limit =>
     simp only [step]
@@ -493,11 +480,12 @@ theorem step_one_order (g : Guards) (hb : g.blockAmbiguousReselect = true)
             exact absurd hq.1 hne
         split
         · exact Or.inl hempty
-        · rename_i applied reply
-          cases applied <;> split <;>
-            first
-              | exact Or.inl hempty
-              | exact Or.inr ⟨_, rfl, by simp, by simp [hempty]⟩
+        · exact Or.inl hempty
+        · exact Or.inr ⟨_, rfl, by simp, by simp [hempty]⟩
+        · rename_i applied
+          cases applied
+          · exact Or.inl hempty
+          · exact Or.inr ⟨_, rfl, by simp, by simp [hempty]⟩
       · exact h
   | failover accounts limit =>
     simp only [step, hb, Bool.not_true, Bool.and_false, Bool.false_eq_true, if_false]

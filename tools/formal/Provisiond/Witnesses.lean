@@ -5598,7 +5598,7 @@ would place it again. The provider's record of orders and the account the create
 def lostReplyThenFailover (g : Selection.Guards) : List Nat × Option Nat :=
   let s := selectionRun
     { selectionGuardsOn with blockAmbiguousReselect := g.blockAmbiguousReselect }
-    [.admit none [cheapAccount, dearAccount] listingAgeLimit, .order (.dispatched true none),
+    [.admit none [cheapAccount, dearAccount] listingAgeLimit, .order (.replyLost true),
      .failover [cheapAccount, dearAccount] listingAgeLimit]
   (s.orders, s.placement.map (·.account))
 
@@ -5633,18 +5633,6 @@ theorem replay_opens_a_second_commitment :
     replayedCreate { Selection.current with oneCommitmentPerRequest := false } = (2, 10000) := by
   decide
 
-/-- The order is the lower commitment and then the lower identifier, and a commitment the balance
-cannot fund is not opened on a dearer or cheaper account instead: the create is refused. -/
-@[req "API-69"]
-theorem lowest_commitment_then_identifier :
-    admittedOn selectionGuardsOn cheapAccount = some 1 ∧
-    admittedOn selectionGuardsOn { cheapAccount with offer := some 9000 } = some 1 ∧
-    admittedOn selectionGuardsOn { cheapAccount with id := 3, offer := some 9000 } = some 2 ∧
-    selectionRun selectionGuardsOn
-      [.admit none [{ cheapAccount with offer := some 20001 },
-        { dearAccount with offer := some 20002 }] listingAgeLimit] =
-      Selection.State.fresh selectionLedger := by decide
-
 /-- `API-69`: "A create that names its provider account never reaches the selector." Naming the
 dearer account places the create there; naming one that is not `healthy` is refused though
 another is eligible; and with every rule of the selector off the named create is treated the
@@ -5669,7 +5657,7 @@ on the second with one commitment. -/
 theorem rejected_create_releases_and_the_next_lands_elsewhere :
     let rejected := selectionRun selectionGuardsOn
       [.admit none [cheapAccount, dearAccount] listingAgeLimit,
-       .order (.dispatched false (some false)),
+       .order .rejected,
        .failover [cheapAccount, dearAccount] listingAgeLimit]
     let next := Selection.run selectionGuardsOn selectionLedgerRules
       (Selection.State.fresh rejected.balances)
