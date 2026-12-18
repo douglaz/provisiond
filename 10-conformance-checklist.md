@@ -5180,5 +5180,8 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       before the create, and no request for that operation reached B. Record A
       `credentials_rejected`, submit a fresh create under a new key and assert it is admitted
       on B with one new commitment. Repeat with A left eligible and cheapest and assert the
-      fresh create is admitted on A. (`API-69`, `API-11`, `API-51`, `OPS-11`, `OPS-12`,
-      `LDG-32`, `API-63`)
+      fresh create is admitted on A. Separately, with an unnamed create admitted on A and
+      still `queued`, record A `terminated` and assert the create is failed
+      `conflict`/`account_terminated` with its commitment released, as a create that named A
+      is, and that nothing for it reaches B. (`API-69`, `API-11`, `API-51`, `OPS-11`,
+      `OPS-12`, `LDG-32`, `API-63`)

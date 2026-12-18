@@ -1164,7 +1164,10 @@ choice.
 The create then continues at step 5d exactly as a create naming the chosen provider account,
 and every refusal after selection is that account's own: the admission MUST NOT try a second
 account. The chosen account is recorded on the operation in the admitting transaction and is
-the `provider_account` of the operation and machine views (`WIR-10`, `WIR-11`).
+the `provider_account` of the operation and machine views (`WIR-10`, `WIR-11`). From that write
+on, every requirement that speaks of a create naming a provider account reads the chosen one
+for this create, `API-63`'s transition of a `queued` create and `OPS-43`'s claim checks among
+them.
 
 **No eligible provider account is a refusal that commits nothing.** The create MUST be refused
 `conflict` with `details.reason: "no_eligible_provider_account"` and `retryable: true`
