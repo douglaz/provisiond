@@ -67,3 +67,8 @@ none of them.
 - Choosing by the lowest commitment sends new creates to the cheapest eligible account until
   it stops being cheapest or eligible. `SEC-43`'s distribution is of tenants across accounts,
   which assignment still decides; selection works inside one tenant's assignment.
+- `tools/formal/` gains `Provisiond.Selection`. Each guard has a refused and an admitted
+  witness and a row in `.github/workflows/ci.yml`. The order among eligible accounts is stated
+  in `API-69` and carried by the model's selector, and no theorem is claimed about it. A
+  theorem is not conformance (`ADR-0025`), and the checklist items stay open until a running
+  implementation demonstrates them.

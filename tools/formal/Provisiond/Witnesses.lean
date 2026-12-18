@@ -20,6 +20,7 @@ import Provisiond.PayFirstPilot
 import Provisiond.PilotStop
 import Provisiond.SpendCap
 import Provisiond.PayFirst
+import Provisiond.Selection
 /-! Historical defects as executable witnesses. Each one looked correct, was nearly built or was
 built, and broke; each is retained here so the trap cannot be re-laid without a red build.
 
@@ -5479,5 +5480,205 @@ theorem unquarantined_restore_requests_again :
     restoredQueuedCreate { restoreRulesOn with quarantineOnRestore := false } = 2 := by decide
 
 end PayFirst
+
+section Selection
+
+/-! ## A create that names no provider account -/
+
+/-- Every `Provisiond.Selection` guard on, written out. Each witness below takes one field from
+the guards it is given and the rest from here. -/
+def selectionGuardsOn : Selection.Guards := ⟨true, true, true, true, true, true⟩
+
+/-- Every `Provisiond.Ledger` rule on, written out: no `ci.yml` row for that module reaches a
+witness of this section. -/
+def selectionLedgerRules : Ledger.Guards := ⟨true, true, true, true, true, true, true⟩
+
+/-- A tenant holding 20,000 satoshis and no commitment. -/
+def selectionLedger : Ledger.Balances := ⟨20000, [], 0, 0⟩
+
+/-- An offer-listing age of 3,600 seconds. -/
+def listingAgeLimit : Nat := 3600
+
+/-- Account 1, assigned, `healthy`, ordering, its listing 60 seconds old, pricing the offer at a
+5,000-satoshi commitment. -/
+def cheapAccount : Selection.Account := ⟨1, true, .healthy, true, 60, some 5000⟩
+
+/-- Account 2, the same at 9,000 satoshis. -/
+def dearAccount : Selection.Account := ⟨2, true, .healthy, true, 60, some 9000⟩
+
+/-- One request, under one key, from the 20,000-satoshi ledger. -/
+def selectionRun (g : Selection.Guards) (events : List Selection.Event) : Selection.State :=
+  Selection.run g selectionLedgerRules (Selection.State.fresh selectionLedger) events
+
+/-- The account an unnamed create is admitted on, over account 1 as given and account 2. -/
+def admittedOn (g : Selection.Guards) (first : Selection.Account) : Option Nat :=
+  (selectionRun g [.admit none [first, dearAccount] listingAgeLimit]).placement.map (·.account)
+
+/-- The cheaper account is one the caller's tenant is not assigned to. -/
+def unassignedCheapest (g : Selection.Guards) : Option Nat :=
+  admittedOn { selectionGuardsOn with requireAssigned := g.requireAssigned }
+    { cheapAccount with assigned := false }
+
+/-- `API-69`: "a tenant is never placed on a provider account it is not assigned to". The create
+lands on the assigned account. -/
+@[req "API-17b"]
+theorem unassigned_account_is_passed_over : unassignedCheapest Selection.current = some 2 := by
+  decide
+/-- Without the assignment test the tenant orders in an account it was never given. -/
+@[req "API-17b"]
+theorem unassigned_account_is_chosen :
+    unassignedCheapest { Selection.current with requireAssigned := false } = some 1 := by decide
+
+/-- The cheaper account is recorded `account_unreachable`, `credentials_rejected` or
+`terminated`, in turn. -/
+def unhealthyCheapest (g : Selection.Guards) : List (Option Nat) :=
+  [AccountStatus.Status.accountUnreachable, .credentialsRejected, .terminated].map fun status =>
+    admittedOn { selectionGuardsOn with requireHealthy := g.requireHealthy }
+      { cheapAccount with status := status }
+
+/-- `API-69`'s second condition: the status is `healthy`. Each create lands on the healthy
+account. -/
+@[req "API-69"]
+theorem unhealthy_account_is_passed_over :
+    unhealthyCheapest Selection.current = [some 2, some 2, some 2] := by decide
+/-- Without the status test each create is committed to an account that cannot take the order. -/
+@[req "API-69"]
+theorem unhealthy_account_is_chosen :
+    unhealthyCheapest { Selection.current with requireHealthy := false } =
+      [some 1, some 1, some 1] := by decide
+
+/-- The cheaper account has `allow_orders` false, so its descriptor declares no ordering
+capability. -/
+def ordersDisabledCheapest (g : Selection.Guards) : Option Nat :=
+  admittedOn { selectionGuardsOn with requireAllowOrders := g.requireAllowOrders }
+    { cheapAccount with allowOrders := false }
+
+/-- `API-69`'s fourth condition, which `DOM-16` withholds while `allow_orders` is false. The
+create lands on the account that orders. -/
+@[req "API-69"]
+theorem order_disabled_account_is_passed_over :
+    ordersDisabledCheapest Selection.current = some 2 := by decide
+/-- Without the capability test the create is committed to an account that may not order. -/
+@[req "API-69"]
+theorem order_disabled_account_is_chosen :
+    ordersDisabledCheapest { Selection.current with requireAllowOrders := false } = some 1 := by
+  decide
+
+/-- The cheaper account's listing is 3,601 seconds old; then, read afresh, it no longer holds the
+offer at all. The account each create is admitted on. -/
+def staleListingOfferGone (g : Selection.Guards) : Option Nat × Option Nat :=
+  let rules := { selectionGuardsOn with requireFreshSellable := g.requireFreshSellable }
+  (admittedOn rules { cheapAccount with listingAge := 3601 },
+   admittedOn rules { cheapAccount with offer := none })
+
+/-- `API-69`'s third condition: a listing no older than the offer-listing age that holds the
+offer. Both creates land on the account whose listing is current. -/
+@[req "API-69"]
+theorem stale_or_gone_offer_is_passed_over :
+    staleListingOfferGone Selection.current = (some 2, some 2) := by decide
+/-- Without the listing test a create is committed on a price read too long ago, and another to
+an account whose offer has gone. -/
+@[req "API-69"]
+theorem stale_or_gone_offer_is_chosen :
+    staleListingOfferGone { Selection.current with requireFreshSellable := false } =
+      (some 1, some 1) := by decide
+
+/-- A listing exactly as old as the offer-listing age is current (`API-7`), and with no account
+eligible the request is refused with the ledger untouched. -/
+@[req "API-69"]
+theorem listing_at_the_age_is_current_and_none_eligible_refuses :
+    admittedOn selectionGuardsOn { cheapAccount with listingAge := 3600 } = some 1 ∧
+    selectionRun selectionGuardsOn
+      [.admit none [{ cheapAccount with status := .terminated },
+        { dearAccount with offer := none }] listingAgeLimit] =
+      Selection.State.fresh selectionLedger := by decide
+
+/-- A create on the cheaper account whose order lands while its reply is lost, then a step that
+would place it again. The provider's record of orders and the account the create is bound to. -/
+def lostReplyThenFailover (g : Selection.Guards) : List Nat × Option Nat :=
+  let s := selectionRun
+    { selectionGuardsOn with blockAmbiguousReselect := g.blockAmbiguousReselect }
+    [.admit none [cheapAccount, dearAccount] listingAgeLimit, .order (.dispatched true none),
+     .failover [cheapAccount, dearAccount] listingAgeLimit]
+  (s.orders, s.placement.map (·.account))
+
+/-- `API-69`: "Once admitted, the create is bound to its chosen account for the operation's
+life." The one order stays where it landed. -/
+@[req "API-69"]
+theorem lost_reply_stays_on_its_account :
+    lostReplyThenFailover Selection.current = ([1], some 1) := by decide
+/-- Selected again, the create is ordered on the second account while the first order stands:
+two machines for one request. -/
+@[req "API-69"]
+theorem lost_reply_is_ordered_again_elsewhere :
+    lostReplyThenFailover { Selection.current with blockAmbiguousReselect := false } =
+      ([1, 2], some 2) := by decide
+
+/-- The same create sent twice under one key. The commitments open and the satoshis reserved. -/
+def replayedCreate (g : Selection.Guards) : Nat × Int :=
+  let s := selectionRun
+    { selectionGuardsOn with oneCommitmentPerRequest := g.oneCommitmentPerRequest }
+    [.admit none [cheapAccount, dearAccount] listingAgeLimit,
+     .admit none [cheapAccount, dearAccount] listingAgeLimit]
+  (s.balances.commitments.length, s.balances.reserved)
+
+/-- `API-69`: "A re-send under the same key returns the stored operation". One commitment of
+5,000 satoshis. -/
+@[req "API-69"]
+theorem replay_opens_no_second_commitment : replayedCreate Selection.current = (1, 5000) := by
+  decide
+/-- Selected again, the replay opens a second commitment for the one request. -/
+@[req "API-69"]
+theorem replay_opens_a_second_commitment :
+    replayedCreate { Selection.current with oneCommitmentPerRequest := false } = (2, 10000) := by
+  decide
+
+/-- The order is the lower commitment and then the lower identifier, and a commitment the balance
+cannot fund is not opened on a dearer or cheaper account instead: the create is refused. -/
+@[req "API-69"]
+theorem lowest_commitment_then_identifier :
+    admittedOn selectionGuardsOn cheapAccount = some 1 ∧
+    admittedOn selectionGuardsOn { cheapAccount with offer := some 9000 } = some 1 ∧
+    admittedOn selectionGuardsOn { cheapAccount with id := 3, offer := some 9000 } = some 2 ∧
+    selectionRun selectionGuardsOn
+      [.admit none [{ cheapAccount with offer := some 20001 },
+        { dearAccount with offer := some 20002 }] listingAgeLimit] =
+      Selection.State.fresh selectionLedger := by decide
+
+/-- `API-69`: "A create that names its provider account never reaches the selector." Naming the
+dearer account places the create there; naming one that is not `healthy` is refused though
+another is eligible; and with every rule of the selector off the named create is treated the
+same. -/
+@[req "API-69"]
+theorem named_create_reads_its_own_account :
+    let off : Selection.Guards := ⟨false, false, false, false, true, true⟩
+    let unhealthy := [{ cheapAccount with status := .accountUnreachable }, dearAccount]
+    (selectionRun selectionGuardsOn
+      [.admit (some 2) [cheapAccount, dearAccount] listingAgeLimit]).placement.map (·.account) =
+      some 2 ∧
+    selectionRun selectionGuardsOn [.admit (some 1) unhealthy listingAgeLimit] =
+      Selection.State.fresh selectionLedger ∧
+    selectionRun off [.admit (some 1) unhealthy listingAgeLimit] =
+      Selection.State.fresh selectionLedger := by decide
+
+/-- The provider rejects the order before accepting it: the create is `failed`, nothing was
+ordered, its commitment is closed and the whole balance is available again (`OPS-11`,
+`LDG-32`). A fresh create, sent once the first account is recorded `credentials_rejected`, lands
+on the second with one commitment. -/
+@[req "API-69"]
+theorem rejected_create_releases_and_the_next_lands_elsewhere :
+    let rejected := selectionRun selectionGuardsOn
+      [.admit none [cheapAccount, dearAccount] listingAgeLimit,
+       .order (.dispatched false (some false)),
+       .failover [cheapAccount, dearAccount] listingAgeLimit]
+    let next := Selection.run selectionGuardsOn selectionLedgerRules
+      (Selection.State.fresh rejected.balances)
+      [.admit none [{ cheapAccount with status := .credentialsRejected }, dearAccount]
+        listingAgeLimit]
+    (rejected.placement.map (·.status), rejected.orders, rejected.balances.available) =
+      (some .failed, [], 20000) ∧
+    (next.placement.map (·.account), next.balances.reserved) = (some 2, 9000) := by decide
+
+end Selection
 
 end Provisiond.Witnesses

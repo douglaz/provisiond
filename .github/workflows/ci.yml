@@ -1046,6 +1046,22 @@ jobs:
       #     payment -- pending_payment_blocks_absent on absentWithPaymentPending;
       #   creditIsNotRefund (PRV-51): provider credit returned on delete becomes tenant
       #     balance -- delete_credit_reaches_no_tenant on creditReturnedOnDelete.
+      # A create that names no provider account (API-69, ADR-0055), Selection.current:
+      #   requireAssigned (API-17b, DOM-3): the cheapest provider account is one the tenant
+      #     was never assigned -- unassigned_account_is_passed_over on unassignedCheapest;
+      #   requireHealthy (WIR-29, SEC-46): the cheapest account is unreachable, rejected or
+      #     terminated -- unhealthy_account_is_passed_over on unhealthyCheapest;
+      #   requireAllowOrders (DOM-16): the cheapest account has allow_orders false --
+      #     order_disabled_account_is_passed_over on ordersDisabledCheapest;
+      #   requireFreshSellable (API-7, OVR-19): the cheapest account's listing is past the
+      #     offer-listing age, or no longer holds the offer --
+      #     stale_or_gone_offer_is_passed_over on staleListingOfferGone;
+      #   blockAmbiguousReselect (ADR-0014): a create whose order reply was lost is ordered
+      #     again on a second account -- lost_reply_stays_on_its_account on
+      #     lostReplyThenFailover;
+      #   oneCommitmentPerRequest (API-11): a replay under the same key opens a second
+      #     commitment -- replay_opens_no_second_commitment on replayedCreate.
+      # Its witnesses take Ledger's rules written out, never from that module's `current`.
       # Their witnesses take PayFirstPilot's and Restore's rules written out, never from
       # those modules' `current`, so the rows above for those modules red nothing here.
       # Each witness pins the other fields it reads, so a row reds its own witness alone.
@@ -1197,6 +1213,12 @@ jobs:
           PayFirst|deliveryBeforeExpiry|true|false|deliveredAtExpiry
           PayFirst|absentNeedsUnsettleable|true|false|absentWithPaymentPending
           PayFirst|creditIsNotRefund|true|false|creditReturnedOnDelete
+          Selection|requireAssigned|true|false|unassignedCheapest
+          Selection|requireHealthy|true|false|unhealthyCheapest
+          Selection|requireAllowOrders|true|false|ordersDisabledCheapest
+          Selection|requireFreshSellable|true|false|staleListingOfferGone
+          Selection|blockAmbiguousReselect|true|false|lostReplyThenFailover
+          Selection|oneCommitmentPerRequest|true|false|replayedCreate
           ROWS
           )
           # Assignment validation runs on every shard on every run, including a
@@ -1234,6 +1256,7 @@ jobs:
               'Rescue': 17, 'Rehost': 10, 'ProviderTraffic': 10, 'Period': 16,
               'Admission': 216, 'AccountStatus': 216, 'PayFirstPilot': 10,
               'PilotStop': 10, 'SpendCap': 10, 'PayFirst': 10,
+              'Selection': 10,
           }
           loads = [438, 1627, 814, 720, 712, 712, 712, 712]
           assignments = [[] for _ in range(total)]
