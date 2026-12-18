@@ -611,7 +611,7 @@ ones included, is demonstrated before the deployment accepts customer money, adm
 has a second machine in any provider account, or uses a second provider account.
 
 **OVR-21** **The opt-in's payable invoices have a UTC day ceiling and a UTC month ceiling, per
-provider account** (proposed 2026-12-18, `ADR-0054`). For every provider account with
+provider account** (added 2026-12-18, `ADR-0054`). For every provider account with
 `internal_pilot` enabled, the deployment MUST state a positive whole-satoshi
 `max_daily_invoice_sats` and a positive whole-satoshi `max_monthly_invoice_sats` (`OVR-19`) and
 MUST enforce both on every payable decision for that provider account (`PRV-51` step 3). They
@@ -643,7 +643,7 @@ replace neither.
   the count is the record's. A promotion or replacement of authoritative history is not a
   restart. `STO-54` says "Every promotion or replacement of authoritative history MUST enter
   the recovery-incident procedure, including a promotion expected to preserve every
-  acknowledged commit." While that incident's record is open (`STO-56`), the deployment MUST
+  acknowledged commit." While any recovery incident record is open (`STO-56`), the deployment MUST
   record every invoice for the provider account refused. See `OVR-20` for the pilot's safe stop
   and what follows a promotion.
 

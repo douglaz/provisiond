@@ -23,11 +23,13 @@ What is composed and not restated:
 The invoice decision arrives as its verdict: the price ceiling and the caps are
 `Provisiond.PayFirstPilot.payable`'s, the ceilings `Provisiond.SpendCap.approve`'s and the opt-in
 `Provisiond.PilotStop`'s. The payer's authorizations are `Provisiond.PayFirstPilot.step`'s.
+The settings reads represent a channel that offers both renewal and credit auto-apply.
 
 What the model omits. A restore lands on `backup`, any earlier state of the record, and keeps the
 provider's count of requests; nothing here says which states a backup can hold. The move to
-`needs_reconciliation` that follows a refusal or a lost reply is not an event, so a worker that
-keeps running is the worse case and the one checked. A deficiency is one amount in
+`needs_reconciliation` that follows a refusal, a lost reply or evidence of an unapproved
+payment path is outside these events. The handoff and debit still check that evidence while
+the worker is running. A deficiency is one amount in
 millisatoshis, the confirmed payment of a matching-currency invoice; its valuation across
 currencies, its two components and its once-per-hash key are
 `Provisiond.PayFirstPilot.recordDeficiency`'s. The commitment is open or released and has no
@@ -50,6 +52,8 @@ namespace Provisiond.PayFirst
 * `paidOnProviderRecord` (`PRV-51` step 5): without it the payer's report marks the invoice paid.
 * `debitNeedsPaid` (`PRV-51` step 1): "An accepted unpaid order has bought nothing: it licenses
   no customer debit."
+* `unapprovedPathBlocks` (`PRV-51`): evidence of "a change, applied credit, or any settlement
+  outside the approved payer" blocks handoff and customer debit.
 * `deliveryBeforeExpiry` (`PRV-51`): "A machine first observed delivered at or after expiry MUST
   NOT authorize the customer debit."
 * `absentNeedsUnsettleable` (`PRV-51` step 6): an unpaid create resolves `absent` only once no
@@ -64,6 +68,7 @@ structure Guards where
   refusedIsFinal : Bool
   paidOnProviderRecord : Bool
   debitNeedsPaid : Bool
+  unapprovedPathBlocks : Bool
   deliveryBeforeExpiry : Bool
   absentNeedsUnsettleable : Bool
   creditIsNotRefund : Bool
@@ -79,6 +84,7 @@ def current : Guards := {
     refusedIsFinal := true,
     paidOnProviderRecord := true,
     debitNeedsPaid := true,
+    unapprovedPathBlocks := true,
     deliveryBeforeExpiry := true,
     absentNeedsUnsettleable := true,
     creditIsNotRefund := true }
@@ -118,6 +124,10 @@ structure State where
   invoice : Option Invoice
   /-- Step 3's payable or refused decision. -/
   decision : Option Decision
+  /-- UTC instant of the transaction recording the decision (`STO-61`). -/
+  decisionAt : Option Nat
+  /-- Evidence that the settings changed or that payment used an unapproved path. -/
+  unapprovedPath : Bool
   /-- The provider's record shows the matching invoice paid, with the paid period's expiry. -/
   paidExpiry : Option Nat
   /-- The instant delivery was first observed. -/
@@ -147,7 +157,8 @@ structure State where
 def State.fresh (debitSats : Nat) : State :=
   { row := { status := .queued, claim := ⟨0⟩, record := 0, revision := 0 },
     aboutToOrder := false, accepted := false, renewalOff := false, creditOff := false,
-    marker := false, invoice := none, decision := none, paidExpiry := none, deliveredAt := none,
+    marker := false, invoice := none, decision := none, decisionAt := none, unapprovedPath := false,
+    paidExpiry := none, deliveredAt := none,
     resolution := none, commitmentOpen := true, debitSats := debitSats, ledger := 0, costMsat := 0,
     deficiencyMsat := 0, spendableCreditMsat := 0, mayRequest := false, awaitingReply := false,
     requests := 0 }
@@ -175,10 +186,10 @@ def working (s : State) : Bool := s.row.status == .running
 def readsAllow (g : Guards) (s : State) : Bool :=
   s.accepted && (!g.renewalReadGates || s.renewalOff) && (!g.creditReadGates || s.creditOff)
 
-/-- Whether the request may leave: behind this process's own marker, or without
-`markerBeforeRequest` wherever the readings allow and no invoice is recorded. -/
+/-- The settings still read off and either this process holds the marker or the marker guard
+is off and there is no recorded invoice. -/
 def maySend (g : Guards) (s : State) : Bool :=
-  if g.markerBeforeRequest then s.mayRequest else readsAllow g s && s.invoice.isNone
+  readsAllow g s && (if g.markerBeforeRequest then s.mayRequest else s.invoice.isNone)
 
 /-- Whether a decision may be written: once, or without `refusedIsFinal` over a refusal. -/
 def mayDecide (g : Guards) (s : State) : Bool :=
@@ -206,7 +217,7 @@ unapproved payment path MUST remain out of ordinary settlement and MUST NOT auth
 debit." `LDG-39` says "Debit against the original commitment." -/
 @[req "LDG-39"]
 def debitAuthorized (g : Guards) (s : State) : Bool :=
-  settlementEvidence g s && s.decision == some .payable &&
+  settlementEvidence g s && s.decision == some .payable && !s.unapprovedPath &&
     PayFirstPilot.customerDebitAuthorized .observed s.commitmentOpen
 
 /-- The settlement transaction: the guarded status write, then the one customer debit. -/
@@ -227,7 +238,8 @@ create is unresolved, the invoice unexpired, and provider payment unrecorded." -
 def payerHandoff (s : State) (now : Nat) : Option Invoice :=
   match s.invoice with
   | some inv =>
-    if s.decision = some .payable ∧ s.resolution = none ∧ s.paidExpiry = none ∧ now < inv.expiry
+    if s.decision = some .payable ∧ s.unapprovedPath = false ∧ s.resolution = none ∧
+        s.paidExpiry = none ∧ now < inv.expiry
     then some inv else none
   | none => none
 
@@ -246,8 +258,10 @@ inductive Event
   | invoiceRequest
   /-- Its reply arrives and the invoice is recorded. A lost reply is this event never coming. -/
   | recordedInvoice (invoice : Invoice)
-  /-- Step 3's decision, as its verdict. -/
-  | decideInvoice (payable : Bool)
+  /-- Step 3's verdict and the UTC instant of its recording transaction. -/
+  | decideInvoice (payable : Bool) (instant : Nat)
+  /-- Evidence of a settings change, applied credit or payment outside the approved payer. -/
+  | unapprovedPaymentPath
   /-- The payer says it paid, and what expiry it expects. -/
   | payerReports (expiry : Nat)
   /-- Step 5: the provider's record shows the invoice with this hash paid through `expiry`. -/
@@ -279,7 +293,7 @@ def step (g : Guards) (cg : Claim.Guards) (p : Restore.Params) (s : State) : Eve
   | .claim => { s with row := (Claim.claim true s.row).1 }
   | .orderAccepted => if working s then { s with aboutToOrder := true, accepted := true } else s
   | .renewalRead shownOff =>
-    if working s && s.accepted then { s with renewalOff := shownOff } else s
+    if working s && s.accepted then { s with renewalOff := shownOff, creditOff := false } else s
   | .creditRead shownOff =>
     if working s && s.accepted then { s with creditOff := shownOff } else s
   | .requestMarker =>
@@ -293,10 +307,11 @@ def step (g : Guards) (cg : Claim.Guards) (p : Restore.Params) (s : State) : Eve
     if s.awaitingReply && s.invoice.isNone then
       { s with invoice := some invoice, awaitingReply := false }
     else s
-  | .decideInvoice payable =>
+  | .decideInvoice payable instant =>
     if working s && s.invoice.isSome && mayDecide g s then
-      { s with decision := some (if payable then .payable else .refused) }
+      { s with decision := some (if payable then .payable else .refused), decisionAt := some instant }
     else s
+  | .unapprovedPaymentPath => { s with unapprovedPath := g.unapprovedPathBlocks || s.unapprovedPath }
   | .payerReports expiry =>
     if !g.paidOnProviderRecord && s.invoice.isSome && s.paidExpiry.isNone then
       { s with paidExpiry := some expiry }
@@ -469,11 +484,12 @@ theorem step_single (g : Guards) (hm : g.markerBeforeRequest = true) (cg : Claim
     split
     · rename_i hc
       simp only [working, maySend, hm, if_true, Bool.and_eq_true, beq_iff_eq] at hc
-      obtain ⟨hr, hk⟩ := h2 hc.2
+      obtain ⟨hr, hk⟩ := h2 hc.2.2
       simp [Single, hr, hk, hc.1]
     · exact ⟨h1, h2, h3, h4⟩
   | recordedInvoice invoice => simp only [step]; split <;> exact ⟨h1, h2, h3, h4⟩
-  | decideInvoice payable => simp only [step]; split <;> exact ⟨h1, h2, h3, h4⟩
+  | decideInvoice payable instant => simp only [step]; split <;> exact ⟨h1, h2, h3, h4⟩
+  | unapprovedPaymentPath => exact ⟨h1, h2, h3, h4⟩
   | payerReports expiry => simp only [step]; split <;> exact ⟨h1, h2, h3, h4⟩
   | providerPaid hash expiry =>
     simp only [step]; split <;> (try split) <;> exact ⟨h1, h2, h3, h4⟩
@@ -542,13 +558,14 @@ theorem marker_needs_both_readings_off (g : Guards) (hr : g.renewalReadGates = t
 /-! ## Restart and restore -/
 
 /-- `STO-61`: "An ordinary restart MUST recover the same request marker and recorded invoice." The
-restart also leaves the decision, the payment and delivery evidence and the provider's count of
-requests where they were, and so what the payer's read returns. -/
+restart also preserves the decision and its UTC transaction instant, the provider's count of
+requests and what the payer's read returns. -/
 @[req "STO-61"]
 theorem restart_recovers_marker_and_invoice (g : Guards) (hr : g.restartRecovers = true)
     (cg : Claim.Guards) (p : Restore.Params) (s : State) :
     (step g cg p s .restart).marker = s.marker ∧ (step g cg p s .restart).invoice = s.invoice ∧
       (step g cg p s .restart).decision = s.decision ∧
+      (step g cg p s .restart).decisionAt = s.decisionAt ∧
       (step g cg p s .restart).requests = s.requests ∧
       ∀ now, payerHandoff (step g cg p s .restart) now = payerHandoff s now := by
   simp [step, hr, payerHandoff]
@@ -572,7 +589,8 @@ theorem step_parked (g : Guards) (cg : Claim.Guards) (p : Restore.Params)
   | requestMarker => simp only [step, hidle]; exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
   | invoiceRequest => simp only [step, hidle]; exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
   | recordedInvoice invoice => simp only [step]; split <;> exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
-  | decideInvoice payable => simp only [step, hidle]; exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
+  | decideInvoice payable instant => simp only [step, hidle]; exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
+  | unapprovedPaymentPath => exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
   | payerReports expiry => simp only [step]; split <;> exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
   | providerPaid hash expiry =>
     simp only [step]; split <;> (try split) <;> exact ⟨⟨hnq, hnr, hmr⟩, rfl⟩
@@ -625,7 +643,8 @@ theorem step_keeps_refusal (g : Guards) (hf : g.refusedIsFinal = true) (cg : Cla
     (h : s.decision = some .refused) : (step g cg p s e).decision = some .refused := by
   cases e with
   | restore backup => simp [Event.isRestore] at he
-  | decideInvoice payable => simp [step, mayDecide, hf, h]
+  | decideInvoice payable instant => simp [step, mayDecide, hf, h]
+  | unapprovedPaymentPath => exact h
   | settle outcomes =>
     rcases settle_outcome g cg p s outcomes with hs | ⟨-, -, -, hs⟩ <;> rw [hs] <;> exact h
   | resolve resolution listed readAt payerOpen =>
@@ -670,6 +689,16 @@ theorem refused_is_absorbing (g : Guards) (hf : g.refusedIsFinal = true) (cg : C
 
 /-! ## Paid, delivered, debited -/
 
+/-- `PRV-51`: with evidence of a change or unapproved payment, "the driver MUST refuse a payable
+handoff", and the settlement "MUST NOT authorize a customer debit". Without
+`unapprovedPathBlocks`, `Provisiond.Witnesses.unapproved_path_hands_off_and_debits` does both. -/
+@[req "PRV-51"]
+theorem unapproved_path_blocks_handoff_and_debit (g : Guards) (hb : g.unapprovedPathBlocks = true)
+    (cg : Claim.Guards) (p : Restore.Params) (s : State) (now : Nat) :
+    payerHandoff (step g cg p s .unapprovedPaymentPath) now = none ∧
+      debitAuthorized g (step g cg p s .unapprovedPaymentPath) = false := by
+  cases hinv : s.invoice <;> simp [step, hb, payerHandoff, hinv, debitAuthorized]
+
 /-- `PRV-51` step 5: "The create treats the invoice as paid only on the provider's record showing
 it paid; the payer's report alone does not." The record of payment appears only with the
 provider's record of the recorded invoice's own hash, or in a restored backup. -/
@@ -707,7 +736,8 @@ theorem paid_only_on_provider_record (g : Guards) (hp : g.paidOnProviderRecord =
   | requestMarker => simp only [step] at h; split at h <;> simp [h0] at h
   | invoiceRequest => simp only [step] at h; split at h <;> simp [h0] at h
   | recordedInvoice invoice => simp only [step] at h; split at h <;> simp [h0] at h
-  | decideInvoice payable => simp only [step] at h; split at h <;> simp [h0] at h
+  | decideInvoice payable instant => simp only [step] at h; split at h <;> simp [h0] at h
+  | unapprovedPaymentPath => simp [step, h0] at h
   | delivery at_ => simp only [step] at h; split at h <;> simp [h0] at h
   | deleteCredit msat => simp only [step] at h; split at h <;> simp [h0] at h
 
@@ -719,7 +749,7 @@ theorem debitAuthorized_evidence (g : Guards) (hp : g.debitNeedsPaid = true)
   simp only [debitAuthorized, settlementEvidence, paidOnRecord, deliveredInTime, hp, hd,
     PayFirstPilot.customerDebitAuthorized, Bool.and_eq_true, beq_iff_eq, Bool.not_true,
     Bool.false_or] at h
-  obtain ⟨⟨⟨hpaid, hdel⟩, hdec⟩, hopen⟩ := h
+  obtain ⟨⟨⟨⟨hpaid, hdel⟩, hdec⟩, -⟩, hopen⟩ := h
   cases hda : s.deliveredAt with
   | none => simp [hda] at hdel
   | some delivered =>
@@ -831,7 +861,8 @@ theorem step_debited_once (g : Guards) (hc : g.creditIsNotRefund = true) (cg : C
   | requestMarker => simp only [step]; split <;> exact ⟨hdeb, hled⟩
   | invoiceRequest => simp only [step]; split <;> exact ⟨hdeb, hled⟩
   | recordedInvoice invoice => simp only [step]; split <;> exact ⟨hdeb, hled⟩
-  | decideInvoice payable => simp only [step]; split <;> exact ⟨hdeb, hled⟩
+  | decideInvoice payable instant => simp only [step]; split <;> exact ⟨hdeb, hled⟩
+  | unapprovedPaymentPath => exact ⟨hdeb, hled⟩
   | payerReports expiry => simp only [step]; split <;> exact ⟨hdeb, hled⟩
   | delivery at_ => simp only [step]; split <;> exact ⟨hdeb, hled⟩
 
@@ -940,34 +971,40 @@ theorem coverage_through_paid_expiry (g : Guards) (hp : g.debitNeedsPaid = true)
   rw [hcovered t]
   simp [Funding.Covered, Funding.Inside]
 
-/-- The same span from a machine's first seed (`Provisiond.Funding.unmarked_lifecycle_coverage`):
-every second from delivery to the paid expiry is priced once, by a metered interval or by the
-prepaid first unit the settlement debited, and no second by both. -/
+/-- The same span from an unmarked subject's first seed
+(`Provisiond.Funding.unmarked_lifecycle_coverage`): every second from delivery to the paid expiry
+is priced once, by a metered interval or by the prepaid first unit when the funding state
+records one. The meter prices no second outside that span. -/
 @[req "PRV-51"]
 theorem first_seed_priced_through_paid_expiry (g : Guards) (hp : g.debitNeedsPaid = true)
     (hd : g.deliveryBeforeExpiry = true) (s : State) (ha : debitAuthorized g s = true)
     (fp : Funding.Params) (hs : fp.startsAtMark = true) (hk : fp.usageKeyFrom = .incrementEnd)
     (hmd : fp.markDiscards = true) (he : fp.seedOnBillable = true) (hx : fp.exitPosts = true)
-    (initial : Funding.World) (origin : Nat) (hm : initial.mark = none)
+    (initial : Funding.World) (hm : initial.mark = none)
     (hcov : initial.markCovers) (hempty : initial.charged = []) (hu : initial.prepaid = none)
     (hnq : initial.quarantined = false) (rate : Rat) (hrate : 0 ≤ rate) :
     ∃ delivered expiry, s.deliveredAt = some delivered ∧ s.paidExpiry = some expiry ∧
       delivered < expiry ∧
-      (origin ≤ delivered →
-        let w := Funding.exitSubject fp (Funding.seed fp initial delivered) expiry rate
-        (∀ t, delivered ≤ t → t < expiry → Funding.Covered w.charged t ∨ Funding.Prepaid w t) ∧
-          ∀ t, Funding.Prepaid w t → ¬ Funding.Covered w.charged t) := by
+      let w := Funding.exitSubject fp (Funding.seed fp initial delivered) expiry rate
+      (∀ t, Funding.Covered w.charged t ↔
+        delivered ≤ t ∧ t < expiry ∧ ¬ Funding.Prepaid w t) ∧
+      (∀ t, delivered ≤ t → t < expiry → Funding.Covered w.charged t ∨ Funding.Prepaid w t) ∧
+      w.charged.Pairwise (fun a b => ∀ t, ¬ (Funding.Inside t a ∧ Funding.Inside t b)) := by
   obtain ⟨delivered, expiry, hda, hpe, hlt, -, -⟩ := debitAuthorized_evidence g hp hd s ha
-  refine ⟨delivered, expiry, hda, hpe, hlt, fun ho => ?_⟩
-  have trace : Funding.LifecycleTrace fp initial origin
+  refine ⟨delivered, expiry, hda, hpe, hlt, ?_⟩
+  have trace : Funding.LifecycleTrace fp initial delivered
       (Funding.exitSubject fp (Funding.seed fp initial delivered) expiry rate) expiry none
       ([] ++ [(delivered, expiry)]) (some expiry) :=
     Funding.LifecycleTrace.exit
-      (Funding.LifecycleTrace.enter (Funding.LifecycleTrace.initial (p := fp) hnq) delivered ho)
+      (Funding.LifecycleTrace.enter (Funding.LifecycleTrace.initial (p := fp) hnq) delivered
+        (Nat.le_refl _))
       expiry rate (Nat.le_of_lt hlt) hrate
-  obtain ⟨-, hpriced, hnotboth, -⟩ :=
-    Funding.unmarked_lifecycle_coverage fp hs hk hmd he hx initial origin hm hcov hempty hu trace
-  exact ⟨fun t h1 h2 => hpriced t (by simp [Funding.Covered, Funding.Inside, h1, h2]), hnotboth⟩
+  obtain ⟨hcovered, hpriced, _, hdisjoint⟩ :=
+    Funding.unmarked_lifecycle_coverage fp hs hk hmd he hx initial delivered hm hcov hempty hu trace
+  refine ⟨fun t => ?_, fun t h1 h2 => hpriced t (by simp [Funding.Covered, Funding.Inside, h1, h2]),
+    hdisjoint⟩
+  rw [hcovered t]
+  simp [Funding.Covered, Funding.Inside, and_assoc]
 
 /-- `LDG-39`: "If there is confirmed payment and no authorized customer debit on absent or
 abandoned resolution, or on observed resolution after release, record the operator deficiency in

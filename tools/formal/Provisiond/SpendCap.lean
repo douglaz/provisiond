@@ -70,7 +70,7 @@ structure Ceiling where
   deriving DecidableEq, Repr
 
 /-- `OVR-21`'s two ceilings over the given UTC day and UTC month boundaries, from whole satoshis.
-A missing value is zero. -/
+Encode an absent configuration value as zero and keep both entries. -/
 @[req "OVR-21"]
 def pilotCeilings (days months : List Nat) (maxDailySats maxMonthlySats : Nat) : List Ceiling :=
   [⟨days, PayFirstPilot.exactMsat maxDailySats⟩, ⟨months, PayFirstPilot.exactMsat maxMonthlySats⟩]
@@ -183,9 +183,7 @@ theorem approval_fits_cap (g : Guards) (cs : List Ceiling) (w : World) (account 
   simp only [approve, fits, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   exact (h.2 c hc).2
 
-/-- `OVR-21`: "A missing ceiling refuses every invoice." -/
-@[req "OVR-21"]
-theorem missing_ceiling_refuses (g : Guards) (cs : List Ceiling) (w : World) (c : Ceiling)
+theorem zero_ceiling_refuses (g : Guards) (cs : List Ceiling) (w : World) (c : Ceiling)
     (hc : c ∈ cs) (h0 : c.limitMsat = 0) (account instant msat : Nat) :
     approve g cs w account instant msat = false := by
   cases h : approve g cs w account instant msat
@@ -193,6 +191,26 @@ theorem missing_ceiling_refuses (g : Guards) (cs : List Ceiling) (w : World) (c 
   · simp only [approve, fits, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
     have := (h.2 c hc).1
     omega
+
+/-- `OVR-21`: "A missing ceiling refuses every invoice." The day and month each have a slot in
+`pilotCeilings`, including when their value is absent. -/
+@[req "OVR-21"]
+theorem missing_ceiling_refuses (g : Guards) (days months : List Nat)
+    (daily monthly : Nat) (h : daily = 0 ∨ monthly = 0) (w : World) (account instant msat : Nat) :
+    approve g (pilotCeilings days months daily monthly) w account instant msat = false := by
+  rcases h with rfl | rfl
+  · exact zero_ceiling_refuses g _ w ⟨days, 0⟩ (by simp [pilotCeilings, PayFirstPilot.exactMsat])
+      rfl account instant msat
+  · exact zero_ceiling_refuses g _ w ⟨months, 0⟩ (by simp [pilotCeilings, PayFirstPilot.exactMsat])
+      rfl account instant msat
+
+/-- `OVR-21`: "While any recovery incident record is open (`STO-56`), the deployment MUST
+record every invoice for the provider account refused." -/
+@[req "OVR-21"]
+theorem open_incident_refuses (g : Guards) (hi : g.incidentRefuses = true) (cs : List Ceiling)
+    (w : World) (hw : w.incidentOpen = true) (account instant msat : Nat) :
+    approve g cs w account instant msat = false := by
+  simp [approve, hi, hw]
 
 /-- `OVR-20`: "No projected refund, credit return or customer debit reduces gross spend." Money
 that comes back, in whatever window, leaves every later approval as it would have been. -/

@@ -640,8 +640,8 @@ exist precisely for the cases where money moved and nobody is sure.
 
 **STO-61** For a pay-first create, the ordered outcomes and evidence of `PRV-51` MUST be
 durable and append-only under its operation identifier, including the marker committed before
-the invoice request, the encoded invoice, the payable or refused decision, and subsequent
-payment and resolution evidence. The payer handoff reads this
+the invoice request, the encoded invoice, the payable or refused decision with its UTC
+transaction instant, and subsequent payment and resolution evidence. The payer handoff reads this
 restricted record. The encoded invoice MUST NOT appear in `request_summary`, operation views
 or logs. An ordinary restart MUST recover the same request marker and recorded invoice.
 With the request marker, retain the exact claim-rechecked minor amounts and currency for the
@@ -659,7 +659,10 @@ any confirmed payment evidence, the offer's native currency, the retained conver
 (the accepted rational, its source, observation time, approval evidence and rounding rule),
 and the claim-rechecked period, setup and cap amounts MUST survive operation retention with it,
 for as long as a late BTC-only payment can still need valuing under `LDG-39` or the order can
-still affect accrual under `LDG-75`.
+still affect accrual under `LDG-75`. `OVR-21` says "A decision's provider account, instant and
+decoded amount MUST stay readable until its month window has ended." Until that window ends,
+the payable or refused decision and its UTC transaction instant MUST survive operation
+retention with the provider account and decoded amount.
 *Amended 2026-12-17 (`pv-rpv0`): the survival clause names the invoice identity, currency,
 conversion and cap inputs.*
 

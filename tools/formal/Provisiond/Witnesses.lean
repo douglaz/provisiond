@@ -5005,21 +5005,22 @@ def pilotStopPayable (g : PilotStop.Guards) (events : List PilotStop.Event) : Na
 
 /-- A create admitted at the rehearsal's price, the restart with `allow_orders` false, then its
 claim and its 10,643-satoshi invoice. -/
-def queuedCreateAfterStop (g : PilotStop.Guards) : Nat :=
-  pilotStopPayable { g with refuseWhileOptInOff := true }
-    [.admit ⟨450, 0⟩ pilotTerms, .stop, .claim 0, .decide 0 10643000]
+def queuedCreateAfterStop (g : PilotStop.Guards) : List PilotStop.Phase :=
+  (PilotStop.run { g with refuseWhileOptInOff := true } pilotGuardsOn
+    ⟨true, true, 12000, []⟩
+    [.admit ⟨450, 0⟩ pilotTerms, .stop, .claim 0, .decide 0 10643000]).creates.map (·.phase)
 
 /-- `OVR-20`: "a create still queued and unclaimed is refused at its claim". Nothing becomes
 payable for it. -/
 @[req "OPS-43"]
 theorem queued_create_buys_nothing_after_stop :
-    queuedCreateAfterStop PilotStop.current = 0 := by decide
+    queuedCreateAfterStop PilotStop.current = [.refusedAtClaim] := by decide
 /-- Gated at admission alone, the create queued before the stop is claimed and its invoice is
 payable. -/
 @[req "OPS-43"]
 theorem ungated_claim_orders_after_stop :
     queuedCreateAfterStop { PilotStop.current with claimGatesOnDescriptor := false } =
-      10643000 := by decide
+      [.payable 10643000] := by decide
 
 /-- `OVR-20`: "A create already claimed is not stopped by either step and can still send its
 order, before or after the restart". Claimed before the stop, the same create's invoice is
@@ -5034,19 +5035,20 @@ theorem claimed_create_orders_after_stop :
 
 /-- A create claimed while the opt-in was on, whose invoice is decided after `internal_pilot` is
 turned off. -/
-def claimedCreateAfterOptOut (g : PilotStop.Guards) : Nat :=
-  pilotStopPayable { g with claimGatesOnDescriptor := true }
-    [.admit ⟨450, 0⟩ pilotTerms, .claim 0, .disable, .decide 0 10643000]
+def claimedCreateAfterOptOut (g : PilotStop.Guards) : List PilotStop.Phase :=
+  (PilotStop.run { g with claimGatesOnDescriptor := true } pilotGuardsOn
+    ⟨true, true, 12000, []⟩
+    [.admit ⟨450, 0⟩ pilotTerms, .claim 0, .disable, .decide 0 10643000]).creates.map (·.phase)
 
 /-- `OVR-20`: "An invoice decided while `internal_pilot` is off MUST be recorded as refused". -/
 @[req "OVR-20"]
 theorem invoice_refused_after_opt_out :
-    claimedCreateAfterOptOut PilotStop.current = 0 := by decide
+    claimedCreateAfterOptOut PilotStop.current = [.refused] := by decide
 /-- Under the cap the create was admitted with, the invoice is payable after the opt-in is gone. -/
 @[req "OVR-20"]
 theorem admission_cap_pays_after_opt_out :
     claimedCreateAfterOptOut { PilotStop.current with refuseWhileOptInOff := false } =
-      10643000 := by decide
+      [.payable 10643000] := by decide
 
 end PilotStop
 
@@ -5102,22 +5104,27 @@ theorem memory_count_forgets_the_day :
     restartBetweenDecisions { SpendCap.current with countFromRecord := false } = 21286000 := by
   decide
 
-/-- The same two invoices with a promotion between them that lost the first decision. -/
-def promotionLosingADecision (g : SpendCap.Guards) : Nat :=
-  handedInFirstDay { g with countGross := true, countFromRecord := true } dayCeiling
-    [.decide 1 100 10643000, .comeUp .promotion 1, .decide 1 300 10643000]
+/-- A promotion between two decisions, first with lost history, then lossless and with room
+under both ceilings. The restart in the lossless trace must continue the open incident. -/
+def promotionLosingADecision (g : SpendCap.Guards) : Nat × Nat :=
+  let rules := { g with countGross := true, countFromRecord := true }
+  (handedInFirstDay rules dayCeiling
+    [.decide 1 100 10643000, .comeUp .promotion 1, .decide 1 300 10643000],
+   handedInFirstDay rules (SpendCap.pilotCeilings utcDays utcMonths 21286 31929)
+    [.decide 1 100 10643000, .comeUp .promotion 0, .comeUp .processRestart 0,
+     .decide 1 300 10643000])
 
-/-- `OVR-21`: "While that incident's record is open (`STO-56`), the deployment MUST record every
-invoice for the provider account refused." The second invoice is refused. -/
+/-- `OVR-21`: "While any recovery incident record is open (`STO-56`), the deployment MUST record
+every invoice for the provider account refused." The second invoice is refused in both traces. -/
 @[req "OVR-21"]
 theorem open_incident_refuses_the_invoice :
-    promotionLosingADecision SpendCap.current = 10643000 := by decide
+    promotionLosingADecision SpendCap.current = (10643000, 10643000) := by decide
 /-- Decided against the promoted record, which no longer holds the first decision, the second
 invoice is payable and the day holds both. -/
 @[req "OVR-21"]
 theorem lost_decision_is_undercounted :
-    promotionLosingADecision { SpendCap.current with incidentRefuses := false } = 21286000 := by
-  decide
+    promotionLosingADecision { SpendCap.current with incidentRefuses := false } =
+      (21286000, 21286000) := by decide
 
 /-- `OVR-21`: "An instant on a boundary belongs to the window it opens." A ceiling one satoshi
 higher admits both invoices in one day. Under the lower one, a second invoice decided at the
@@ -5152,7 +5159,7 @@ section PayFirst
 /-- Every `Provisiond.PayFirst` guard on, written out. Each witness below takes one field from
 the guards it is given and the rest from here. -/
 def payFirstGuardsOn : PayFirst.Guards :=
-  ⟨true, true, true, true, true, true, true, true, true, true⟩
+  ⟨true, true, true, true, true, true, true, true, true, true, true⟩
 
 /-- Every `Provisiond.Restore` rule on, written out: no `ci.yml` row for that module reaches a
 witness of this section. -/
@@ -5214,25 +5221,26 @@ theorem lost_reply_requests_again :
     lostInvoiceReply { PayFirst.current with markerBeforeRequest := false } = 2 := by decide
 
 /-- A recorded, payable invoice, then a process restart. What the payer's read returns at 100. -/
-def handoffAfterRestart (g : PayFirst.Guards) : Option PayFirst.Invoice :=
-  PayFirst.payerHandoff
-    (payFirstRun { payFirstGuardsOn with restartRecovers := g.restartRecovers }
-      (toRecordedInvoice ++ [.decideInvoice true, .restart])) 100
+def handoffAfterRestart (g : PayFirst.Guards) : Option PayFirst.Invoice × Option Nat :=
+  let s := payFirstRun { payFirstGuardsOn with restartRecovers := g.restartRecovers }
+    (toRecordedInvoice ++ [.decideInvoice true 90, .restart])
+  (PayFirst.payerHandoff s 100, s.decisionAt)
 
 /-- `STO-61`: "An ordinary restart MUST recover the same request marker and recorded invoice." The
 payer still reads the invoice. -/
 @[req "STO-61"]
 theorem restart_keeps_the_payable_invoice :
-    handoffAfterRestart PayFirst.current = some ⟨7, 10643000, 400⟩ := by decide
+    handoffAfterRestart PayFirst.current = (some ⟨7, 10643000, 400⟩, some 90) := by decide
 /-- Held by the process alone, the invoice is gone with it and the payer reads nothing. -/
 @[req "STO-61"]
 theorem restart_loses_the_unrecorded_invoice :
-    handoffAfterRestart { PayFirst.current with restartRecovers := false } = none := by decide
+    handoffAfterRestart { PayFirst.current with restartRecovers := false } =
+      (none, some 90) := by decide
 
 /-- An invoice decided refused, then decided again in its favour. -/
 def refusedThenDecidedAgain (g : PayFirst.Guards) : Option PayFirst.Decision :=
   (payFirstRun { payFirstGuardsOn with refusedIsFinal := g.refusedIsFinal }
-    (toRecordedInvoice ++ [.decideInvoice false, .decideInvoice true])).decision
+    (toRecordedInvoice ++ [.decideInvoice false 90, .decideInvoice true 90])).decision
 
 /-- `PRV-51`: "A refused invoice is recorded as refused, and step 4 never pays it." -/
 @[req "PRV-51"]
@@ -5247,7 +5255,7 @@ theorem refusal_overturned_by_a_second_decision :
 /-- A payable invoice and the payer's report that it paid, with nothing from the provider. -/
 def payerReportAlone (g : PayFirst.Guards) : Option Nat :=
   (payFirstRun { payFirstGuardsOn with paidOnProviderRecord := g.paidOnProviderRecord }
-    (toRecordedInvoice ++ [.decideInvoice true, .payerReports 500])).paidExpiry
+    (toRecordedInvoice ++ [.decideInvoice true 90, .payerReports 500])).paidExpiry
 
 /-- `PRV-51`: "The create treats the invoice as paid only on the provider's record showing it
 paid; the payer's report alone does not." -/
@@ -5263,7 +5271,7 @@ theorem payer_report_marks_the_invoice_paid :
 commits. The tenant's ledger. -/
 def unpaidDeliveredCreate (g : PayFirst.Guards) : Int :=
   (payFirstRun { payFirstGuardsOn with debitNeedsPaid := g.debitNeedsPaid }
-    (toRecordedInvoice ++ [.decideInvoice true, .delivery 100, .settle [.committed true]])).ledger
+    (toRecordedInvoice ++ [.decideInvoice true 90, .delivery 100, .settle [.committed true]])).ledger
 
 /-- `PRV-51`: "An accepted unpaid order has bought nothing: it licenses no customer debit." -/
 @[req "PRV-51"]
@@ -5274,11 +5282,29 @@ paid. -/
 theorem unpaid_order_is_debited_on_delivery :
     unpaidDeliveredCreate { PayFirst.current with debitNeedsPaid := false } = -12000 := by decide
 
+/-- Evidence of an unapproved payment path arrives after the payable decision. Check the
+handoff, then the debit after the provider shows that invoice paid and delivery qualifies. -/
+def unapprovedPaymentPath (g : PayFirst.Guards) : Option PayFirst.Invoice × Int :=
+  let rules := { payFirstGuardsOn with unapprovedPathBlocks := g.unapprovedPathBlocks }
+  let s := payFirstRun rules (toRecordedInvoice ++ [.decideInvoice true 90, .unapprovedPaymentPath])
+  let settled := PayFirst.run rules ⟨true, true⟩ restoreRulesOn s
+    [.providerPaid 7 500, .delivery 100, .settle [.committed true]]
+  (PayFirst.payerHandoff s 100, settled.ledger)
+
+@[req "PRV-51"]
+theorem unapproved_path_withholds_handoff_and_debit :
+    unapprovedPaymentPath PayFirst.current = (none, 0) := by decide
+
+@[req "PRV-51"]
+theorem unapproved_path_hands_off_and_debits :
+    unapprovedPaymentPath { PayFirst.current with unapprovedPathBlocks := false } =
+      (some ⟨7, 10643000, 400⟩, -12000) := by decide
+
 /-- The invoice paid through 500, and the machine first observed delivered at 500. -/
 def deliveredAtExpiry (g : PayFirst.Guards) : Int :=
   (payFirstRun { payFirstGuardsOn with deliveryBeforeExpiry := g.deliveryBeforeExpiry }
     (toRecordedInvoice ++
-      [.decideInvoice true, .providerPaid 7 500, .delivery 500, .settle [.committed true]])).ledger
+      [.decideInvoice true 90, .providerPaid 7 500, .delivery 500, .settle [.committed true]])).ledger
 
 /-- `PRV-51`: "A machine first observed delivered at or after expiry MUST NOT authorize the
 customer debit." -/
@@ -5295,13 +5321,13 @@ the create is `succeeded`. A settlement whose commit reply is lost, repeated, po
 @[req "LDG-39"]
 theorem paid_delivered_create_is_debited_once :
     (payFirstRun payFirstGuardsOn (toRecordedInvoice ++
-      [.decideInvoice true, .providerPaid 7 500, .delivery 499, .settle [.committed true]])).ledger =
+      [.decideInvoice true 90, .providerPaid 7 500, .delivery 499, .settle [.committed true]])).ledger =
       -12000 ∧
     (payFirstRun payFirstGuardsOn (toRecordedInvoice ++
-      [.decideInvoice true, .providerPaid 7 500, .delivery 499, .settle [.committed true]])).row.status =
+      [.decideInvoice true 90, .providerPaid 7 500, .delivery 499, .settle [.committed true]])).row.status =
       .succeeded ∧
     (payFirstRun payFirstGuardsOn (toRecordedInvoice ++
-      [.decideInvoice true, .providerPaid 7 500, .delivery 499, .settle [.refused, .committed false],
+      [.decideInvoice true 90, .providerPaid 7 500, .delivery 499, .settle [.refused, .committed false],
        .settle [.committed true]])).ledger = -12000 := by decide
 
 /-- An unpaid create in `needs_reconciliation` after a restart, resolved `absent` on a read at 401
@@ -5310,7 +5336,7 @@ payment to hash 7 pending. -/
 def absentWithPaymentPending (g : PayFirst.Guards) : Option PayFirstPilot.Resolution :=
   (payFirstRun { payFirstGuardsOn with absentNeedsUnsettleable := g.absentNeedsUnsettleable }
     (toRecordedInvoice ++
-      [.decideInvoice true, .restart, .resolve .absent [⟨7, 400, false⟩] 401 [7]])).resolution
+      [.decideInvoice true 90, .restart, .resolve .absent [⟨7, 400, false⟩] 401 [7]])).resolution
 
 /-- `PRV-51`: "the payer's record shows no payment to any of their hashes pending or succeeded".
 The resolution is not recorded. -/
@@ -5328,14 +5354,14 @@ is released and the customer is not debited. A read at the expiry itself resolve
 @[req "PRV-51"]
 theorem unsettleable_invoice_resolves_absent :
     ((payFirstRun payFirstGuardsOn (toRecordedInvoice ++
-        [.decideInvoice true, .restart, .resolve .absent [⟨7, 400, false⟩] 401 []])).resolution,
+        [.decideInvoice true 90, .restart, .resolve .absent [⟨7, 400, false⟩] 401 []])).resolution,
       (payFirstRun payFirstGuardsOn (toRecordedInvoice ++
-        [.decideInvoice true, .restart, .resolve .absent [⟨7, 400, false⟩] 401 []])).commitmentOpen,
+        [.decideInvoice true 90, .restart, .resolve .absent [⟨7, 400, false⟩] 401 []])).commitmentOpen,
       (payFirstRun payFirstGuardsOn (toRecordedInvoice ++
-        [.decideInvoice true, .restart, .resolve .absent [⟨7, 400, false⟩] 401 []])).ledger) =
+        [.decideInvoice true 90, .restart, .resolve .absent [⟨7, 400, false⟩] 401 []])).ledger) =
       (some .absent, false, 0) ∧
     (payFirstRun payFirstGuardsOn (toRecordedInvoice ++
-      [.decideInvoice true, .restart, .resolve .absent [⟨7, 400, false⟩] 400 []])).resolution =
+      [.decideInvoice true 90, .restart, .resolve .absent [⟨7, 400, false⟩] 400 []])).resolution =
       none := by decide
 
 /-- A paid, delivered and settled create whose machine is deleted, with 5,000 satoshis of unused
@@ -5343,7 +5369,7 @@ paid time returned as provider credit. The tenant's ledger. -/
 def creditReturnedOnDelete (g : PayFirst.Guards) : Int :=
   (payFirstRun { payFirstGuardsOn with creditIsNotRefund := g.creditIsNotRefund }
     (toRecordedInvoice ++
-      [.decideInvoice true, .providerPaid 7 500, .delivery 100, .settle [.committed true],
+      [.decideInvoice true 90, .providerPaid 7 500, .delivery 100, .settle [.committed true],
        .deleteCredit 5000000])).ledger
 
 /-- `PRV-51`: "Unused paid time a provider returns as account credit is not a refund." The
@@ -5362,9 +5388,9 @@ untouched and the 10,643 satoshis paid are the operator's deficiency. -/
 @[req "LDG-39"]
 theorem paid_undelivered_create_costs_the_operator :
     ((payFirstRun payFirstGuardsOn (toRecordedInvoice ++
-        [.decideInvoice true, .providerPaid 7 500, .restart, .resolve .abandoned [] 0 []])).ledger,
+        [.decideInvoice true 90, .providerPaid 7 500, .restart, .resolve .abandoned [] 0 []])).ledger,
       (payFirstRun payFirstGuardsOn (toRecordedInvoice ++
-        [.decideInvoice true, .providerPaid 7 500, .restart,
+        [.decideInvoice true 90, .providerPaid 7 500, .restart,
          .resolve .abandoned [] 0 []])).deficiencyMsat) = (0, 10643000) := by decide
 
 /-- A create that sent its request, then a restore from a backup taken while it was still

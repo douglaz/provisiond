@@ -84,8 +84,8 @@ def claim (g : Guards) (w : World) (c : Create) : Create :=
 required basis or cap". -/
 @[req "OVR-20"]
 def capAtDispatch (g : Guards) (w : World) (c : Create) : Nat :=
-  if g.refuseWhileOptInOff then (if w.internalPilot then w.maxInvoiceSats else 0)
-  else c.terms.capAtAdmission
+  if w.internalPilot then w.maxInvoiceSats
+  else if g.refuseWhileOptInOff then 0 else c.terms.capAtAdmission
 
 /-- The terms the decision reads: the retained ones under the cap at dispatch. -/
 def dispatchTerms (g : Guards) (w : World) (c : Create) : PayFirstPilot.Terms :=
@@ -219,6 +219,17 @@ theorem step_keeps_opt_in_off (g : Guards) (pg : PayFirstPilot.Guards) (w : Worl
 theorem step_keeps_orders_off (g : Guards) (pg : PayFirstPilot.Guards) (w : World) (e : Event)
     (h : w.allowOrders = false) : (step g pg w e).allowOrders = false := by
   cases e <;> simp [step, h]
+
+/-- `OVR-20`: "An invoice decided while `internal_pilot` is off MUST be recorded as refused". -/
+@[req "OVR-20"]
+theorem claimed_invoice_refused_while_opted_out (g : Guards) (hg : g.refuseWhileOptInOff = true)
+    (pg : PayFirstPilot.Guards) (w : World) (hw : w.internalPilot = false) (c : Create)
+    (hc : c.phase = .claimed) (decodedMsat : Nat) :
+    (decideInvoice g pg w c decodedMsat).phase = .refused := by
+  have hpay := PayFirstPilot.missing_cap_refuses_invoice pg c.admission
+    (dispatchTerms g w c) (some decodedMsat)
+    (Or.inr (by simp [dispatchTerms, capAtDispatch, hg, hw]))
+  simp [decideInvoice, hc, hpay]
 
 /-- `OVR-20`: "An invoice decided while `internal_pilot` is off MUST be recorded as refused".
 Once the opt-in is off, no sequence of admissions, claims and decisions adds to the account's

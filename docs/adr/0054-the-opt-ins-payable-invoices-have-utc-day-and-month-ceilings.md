@@ -1,8 +1,7 @@
 # The opt-in's payable invoices have UTC day and month ceilings
 
-**Status:** proposed specification amendment (2026-12-18), written together with the formal
-modules that check it. Accepting the rule, choosing the two values and any pilot go-ahead are
-separate decisions.
+**Status:** accepted specification amendment (2026-12-18). Choosing the two ceiling values
+and any pilot go-ahead remain separate owner decisions.
 
 ## Context
 

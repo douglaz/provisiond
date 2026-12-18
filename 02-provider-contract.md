@@ -289,7 +289,7 @@ operation before the next step begins:
    applicable caps at admission and dispatch. Refuse an unapproved currency mismatch, a
    missing required basis or cap, an unconfigured network, a missing decoded amount or an
    amount above the applicable ceiling. A refused invoice is
-   recorded as refused, and step 4 never pays it.
+   recorded as refused, and step 4 never pays it. See `OVR-21` for the pilot's window refusals.
 4. **Payment is outside the deployment.** No code path in the deployment may pay the invoice. A
    payer the operator runs outside the deployment holds funds and no credential the deployment
    holds. The operator obtains the encoded invoice by operation identifier from the authoritative

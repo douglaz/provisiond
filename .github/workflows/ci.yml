@@ -1037,6 +1037,9 @@ jobs:
       #     paid -- payer_report_alone_is_not_paid on payerReportAlone;
       #   debitNeedsPaid (PRV-51 step 1): a delivered, unpaid order is debited --
       #     unpaid_order_debits_nothing on unpaidDeliveredCreate;
+      #   unapprovedPathBlocks (PRV-51 step 2 and customer settlement): a known unapproved
+      #     payment path still allows handoff and debit --
+      #     unapproved_path_withholds_handoff_and_debit on unapprovedPaymentPath;
       #   deliveryBeforeExpiry (PRV-51): a machine first seen at its paid expiry is debited --
       #     delivery_at_expiry_debits_nothing on deliveredAtExpiry;
       #   absentNeedsUnsettleable (PRV-51 step 6): a create resolves absent under a pending
@@ -1190,6 +1193,7 @@ jobs:
           PayFirst|refusedIsFinal|true|false|refusedThenDecidedAgain
           PayFirst|paidOnProviderRecord|true|false|payerReportAlone
           PayFirst|debitNeedsPaid|true|false|unpaidDeliveredCreate
+          PayFirst|unapprovedPathBlocks|true|false|unapprovedPaymentPath
           PayFirst|deliveryBeforeExpiry|true|false|deliveredAtExpiry
           PayFirst|absentNeedsUnsettleable|true|false|absentWithPaymentPending
           PayFirst|creditIsNotRefund|true|false|creditReturnedOnDelete
