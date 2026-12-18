@@ -984,6 +984,30 @@ jobs:
       # were deleted with that policy.
       # ADR-0034 (2026-10-08/10): ProviderTraffic's cache, PTR evidence and
       # sweep freshness guards, and Admission's reverse-DNS ceiling, have isolated witnesses.
+      # The pay-first pilot's money bounds (ADR-0052, ADR-0053; pv-siil, pv-rpv0),
+      # PayFirstPilot.current, the same shape:
+      #   roundOnce (PRV-51, 2026-12-17): the period and the fee are each rounded up, and an
+      #     invoice a satoshi above the once-rounded total is payable -- total_is_rounded_once
+      #     on splitRoundedInvoice;
+      #   claimRecheckedPrice (PRV-51, 2026-12-17): the ceiling is the higher admission price's --
+      #     ceiling_uses_the_claim_price on admissionPricedInvoice;
+      #   leastCap (PRV-51, OVR-20, 2026-12-17): the price ceiling alone pays an invoice above
+      #     max_invoice_sats -- lower_cap_refuses_either_way on cappedInvoice;
+      #   disableSuspends (OVR-20, 2026-12-17, pv-siil): an approved, unsubmitted payment
+      #     outlives the switch -- disabling_leaves_nothing_to_submit on disabledPilot;
+      #   btcUnitIdentity (LDG-4, 2026-12-15): a BTC create halts for want of exchange feeds --
+      #     btc_create_proceeds_without_feeds on btcCreateWithoutFeeds;
+      #   pilotRateOutsideWindow (OVR-20, LDG-58, 2026-12-17): the provider's own figure becomes
+      #     the customer rate -- pilot_rows_leave_the_customer_rate on pilotRowsInWindow;
+      #   capFallback (LDG-39, 2026-12-17): the BTC-only fallback values a full payment a cent
+      #     above the price -- late_payment_is_valued_at_the_price on lateBtcOnlyPayment;
+      #   inputsSurviveRetention (STO-61, 2026-12-17, pv-rpv0): a payment after retention has
+      #     nothing to be valued with -- retained_inputs_value_the_late_payment on
+      #     paymentAfterRetention;
+      #   termsInForce (PRV-13b, 2026-12-17): an old clean record sells an offer whose newer
+      #     terms bill overage -- newer_overage_terms_withhold_the_offer on
+      #     supersededThrottleEvidence.
+      # Each witness pins the other fields it reads, so a row reds its own witness alone.
       - name: Prove the Lean build rejects each listed guard's removal, one witness each
         id: guard_proofs
         env:
@@ -1107,6 +1131,15 @@ jobs:
           Period|deploymentWide|true|false|lateSubjectTrace
           AccountStatus|retainUnlessTerminated|true|false|credentialsRejected
           ProviderTraffic|invalidatePtr|true|false|ptrAfterDifferingDispatch
+          PayFirstPilot|roundOnce|true|false|splitRoundedInvoice
+          PayFirstPilot|claimRecheckedPrice|true|false|admissionPricedInvoice
+          PayFirstPilot|leastCap|true|false|cappedInvoice
+          PayFirstPilot|disableSuspends|true|false|disabledPilot
+          PayFirstPilot|btcUnitIdentity|true|false|btcCreateWithoutFeeds
+          PayFirstPilot|pilotRateOutsideWindow|true|false|pilotRowsInWindow
+          PayFirstPilot|capFallback|true|false|lateBtcOnlyPayment
+          PayFirstPilot|inputsSurviveRetention|true|false|paymentAfterRetention
+          PayFirstPilot|termsInForce|true|false|supersededThrottleEvidence
           ROWS
           )
           # Assignment validation runs on every shard on every run, including a
@@ -1142,7 +1175,7 @@ jobs:
               'Fence': 23, 'Rate': 21, 'Restore': 14, 'Reconcile': 11,
               'Ledger': 17, 'Funding': 15, 'Runway': 27, 'Wire': 13,
               'Rescue': 17, 'Rehost': 10, 'ProviderTraffic': 10, 'Period': 16,
-              'Admission': 216, 'AccountStatus': 216,
+              'Admission': 216, 'AccountStatus': 216, 'PayFirstPilot': 10,
           }
           loads = [438, 1627, 814, 720, 712, 712, 712, 712]
           assignments = [[] for _ in range(total)]

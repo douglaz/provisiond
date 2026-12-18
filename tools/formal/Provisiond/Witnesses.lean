@@ -16,6 +16,7 @@ import Provisiond.Rehost
 import Provisiond.Admission
 import Provisiond.AccountStatus
 import Provisiond.ProviderTraffic
+import Provisiond.PayFirstPilot
 /-! Historical defects as executable witnesses. Each one looked correct, was nearly built or was
 built, and broke; each is retained here so the trap cannot be re-laid without a red build.
 
@@ -4809,5 +4810,181 @@ theorem superseded_commits_without_check :
     Claim.engineStep false 7 8 .idle
       ⟨.queued, ⟨0⟩, 0, 0, none⟩ (.committed true) =
       (⟨.running, ⟨1⟩, 0, 1, none⟩, .holding ⟨1⟩) := by decide +kernel
+
+section PayFirstPilot
+
+/-! ## The pay-first pilot's money bounds -/
+
+/-- The rehearsal's basis: 1,000,000 satoshis per 42,283 cents. -/
+def pilotBasis : PayFirstPilot.Basis := ⟨1000000, 42283⟩
+
+/-- A 450-cent paid period with no setup fee, under a 12,000-satoshi cap at admission and at
+dispatch. Its ceiling is 10,643 satoshis. -/
+def pilotTerms : PayFirstPilot.Terms := ⟨.fiat pilotBasis, ⟨450, 0⟩, 12000, 12000⟩
+
+/-- A 400-cent period with a 50-cent setup fee, and an invoice of 10,644 satoshis: one above the
+ceiling of the 450-cent total. -/
+def splitRoundedInvoice (g : PayFirstPilot.Guards) : Bool :=
+  PayFirstPilot.payable { g with claimRecheckedPrice := true, leastCap := true } ⟨400, 50⟩
+    ⟨.fiat pilotBasis, ⟨400, 50⟩, 12000, 12000⟩ (some 10644000)
+
+/-- `PRV-51`: "round up once to a whole satoshi". The period and the fee are added before the one
+rounding, and the invoice a satoshi above that is refused. -/
+@[req "PRV-51"]
+theorem total_is_rounded_once : splitRoundedInvoice PayFirstPilot.current = false := by decide
+/-- Rounding each part first: 9,461 and 1,183 satoshis, and the same invoice is payable. -/
+@[req "PRV-51"]
+theorem split_rounding_pays_a_satoshi_more :
+    splitRoundedInvoice { PayFirstPilot.current with roundOnce := false } = true := by decide
+
+/-- A create admitted at 500 cents and re-checked at 450 at claim. -/
+def admissionPricedInvoice (g : PayFirstPilot.Guards) (msat : Nat) : Bool :=
+  PayFirstPilot.payable { g with roundOnce := true, leastCap := true } ⟨500, 0⟩ pilotTerms
+    (some msat)
+
+/-- `PRV-51`: "Use the values accepted at claim". 10,643,000 millisatoshis is payable and one more
+is refused. -/
+@[req "PRV-51"]
+theorem ceiling_uses_the_claim_price :
+    admissionPricedInvoice PayFirstPilot.current 10643000 = true ∧
+    admissionPricedInvoice PayFirstPilot.current 10643001 = false := by decide
+/-- Priced at admission, the ceiling is the 500-cent one and the larger invoice is payable. -/
+@[req "PRV-51"]
+theorem admission_price_pays_above_the_claim_ceiling :
+    admissionPricedInvoice { PayFirstPilot.current with claimRecheckedPrice := false } 10643001 =
+      true := by decide
+
+/-- The 450-cent invoice at its full ceiling, under the two caps given. -/
+def cappedInvoice (g : PayFirstPilot.Guards) (capAtAdmission capAtDispatch : Nat) : Bool :=
+  PayFirstPilot.payable { g with roundOnce := true, claimRecheckedPrice := true } ⟨450, 0⟩
+    ⟨.fiat pilotBasis, ⟨450, 0⟩, capAtAdmission, capAtDispatch⟩ (some 10643000)
+
+/-- `PRV-51`: "the payable limit is the least of the price ceiling and the applicable caps at
+admission and dispatch". A 10,000-satoshi cap refuses the invoice whether it was the cap at
+admission or the cap at dispatch. -/
+@[req "PRV-51"]
+theorem lower_cap_refuses_either_way :
+    cappedInvoice PayFirstPilot.current 10000 12000 = false ∧
+    cappedInvoice PayFirstPilot.current 12000 10000 = false ∧
+    cappedInvoice PayFirstPilot.current 12000 12000 = true := by decide
+/-- With the price ceiling alone, the invoice above the cap is payable. -/
+@[req "PRV-51"]
+theorem price_ceiling_alone_pays_above_the_cap :
+    cappedInvoice { PayFirstPilot.current with leastCap := false } 10000 12000 = true := by decide
+
+/-- Two approvals, one submitted; then the opt-in is disabled and enabled again. What the payer
+may still submit under. -/
+def disabledPilot (g : PayFirstPilot.Guards) : List PayFirstPilot.Authorization :=
+  (PayFirstPilot.run g ⟨true, true, []⟩
+    [.approve 1 7, .approve 2 8, .submit 2 8, .disable, .enable]).dispatchable
+
+/-- `OVR-20`: "A payment not yet submitted MUST NOT be submitted while `internal_pilot` is off."
+Nothing is left to submit, and enabling again restores nothing. -/
+@[req "OVR-20"]
+theorem disabling_leaves_nothing_to_submit : disabledPilot PayFirstPilot.current = [] := by decide
+/-- Without the suspension the approved, unsubmitted authorization outlives the switch. -/
+@[req "OVR-20"]
+theorem approved_payment_outlives_the_switch :
+    disabledPilot { PayFirstPilot.current with disableSuspends := false } =
+      [⟨1, 7, .approved⟩] := by decide
+
+/-- A BTC-priced create on a deployment with no exchange feeds. -/
+def btcCreateWithoutFeeds (g : PayFirstPilot.Guards) : Bool :=
+  PayFirstPilot.createHalts g .btc none
+
+/-- `LDG-4`: "A BTC leg MUST NOT use or write an exchange-rate observation or start a rate outage
+from the absence of one." The create proceeds. -/
+@[req "LDG-4"]
+theorem btc_create_proceeds_without_feeds :
+    btcCreateWithoutFeeds PayFirstPilot.current = false := by decide
+/-- Treated as a currency that needs a rate, every BTC create halts on the missing feeds. -/
+@[req "LDG-4"]
+theorem btc_create_halts_as_an_exchange_currency :
+    btcCreateWithoutFeeds { PayFirstPilot.current with btcUnitIdentity := false } = true := by
+  decide
+
+/-- Three customer passes at 100, 100 and 104, and three pilot observations at 50. -/
+def pilotRowsInWindow (g : PayFirstPilot.Guards) : Option Nat :=
+  PayFirstPilot.customerRate g
+    [.pass 3 100, .pass 3 100, .pass 3 104, .pilot 50, .pilot 50, .pilot 50]
+
+/-- `OVR-20`: "A pilot observation never enters the customer rate window." The customer rate is
+the three passes' median. -/
+@[req "OVR-20"]
+theorem pilot_rows_leave_the_customer_rate :
+    pilotRowsInWindow PayFirstPilot.current = some 100 := by decide
+/-- Admitted to the window, the provider's own figure becomes the customer rate. -/
+@[req "OVR-20"]
+theorem admitted_pilot_rows_move_the_rate :
+    pilotRowsInWindow { PayFirstPilot.current with pilotRateOutsideWindow := false } =
+      some 50 := by decide
+
+/-- A payment of the full 10,643 satoshis, evidenced only in BTC, with no native charge. -/
+def lateBtcOnlyPayment (g : PayFirstPilot.Guards) : Option Nat :=
+  PayFirstPilot.valuePayment { g with roundOnce := true, leastCap := true }
+    ⟨1, 7, some pilotTerms⟩ none 10643000
+
+/-- The same payment against a 400-cent period with a documented 50-cent setup portion, recorded
+as its two components. -/
+def lateSplitDeficiency (g : PayFirstPilot.Guards) : List PayFirstPilot.Deficiency :=
+  PayFirstPilot.recordDeficiency { g with roundOnce := true, leastCap := true } []
+    ⟨1, 7, some ⟨.fiat pilotBasis, ⟨400, 50⟩, 12000, 12000⟩⟩ none 50 10643000
+
+/-- `LDG-39`: "For a payment within the invoice ceiling, cap this fallback at the claim-rechecked
+paid period plus setup fee." The deficiency is 450 cents, and 50 and 400 across the two
+components. -/
+@[req "LDG-39"]
+theorem late_payment_is_valued_at_the_price :
+    lateBtcOnlyPayment PayFirstPilot.current = some 450 ∧
+    lateSplitDeficiency PayFirstPilot.current =
+      [⟨.unrecoverableSetupFee, 1, 7, 50⟩, ⟨.unrecoverableFirstUnit, 1, 7, 400⟩] := by decide
+/-- Uncapped, the one rounding up values the payment a cent above what was owed. -/
+@[req "LDG-39"]
+theorem uncapped_fallback_overvalues_by_a_cent :
+    lateBtcOnlyPayment { PayFirstPilot.current with capFallback := false } = some 451 := by decide
+
+/-- The same payment arriving after the operation has been retired. -/
+def paymentAfterRetention (g : PayFirstPilot.Guards) : Option Nat :=
+  PayFirstPilot.valuePayment { g with roundOnce := true, leastCap := true, capFallback := true }
+    (PayFirstPilot.afterRetention g ⟨1, 7, some pilotTerms⟩) none 10643000
+
+/-- `STO-61`: the conversion and cap inputs "MUST survive operation retention with it", and the
+late payment is valued as before. -/
+@[req "STO-61"]
+theorem retained_inputs_value_the_late_payment :
+    paymentAfterRetention PayFirstPilot.current = some 450 := by decide
+/-- With only the attribution left there is nothing to value it with. -/
+@[req "STO-61"]
+theorem pruned_inputs_leave_the_payment_unvalued :
+    paymentAfterRetention { PayFirstPilot.current with inputsSurviveRetention := false } =
+      none := by decide
+
+/-- A 500 GB throttle on offer 1, on day 20: a clean record from day 10 and a record from day 15
+showing billed overage. -/
+def supersededThrottleEvidence (g : PayFirstPilot.Guards) : Bool :=
+  PayFirstPilot.trafficSellable g 1 20 [⟨1, 10, 500, false⟩, ⟨1, 15, 500, true⟩] false
+    (.throttledNoOverageGb 500)
+
+/-- `PRV-13b` asks for evidence of "the terms in force for that offer". The newer record is in
+force and the offer is withheld; with the clean record alone it is sold. -/
+@[req "PRV-13b"]
+theorem newer_overage_terms_withhold_the_offer :
+    supersededThrottleEvidence PayFirstPilot.current = false ∧
+    PayFirstPilot.trafficSellable PayFirstPilot.current 1 20 [⟨1, 10, 500, false⟩] false
+      (.throttledNoOverageGb 500) = true := by decide
+/-- Any clean record, however old, sells the offer under terms that now bill overage. -/
+@[req "PRV-13b"]
+theorem any_clean_record_sells_the_offer :
+    supersededThrottleEvidence { PayFirstPilot.current with termsInForce := false } = true := by
+  decide
+
+/-- A create admitted on the 500 GB throttle whose offer declares 300 GB at claim: the List
+offers read is the only request. -/
+@[req "OPS-43"]
+theorem changed_threshold_is_refused_at_claim :
+    PayFirstPilot.claim PayFirstPilot.current 1 20 [⟨1, 10, 500, false⟩] false
+      (.throttledNoOverageGb 300) = [.listOffers] := by decide
+
+end PayFirstPilot
 
 end Provisiond.Witnesses

@@ -509,7 +509,11 @@ routing fee. Demonstrate these safeguards before the first deployment call.
   Use that accepted rate for the create's claim re-check, including across restart.
   See `PRV-51` for the invoice ceiling and `LDG-39` for settlement and deficiency accounting.
   Missing approved evidence or loss of the profile bars an EUR pilot order or new
-  payer approval. A pilot observation never enters the customer rate window. For customer
+  payer approval. Disabling `internal_pilot` suspends as loss of admission does (clarified
+  2026-12-17, `pv-siil`). The operator MUST immediately suspend every already-approved,
+  unsubmitted payer authorization. A payment not yet submitted MUST NOT be submitted while
+  `internal_pilot` is off. The loss-of-admission rule above governs in-flight payments and
+  fresh approval. A pilot observation never enters the customer rate window. For customer
   EUR sales, `LDG-58` says "The rate MUST be the median of at least three independent sources."
   It also says "Each accepting pass MUST stamp its computed window rate (or null for a thin
   window) on its `STO-49` row."
@@ -616,6 +620,10 @@ refresh freshness has a two-sweep minimum. Amended 2026-10-18 (`pv-tst`; panels 
 
 *Amended 2026-10-28 (`pv-oehp`; `ADR-0045`; `STO-55`).*
 
+*Amended 2026-12-17 (`pv-fb8n`; `ADR-0053`): registered `internal_pilot` and `max_invoice_sats`
+as conditional opt-in rows. A deployment that does not opt in states neither, and no other row
+or default changes.*
+
 Exchange-rate parameters apply where a billing currency needs an exchange rate. See
 `LDG-4` for BTC unit conversion.
 
@@ -689,6 +697,8 @@ Exchange-rate parameters apply where a billing currency needs an exchange rate. 
 | Recovery directory | `RSC-20` | absolute path | yes |
 | Recovery-key inventory procedure | `RSC-21` | human | no |
 | Pilot spending cap, in the pilot account's billing currency, only while `OVR-20`'s pilot runs | `OVR-20` | human | no |
+| `internal_pilot`, per provider account, only for `OVR-20`'s opt-in hosted offer | `OVR-20` | boolean; false unless the operator opts in | yes, when supplied (omitted means false) |
+| `max_invoice_sats`, per provider account with `internal_pilot` enabled | `OVR-20` | positive whole satoshis, per invoice | yes, when `internal_pilot` is enabled (omitted otherwise) |
 
 **The deployment MUST state and enforce a finite, positive provider-call deadline**, measured
 from dispatch for each provider call, including a call that never replies. The deployment MUST
