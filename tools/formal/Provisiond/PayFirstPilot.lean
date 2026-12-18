@@ -978,7 +978,7 @@ theorem refused_claim_mutates_nothing (g : Guards) (offer today : Nat) (evidence
 any mutation, under the evidence that admitted it and with no live allowance gate passed — unless
 the bound it now declares is `unlimited`, which `PRV-13b` sells on this dimension without
 evidence. The re-test reads the bound declared at claim; this set holds no comparison with the
-bound disclosed at acceptance. -/
+bound disclosed at acceptance (`pv-eijz`). -/
 @[req "OPS-43"]
 theorem changed_bound_at_claim_is_refused (g : Guards) (hg : g.termsInForce = true)
     (offer today gb : Nat) (evidence : List Evidence) (atClaim : TrafficBound)
