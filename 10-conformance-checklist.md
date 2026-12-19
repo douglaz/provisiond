@@ -5204,3 +5204,27 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       `conflict`/`account_terminated` with its commitment released, as a create that named A
       is, and that nothing for it reaches B. (`API-69`, `API-11`, `API-51`, `OPS-11`,
       `OPS-12`, `LDG-32`, `API-63`)
+
+## Pay-first order attribution in the billing read (`WIR-54`, added 2026-12-19)
+
+- [ ] **CNF-385** — **A billing read keeps each pay-first order's attribution, and a payment
+      discharges only its own order.** Only for a deployment with a channel declaring
+      `provider_payment: pay_first`. On provider account A, in one UTC month with no monthly
+      invoice recorded for A's EUR billing, complete pay-first creates 1 and 2 with matched
+      costs of 450 and 300 cents, and open a 120-cent non-outage deficiency on A in the same
+      month. Confirm a full payment for create 1 only. Read `WIR-54`: the month stays in
+      `accrued_months` with 420 cents, and `accrual_minor` and `balance_minor` are both 420.
+      Create 2 and the deficiency stay accrued, and the payment supplies no month coverage.
+      Confirm create 2's payment and assert the 120 cents still accrue in that month.
+      `CNF-375` holds the uncertain abandonment case. Delete both settled operations under
+      `STO-14` retention and read again. Assert `pay_first_orders` still holds one element per
+      create, in `operation_id` order, each with every member `WIR-54` lists and equal to the
+      read before retention. Assert create 1's element matches `CNF-379`'s invoice and
+      `CNF-380`'s accepted rational and names its first-unit record. In a separate run, assert
+      a BTC-priced create's element carries a null `conversion`. Page through `rows` with
+      `limit=1` and assert every page carries the same `pay_first_orders` and `coverage`, and
+      no read carries the encoded invoice. With the attribution present, repeat `CNF-309`'s
+      customer requests against this read and the record call: each returns `404` with no
+      attribution. Assert `coverage` is still the check `CNF-311` compares it with, and a read
+      of another account reports the same headroom.
+      (`WIR-54`, `STO-61`, `LDG-75`, `API-67`, `WIR-53`, `WIR-34`, `STO-14`)
