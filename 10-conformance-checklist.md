@@ -5204,3 +5204,26 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       `conflict`/`account_terminated` with its commitment released, as a create that named A
       is, and that nothing for it reaches B. (`API-69`, `API-11`, `API-51`, `OPS-11`,
       `OPS-12`, `LDG-32`, `API-63`)
+
+## Pay-first order attribution in the billing read (`WIR-54`, added 2026-12-19)
+
+- [ ] **CNF-385** — **A billing read keeps each pay-first order's attribution, and a payment
+      discharges only its own order.** Only for a deployment with a channel declaring
+      `provider_payment: pay_first`. Use one uncovered EUR billing month on account A.
+      Seed a 120-cent non-outage deficiency unrelated to either order. Record two payable
+      invoices for synthetic creates. Confirm full payment and settle the first create,
+      with a 400-cent first unit and a 100-cent setup fee. Leave the second invoice unpaid.
+      For the settled order, compare every `WIR-54` member to the retained evidence, including
+      both cost references. For the other order, assert
+      `payment`, `first_unit` and `setup_fee` are null. Assert the month still accrues 120 cents
+      and both `accrual_minor` and `balance_minor` are 120. Confirm full payment and settle the
+      second create, then assert the same accrual and balance.
+
+      Snapshot the two attribution elements before eligible operation retention under
+      `STO-14`. After the operation rows are removed, assert both elements still match
+      that snapshot and follow canonical `operation_id` order. With an invoice and its void
+      for an earlier month on the same account, page through `rows` with `limit=1` and assert
+      every page carries the full attribution array and no encoded invoice. With attribution
+      present, apply the customer access assertions of `CNF-309` and the coverage assertions of
+      `CNF-311`. In a separate BTC-priced case, assert the read carries a null `conversion`.
+      (`WIR-54`, `STO-61`, `LDG-75`, `API-67`, `WIR-34`, `STO-14`)

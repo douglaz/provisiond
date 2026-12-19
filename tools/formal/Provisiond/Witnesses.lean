@@ -21,6 +21,7 @@ import Provisiond.PilotStop
 import Provisiond.SpendCap
 import Provisiond.PayFirst
 import Provisiond.Selection
+import Provisiond.Payables
 /-! Historical defects as executable witnesses. Each one looked correct, was nearly built or was
 built, and broke; each is retained here so the trap cannot be re-laid without a red build.
 
@@ -5726,5 +5727,32 @@ theorem rejected_create_releases_and_the_next_lands_elsewhere :
     (next.placement.map (·.account), next.balances.reserved) = (some 2, 9000) := by decide
 
 end Selection
+
+section Payables
+
+/-! ## Pay-first order coverage -/
+
+/-- Accrual in one uncovered UTC month of one account/currency after payment of order 1.
+The supplied costs are 400 for its first unit and 100 for setup, 300 for the unpaid sibling
+order's first unit, and 120 for an unrelated non-outage charge. -/
+def payFirstBesideCharge (g : Payables.Guards) : List Payables.Line :=
+  Payables.accrued g
+    (Payables.confirmFullPayment ⟨[⟨1, 400, 100, false⟩, ⟨2, 300, 0, false⟩], [120]⟩ 1)
+
+/-- `LDG-75`: the payment "removes only that order's matched first-unit and setup cost from
+uncovered accrual" and "supplies no month coverage". The unpaid sibling order and the charge
+still accrue. -/
+@[req "LDG-75"]
+theorem payment_leaves_sibling_charge_uncovered :
+    payFirstBesideCharge Payables.current = [.order 2 300, .charge 120] := by decide
+
+/-- With month-wide coverage, order 1's payment removes both the unpaid sibling and the
+unrelated charge from accrual. -/
+@[req "LDG-75"]
+theorem month_wide_discharge_covers_sibling_charge :
+    payFirstBesideCharge { Payables.current with orderScopedPayFirstDischarge := false } = [] := by
+  decide
+
+end Payables
 
 end Provisiond.Witnesses

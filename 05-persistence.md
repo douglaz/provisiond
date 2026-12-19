@@ -649,7 +649,8 @@ paid period and setup fee, and the applicable admission and dispatch caps. For c
 conversion retain the accepted exact rational in satoshis per native minor unit, its source,
 observation time, approval evidence and rounding rule. Retain the decoded invoice amount,
 currency, network, payment hash and expiry. Record actual payments with their currencies and
-units, preserving exact millisatoshis for both Lightning invoice and payment amounts. Record
+units, preserving exact millisatoshis for both Lightning invoice and payment amounts. Retain
+the UTC confirmation instant with each confirmed payment. Record
 any evidenced provider-native charges separately in their native minor units and currency.
 Retain the originating operation and provider account identifiers, provider order and references
 to the first-unit and setup-cost entries or deficiencies as each is established. This attribution

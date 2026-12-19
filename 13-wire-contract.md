@@ -1459,8 +1459,9 @@ Void request:
 
 **WIR-54** `GET /v1/provider-accounts/{account}/billing` (`API-67`) — operator-only,
 *added 2026-10-04 (`pv-gip.39`, `ADR-0031`)*. The body contains `provider_account`, `currencies`,
-`rows`, `next_cursor` (`WIR-32`) and `coverage`. Rows use `STO-57`'s shape. `currencies` includes
-every currency with billing rows, derived accrual or an open outage cost for this account.
+`rows`, `next_cursor` (`WIR-32`), `coverage` and `pay_first_orders`. Rows use `STO-57`'s shape.
+`currencies` includes every currency with billing rows, derived accrual or an open outage
+cost for this account.
 Each element contains `currency`, signed `balance_minor`, signed `accrual_minor`, and
 `accrued_months`, ordered by `billing_period`, each with `billing_period` and signed `amount_minor`
 for recorded eligible cost still accrued in that month. Calculations cover all rows, not just the
@@ -1469,7 +1470,58 @@ returned page. Open outage costs are incomplete under `LDG-40`, not finalized ze
 `omitted_currencies` (currency-code list, including rated currencies with open outage rows),
 `halt_in_force` (boolean) and `scope: "deployment"`. `LDG-75` owns headroom and its limits;
 `required_sats` is the check's right-hand side over valued terms, not assurance about omitted
-legs. All money integers follow `WIR-1a`. Account reads observe the same deployment pool.
+legs. All JSON numbers follow `WIR-1a`. Account reads observe the same deployment pool.
+
+`pay_first_orders` (*added 2026-12-19*) contains one element per pay-first create with
+retained attribution for this account, including creates whose operation rows have been
+deleted. `STO-61` owns retention. Every page of `rows` includes the full array, sorted by
+ascending `operation_id` using the bytes of the canonical lowercase UUID text. Each element
+contains:
+
+- `operation_id`: the originating operation, which need not still be readable;
+- `provider_order`: the provider's order reference, null until one is recorded;
+- `payment_hash`: the decoded payment hash, null if none is recorded;
+- `decoded_invoice_msat`: the decoded invoice amount in millisatoshis as a decimal string of
+  base-10 ASCII digits with no sign and no leading zero (`"0"` for zero), null if no
+  Lightning invoice amount is recorded. A refused invoice can retain an amount above
+  `WIR-1a`'s number bound;
+- `native_currency` and `native_amount_minor`: both null if the retained `STO-61` record
+  lacks the claim-rechecked native inputs. Otherwise `native_currency` is the offer's native
+  currency and `native_amount_minor` is the exact sum of the claim-rechecked paid-period and
+  setup-fee amounts in that currency's minor units, encoded as a decimal string in the same
+  form as `decoded_invoice_msat`. Return both values once the inputs are retained with the
+  request marker, including when the invoice request has yet to be sent or has returned no
+  invoice;
+- `conversion`: null for a BTC-priced offer or where no conversion basis was accepted.
+  Otherwise it contains the accepted `rate_num` and `rate_den` in satoshis per native minor
+  unit, each encoded as a decimal string in the same form as `decoded_invoice_msat`, plus
+  `source`, `observed_at` and `rounding_version`. See `PRV-51` for the fiat-to-BTC invoice
+  ceiling;
+- `payment`: null if no confirmed payment is retained. Otherwise use the first confirmed
+  payment in `STO-61` append order. Return its `amount_msat` (a decimal string in the same
+  form as `decoded_invoice_msat`, or null for a non-Lightning payment) and `confirmed_at`
+  (its recorded UTC confirmation instant);
+- `first_unit` and `setup_fee`: each null without a recorded cost reference, otherwise
+  `{"kind": "ledger_entry" | "deficiency", "id": <UUID>}` naming the record that carries it.
+
+`LDG-75` owns order-scoped discharge. The derived `balance_minor`, `accrual_minor` and
+`accrued_months` reflect it. The billing read omits the encoded invoice. `WIR-2` says
+"clients MUST ignore unknown response fields". This example shows a synthetic EUR offer
+with a 500-cent paid period and no setup fee.
+
+```json
+{"operation_id": "0198c1c2-6b7a-7d3e-9f10-2a4c6e8b0d12",
+ "provider_order": "example-order-1",
+ "payment_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+ "decoded_invoice_msat": "10000000",
+ "native_currency": "EUR", "native_amount_minor": "500",
+ "conversion": {"rate_num": "20", "rate_den": "1",
+                "source": "lnvps_exchange_rate",
+                "observed_at": "2026-10-02T00:00:00Z", "rounding_version": "ceil-v1"},
+ "payment": {"amount_msat": "10000000", "confirmed_at": "2026-10-02T00:05:00Z"},
+ "first_unit": {"kind": "ledger_entry", "id": "0198c1c2-6b7a-7d3e-9f10-2a4c6e8b0d13"},
+ "setup_fee": null}
+```
 
 ## Listeners, limits and fixtures
 

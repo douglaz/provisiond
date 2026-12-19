@@ -1673,6 +1673,7 @@ No particular lock primitive is prescribed.
 
 **API-67** **The operator MUST be able to read each provider account's billing** (*added
 2026-10-04, `pv-gip.39`, `ADR-0031`*). `WIR-54` owns the rows, months still accrued,
-derived balances and deployment headroom. The read
+derived balances, retained pay-first order attribution and deployment headroom
+(*attribution added 2026-12-19*). The read
 uses one consistent read-only snapshot, makes no provider call, and is operator-only under
 `WIR-34`. No read writes accrual or repairs bookkeeping.
