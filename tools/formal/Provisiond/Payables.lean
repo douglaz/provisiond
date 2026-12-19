@@ -6,7 +6,8 @@ This model proves neither invoice/month/void derivation, close-write persistence
 asset eligibility, snapshot consistency nor the stress calculation. Unrated legs carry `none`;
 the caller must propagate any open outage to every leg of its currency and omit its stress.
 The completeness bit connects to `Provisiond.Admission.nextHalt`. Headroom is over supplied
-valued terms only; it does not assure an incomplete pool or reserve a draw. -/
+valued terms only; it does not assure an incomplete pool or reserve a draw. Its last section
+holds pay-first order coverage over one supplied UTC month. -/
 namespace Provisiond.Payables
 
 structure Rate where
