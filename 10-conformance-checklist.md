@@ -5293,12 +5293,15 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       answers absent. Repeat with the pass yielding to `rate_limited` after it lists every key and
       before it would reach that machine: assert nothing is deleted and that machine's state and
       `state_observed_at` are unchanged. Run the same fixture through a complete pass and assert it
-      records that machine's absence, which shows the interrupted-pass assertion can fail. Lose the
-      reply to the first key's delete after the fixture removed the key: assert the next complete
-      pass deletes nothing else and neither deletes nor reports that key. Separately, have the
-      fixture list that key once more and answer its delete as already gone: assert the sweep counts
-      the delete a success and does not report the key (`OPS-11`). Separately, after the first
-      complete pass, register the first create's public key again under its tag and run another
-      complete pass: assert the new registration stays and is reported, since the identifier that
-      create's row records names the registration the first pass removed. `CNF-303` holds the
-      per-provider eligibility cases. (`PRV-9`, `OPS-32`, `PRV-36`, `OPS-11`)
+      records that machine's absence, which shows the interrupted-pass assertion can fail. Start the
+      lost-reply case from a fresh copy of the account fixture with the first create's tagged key
+      present. Run a complete pass and assert it sends a delete request for that registration. In
+      response, have the fixture remove the registration and drop the reply. Run a second complete
+      pass and assert the sweep sends no delete requests and does not report that key. In a separate
+      case, have the fixture return a stale listing for the same absent registration and answer the
+      sweep's delete request as already gone. Assert the sweep counts the delete as a success and
+      does not report the key (`OPS-11`). Separately, after the first complete pass, register the
+      first create's public key again under its tag and run another complete pass: assert the new
+      registration stays and is reported, since the identifier that create's row records names the
+      registration the first pass removed. `CNF-303` holds the per-provider eligibility cases.
+      (`PRV-9`, `OPS-32`, `PRV-36`, `OPS-11`)
