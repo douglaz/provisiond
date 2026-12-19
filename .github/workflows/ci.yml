@@ -1070,7 +1070,7 @@ jobs:
       # Selection uses explicit Ledger rules and a projection of the named admission checks.
       # Pay-first order coverage (LDG-75, STO-61), Payables.current:
       #   orderScopedPayFirstDischarge (LDG-75): one confirmed pay-first payment covers its
-      #     UTC month, discharging an unpaid sibling order and charge --
+      #     UTC month, removing an unpaid sibling order and charge from accrual --
       #     payment_leaves_sibling_charge_uncovered on payFirstBesideCharge.
       # Each witness pins the other fields it reads, so a row reds its own witness alone.
       - name: Prove the Lean build rejects each listed guard's removal, one witness each

@@ -5732,12 +5732,12 @@ section Payables
 
 /-! ## Pay-first order coverage -/
 
-/-- One uncovered UTC month of one account/currency: pay-first order 1, with a 450-unit matched
-cost, and order 2, with 300, both unpaid, beside a 120-unit charge of another kind. Order 1 is
-paid in full. The lines the month still accrues. -/
+/-- Accrual in one uncovered UTC month of one account/currency after payment of order 1.
+The supplied costs are 400 for its first unit and 100 for setup, 300 for the unpaid sibling
+order's first unit, and 120 for an unrelated non-outage charge. -/
 def payFirstBesideCharge (g : Payables.Guards) : List Payables.Line :=
   Payables.accrued g
-    (Payables.confirmFullPayment ⟨[⟨1, 450, false⟩, ⟨2, 300, false⟩], [120]⟩ 1)
+    (Payables.confirmFullPayment ⟨[⟨1, 400, 100, false⟩, ⟨2, 300, 0, false⟩], [120]⟩ 1)
 
 /-- `LDG-75`: the payment "removes only that order's matched first-unit and setup cost from
 uncovered accrual" and "supplies no month coverage". The unpaid sibling order and the charge
@@ -5745,8 +5745,9 @@ still accrue. -/
 @[req "LDG-75"]
 theorem payment_leaves_sibling_charge_uncovered :
     payFirstBesideCharge Payables.current = [.order 2 300, .charge 120] := by decide
-/-- Taken as month coverage, the one payment discharges the unpaid sibling order and the charge
-with it, and the month accrues nothing. -/
+
+/-- With month-wide coverage, order 1's payment removes both the unpaid sibling and the
+unrelated charge from accrual. -/
 @[req "LDG-75"]
 theorem month_wide_discharge_covers_sibling_charge :
     payFirstBesideCharge { Payables.current with orderScopedPayFirstDischarge := false } = [] := by

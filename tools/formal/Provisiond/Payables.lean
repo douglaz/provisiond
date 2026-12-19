@@ -96,8 +96,7 @@ One `Month` is one uncovered UTC month (`LDG-68`) of one account/currency: the p
 whose matched cost falls in it, each with its order identifier, its matched first-unit and
 setup cost in native minor units and whether a confirmed full payment has discharged it, beside
 the other recorded costs of that month. Which cost matches which order is `STO-61`'s retained
-attribution, supplied here; the model proves neither that attribution, month membership nor
-the payment's confirmation. -/
+attribution. Month membership, cost attribution and payment confirmation are inputs. -/
 
 /-- See `Provisiond.Witnesses` for the guard witness.
 
@@ -114,7 +113,8 @@ def current : Guards := {
 
 structure Order where
   id : Nat
-  nativeAmount : Nat
+  firstUnit : Nat
+  setupFee : Nat
   discharged : Bool
   deriving DecidableEq, Repr
 
@@ -137,7 +137,7 @@ def Line.amount : Line → Nat
   | .order _ amount => amount
   | .charge amount => amount
 
-def Order.line (o : Order) : Line := .order o.id o.nativeAmount
+def Order.line (o : Order) : Line := .order o.id (o.firstUnit + o.setupFee)
 
 /-- The lines a month still accrues. Order-scoped, an order leaves when its own payment
 discharges it. Without the guard, any discharged order is taken to cover the whole month. -/
@@ -153,6 +153,16 @@ def uncovered (g : Guards) (m : Month) : Nat := ((accrued g m).map Line.amount).
 @[req "LDG-75"]
 def confirmFullPayment (m : Month) (id : Nat) : Month :=
   { m with orders := m.orders.map fun o => if o.id = id then { o with discharged := true } else o }
+
+/-- Confirming the same order's full payment twice leaves the same month state. -/
+@[req "LDG-75"]
+theorem confirmFullPayment_idempotent (m : Month) (id : Nat) :
+    confirmFullPayment (confirmFullPayment m id) id = confirmFullPayment m id := by
+  simp only [confirmFullPayment, List.map_map]
+  congr 1
+  apply List.map_congr_left
+  intro o _
+  by_cases h : o.id = id <;> simp [h]
 
 /-- `LDG-75`: "A confirmed full payment discharges that invoice and removes only that order's
 matched first-unit and setup cost from uncovered accrual." What the month accrues after the
