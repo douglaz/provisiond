@@ -3377,27 +3377,43 @@ rather than acquiring a default.
 - [ ] **CNF-303** — **The sweep deletes every eligible tagged key still registered.**
       *Amended 2026-10-12 (`ADR-0040`, Q24/Q26).* Kill the
       engine after registering a tagged caller key for an accepted create and a tagged rescue key; the
-      sweep retains each while its operation is `needs_reconciliation`, `queued` or `running`. After
-      successful settlement, keep the create's machine in `provisioning`; let retention remove its
-      settled operation row and assert the sweep retains every key that operation tagged, including
-      distinct caller and Robot correlator keys. Read the guard through retained
-      `machines.correlator_value`: operation UUID for Cloud and DigitalOcean, per-order correlator-key
-      fingerprint for Robot. Run this Robot case on a standard-channel (`correlator: none`) descriptor too, settling the create through the operator's attach (`PRV-33`: "attaching a discovered machine to a tenant MUST be an operator action"). Once a later observation clears `provisioning`, assert the sweep deletes
-      every surviving eligible registration with the row still absent. Before that sweep, retry
+      sweep retains each while its operation is `needs_reconciliation`, `queued` or `running`. On Cloud or
+      DigitalOcean, after successful settlement, keep the create's machine in `provisioning` with
+      its operation row present and recording its key's registration identifier: assert that a
+      complete pass keeps that bound key without reporting it, reading the guard through the
+      retained `machines.correlator_value`, the operation UUID, and once a later observation clears
+      `provisioning`, that a complete pass deletes it. Settle another create on each provider, keep
+      its machine in `provisioning` and let retention remove its operation row: assert that a
+      complete pass keeps and reports every key that operation tagged, including distinct caller
+      and Robot correlator keys, while the machine reads `provisioning` and again, with the row
+      still absent, once a later observation clears it. The vanished row binds none, so no verdict
+      depends on a producer (*amended 2026-12-19, `ADR-0056`*). The sweep looks up none through a
+      retained Robot row's per-order correlator-key fingerprint (`PRV-9`: "Robot's, of kind
+      `ssh_key_fingerprint`, names a public key, not an operation, and records no producer"). Run this Robot case on a standard-channel (`correlator: none`) descriptor too, settling the create through the operator's attach (`PRV-33`: "attaching a discovered machine to a tenant MUST be an operator action"). Before the sweep that follows that observation, retry
       a create with the same caller fingerprint: Cloud and Robot refuse the duplicate before acceptance,
       with no order request or charge. The successful create's driver makes no prompt deletion. On a pre-acceptance failure, delete
       only a key successfully registered by that operation; a failed owned deletion reports its
-      identifier in begin-rescue error details and the sweep subsequently removes it. Return Robot `409
+      identifier in begin-rescue error details. After that operation settles, assert that a complete
+      pass deletes the key if the store binds its registration (`PRV-9`), and keeps and reports it
+      otherwise, as on Robot. Return Robot `409
       KEY_ALREADY_EXISTS`, and separately lose the registration reply: in both cases assert the driver
       neither deletes by fingerprint nor sends an order, since it cannot establish registration
       ownership. In the lost-reply case, the provider has registered and tagged the key; settle the
       operation without an order while retaining its row. A same-key create is refused before an
-      order while that registration survives; once eligible, the sweep deletes the retained key.
-      Also remove a tagged orphan whose operation row is absent and which produced no recorded machine.
+      order while that registration survives; after the operation settles, assert that a complete pass
+      keeps the retained key and reports it, since no stored identifier binds it (*amended
+      2026-12-19, `ADR-0056`*).
+      On Robot, also settle a create with its row retained and its machine `running`: the sweep
+      keeps and reports each of its keys, since Robot names a key only by its fingerprint
+      (*amended 2026-12-19, `ADR-0056`*).
+      Also leave a tagged key whose operation row is absent and which produced no recorded machine:
+      it has no stored owner, and the sweep keeps it and reports it to the operator (*amended
+      2026-12-19, `ADR-0056`*; `CNF-387`).
       For an accepted rescue activation followed by reboot failure, keep the operation
       unresolved and its key registered while begin rescue attempts deactivation; exercise successful
-      and failed deactivation and its error details. After eligibility, the sweep removes the retained
-      key. Verify operation-id tags, and keep provider-side public registrations distinct from persisted
+      and failed deactivation and its error details. After the operation settles, assert that a
+      complete pass deletes the retained key if the store binds its registration, and keeps and
+      reports it otherwise. Verify operation-id tags, and keep provider-side public registrations distinct from persisted
       recovery private keys. These are implementation obligations; Robot reproduced a live duplicate refusal on 2026-10-12 (`docs/research/panels-2026-10/r45/live-session2.txt`), while Cloud has not.
       (`PRV-9`, `PRV-18`, `PRV-21`, `OPS-32`, `DEF-6`)
 - [ ] **CNF-251** — **The credential boundary is a module edge, not a comment.** `api` does not depend
@@ -5227,3 +5243,65 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       present, apply the customer access assertions of `CNF-309` and the coverage assertions of
       `CNF-311`. In a separate BTC-priced case, assert the read carries a null `conversion`.
       (`WIR-54`, `STO-61`, `LDG-75`, `API-67`, `WIR-34`, `STO-14`)
+
+## Orphan cleanup and the offline canary drill (`ADR-0056`, added 2026-12-19)
+
+- [ ] **CNF-386** — **The offline canary drill ends with an empty account and balanced books on
+      each of five paths.** Only for a deployment with a channel declaring `provider_payment:
+      pay_first`. Run it against a provider fixture on a loopback network, with no real provider
+      account, signing key, wallet or spend, and with a payer fixture outside the deployment that
+      pays under `PRV-51` step 4. One command takes one create through order, invoice, payment,
+      delivery, a login check, the engine's delete and the sweep's key cleanup. The provider
+      fixture registers SSH keys as account-level resources and gives each registration its own
+      identifier, so the create registers a tagged temporary key (`PRV-9`). Run the clean
+      path, then each fault on its own: kill the engine after the provider accepts the order;
+      kill it after the invoice marker (`STO-61`) commits and before the invoice reply arrives;
+      restart with the provider account's `allow_orders` false while the create is still queued
+      (`OVR-20`); invoke the payer twice for the same payment hash, and assert the fixture observes
+      exactly one rail submission (`PRV-51` step 4: "A pending or successful payment prevents
+      another submission."). On every path that registers that key, assert that the fixture lists
+      it and that the create's committed `request_summary` records the identifier the fixture gave
+      that registration, before the engine is killed on a path that kills it and before the sweep
+      runs on any other; then assert the fixture's log shows the sweep deleting that registration
+      by that identifier. Let each path settle under
+      its owning rules (`OPS-15`, `PRV-51`, `OVR-20`) before the final assertions. Each path
+      exits 0 and ends with: the fixture's machine listing and key listing both empty, any key
+      the create registered removed by the sweep (`PRV-9`); a `WIR-54` read for the account whose
+      `balance_minor` and `accrual_minor` equal what the drill's own record of costs and payments
+      gives; at most one invoice request in the fixture's log; and, for the first unit and the setup
+      fee each, at most one debit (`first_unit_debit`, `setup_fee_debit`) and at most one
+      deficiency (`unrecoverable_first_unit`, `unrecoverable_setup_fee`), never both (`LDG-39`).
+      A path whose invoice was paid has exactly one of the two for each nonzero component and
+      neither for a zero one: `LDG-39` says where `first_unit` is zero "the create MUST NOT
+      commit, park, debit or record anything for the unit", and `LDG-7` says "Every entry moves
+      real money." A path with no paid invoice has neither for either component, as the stop path
+      does: its queued create is refused at its claim and sends no order. The run writes a report
+      naming, for each path, its outcome, its listings, its billing read and its invoice count.
+      `CNF-375` holds the pay-first assertions this drill does not repeat. Any live run against
+      a hosted provider needs the owner's decision and is not part of this item. (`PRV-51`,
+      `STO-61`, `OVR-20`, `OPS-15`, `LDG-39`, `LDG-7`, `WIR-54`, `PRV-9`, `OPS-32`)
+- [ ] **CNF-387** — **One complete pass removes an owned settled key, and keeps and reports a key no
+      record owns.** Settle a create whose machine reads `running`, and keep a second settled
+      create's machine in `provisioning`. Register a key with the same name pattern, tagged with an
+      operation id the store has never held; register another tagged with the first create's
+      operation id, which that create never registered and its row does not record; and add a
+      machine that no `machines` row records. Run one complete account pass. Assert the first
+      create's tagged key is gone and the second's survives; both planted keys and the unrecorded
+      machine stay at the provider, and the operator is alerted to each, naming the provider account
+      and the resource. Add a third settled create whose machine row reads `running`, past
+      `PRV-36`'s visibility window, which the fixture no longer lists and whose direct re-read
+      answers absent. Repeat with the pass yielding to `rate_limited` after it lists every key and
+      before it would reach that machine: assert nothing is deleted and that machine's state and
+      `state_observed_at` are unchanged. Run the same fixture through a complete pass and assert it
+      records that machine's absence, which shows the interrupted-pass assertion can fail. Start the
+      lost-reply case from a fresh copy of the account fixture with the first create's tagged key
+      present. Run a complete pass and assert it sends a delete request for that registration. In
+      response, have the fixture remove the registration and drop the reply. Run a second complete
+      pass and assert the sweep sends no delete requests and does not report that key. In a separate
+      case, have the fixture return a stale listing for the same absent registration and answer the
+      sweep's delete request as already gone. Assert the sweep counts the delete as a success and
+      does not report the key (`OPS-11`). Separately, after the first complete pass, register the
+      first create's public key again under its tag and run another complete pass: assert the new
+      registration stays and is reported, since the identifier that create's row records names the
+      registration the first pass removed. `CNF-303` holds the per-provider eligibility cases.
+      (`PRV-9`, `OPS-32`, `PRV-36`, `OPS-11`)

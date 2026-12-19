@@ -1,6 +1,6 @@
 # A lost auction order is resolved by its fingerprint, and a temporary key outlives an unsettled operation
 
-**Status:** accepted (2026-10-09, owner decision Q16 of the provider-research grill; `pv-ucs.9`); amended 2026-10-11 (Q24) and 2026-10-12 (Q26).
+**Status:** accepted (2026-10-09, owner decision Q16 of the provider-research grill; `pv-ucs.9`); amended 2026-10-11 (Q24) and 2026-10-12 (Q26); the 2026-10-12 amendment narrowed 2026-12-19 by `ADR-0056`.
 
 ## Context
 

@@ -155,12 +155,12 @@ keys, optional user data, labels, and a provider-options object.
 persist a provider-generated root password, so a machine created without a key would be
 unreachable.
 
-**PRV-9** **Amended 2026-10-09 (`ADR-0040`); amended 2026-10-11 (`ADR-0040`, Q24); amended 2026-10-12 (`ADR-0040`, Q26).** Where the provider
+**PRV-9** **Amended 2026-10-09 (`ADR-0040`); amended 2026-10-11 (`ADR-0040`, Q24); amended 2026-10-12 (`ADR-0040`, Q26); amended 2026-12-19 (`ADR-0056`).** Where the provider
 requires SSH keys to be registered as account-level resources before they can be attached, the driver
 MUST register and attach them as temporary provider-side resources. **A tagged temporary key still
-registered at the provider MUST be deleted by `OPS-32`'s sweep when, and only when, its operation
-has settled or its record has vanished, and no machine that operation produced still reads `provisioning`, whether or not an
-order was accepted. After acceptance, or after settlement without acceptance, the driver MUST NOT
+registered at the provider MUST be deleted by `OPS-32`'s sweep when, and only when, the store binds
+it to its operation as below, that operation has settled or its record has vanished, and no machine that
+operation produced still reads `provisioning`, whether or not an order was accepted. After acceptance, or after settlement without acceptance, the driver MUST NOT
 delete that key; the sweep is its only deleter.** On failure before acceptance, the
 driver MUST delete only a temporary key that its own operation successfully registered. A
 duplicate-fingerprint refusal or an indeterminate registration reply gives the driver no ownership
@@ -169,12 +169,27 @@ retains its key until resolution settles it. A vanished operation record satisfi
 condition; the sweep MUST still check the provisioning condition against retained `machines` rows.
 For an operation that produced a machine, its `machines.correlator_value` is the operation UUID on
 Hetzner Cloud and DigitalOcean, or its per-order correlator-key fingerprint on Robot. Every temporary
-key tagged with that operation id, including a caller key distinct from Robot's correlator key, has
-the same eligibility. The provider-side
+key the store binds to that operation (below), including a caller key distinct from Robot's
+correlator key, has the same eligibility. **The sweep reads ownership from the store and never from a key's name**
+(*amended 2026-12-19, `ADR-0056`*). A retained `machines` row records the operation that produced
+it only where its `correlator_value` is of kind `operation_uuid` (`PRV-26`), as on Hetzner Cloud and
+DigitalOcean. Robot's, of kind `ssh_key_fingerprint`, names a public key, not an operation, and
+records no producer. A listed key has a stored owner only where the store binds that
+registration to the operation its tag names: that operation's row records, among "any
+provider-side identifiers that were created" (`05-persistence.md`, `request_summary`), the
+identifier the provider gave that registration. The binding relies on that identifier naming one
+registration, which a later registration of the same public key does not receive. A fingerprint
+names a public key, not a registration: once a registration is removed, the same public key can be
+registered again, under a copied tag too. So a fingerprint binds nothing, whether `request_summary`
+or a `correlator_value` of kind `ssh_key_fingerprint` (`PRV-26`) records it, and where a provider
+names a key only by its fingerprint, as Robot does (`08-provider-notes.md`), no key has a stored
+owner. A tag alone binds nothing, even one naming an operation the store holds. The sweep MUST NOT
+delete a key with no stored owner, whatever its name or tag, and MUST report it to the operator. A
+registration whose reply was lost has no stored owner, and a vanished row leaves none. The provider-side
 registration may contain a caller's create public key or a freshly generated rescue/correlator public
 key; it is distinct from the persisted recovery private key (`RSC-19`).
 
-**Every temporary key resource a driver registers — for a create or for rescue — MUST carry the operation id as its provider-side name or tag**, so the sweep can find one left by a crash or failed cleanup. A provider that rejects duplicate fingerprints blocks the caller's next same-key create on that account while any registration survives, until the sweep deletes it. The refusal precedes acceptance and sends no order. Cloud and Robot document this refusal (`08-provider-notes.md`); Robot reproduced it on 2026-10-12 (`docs/research/panels-2026-10/r45/live-session2.txt`), while Cloud has not been reproduced live. See `DEF-6`.
+**Every temporary key resource a driver registers — for a create or for rescue — MUST carry the operation id as its provider-side name or tag**, so the sweep can find one left by a crash or failed cleanup. A provider that rejects duplicate fingerprints blocks the caller's next same-key create on that account while any registration survives, until that registration is removed. The refusal precedes acceptance and sends no order. Cloud and Robot document this refusal (`08-provider-notes.md`); Robot reproduced it on 2026-10-12 (`docs/research/panels-2026-10/r45/live-session2.txt`), while Cloud has not been reproduced live. See `DEF-6`.
 
 **PRV-10** For a paid create (`DOM-16`), create MUST reject the request unless the
 request carries an explicit purchase acknowledgement (`WIR-17`'s top-level

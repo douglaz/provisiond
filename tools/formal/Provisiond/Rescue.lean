@@ -959,6 +959,9 @@ structure World where
   recordPresent        : Bool
   /-- A machine produced by this operation still reads provisioning. -/
   producedProvisioning : Bool
+  /-- The store binds this key registration to the operation: the present row records the
+  identifier the provider gave it (`PRV-9`, `ADR-0056`). A fingerprint binds nothing. -/
+  registrationBound    : Bool
   /-- The engine died. -/
   dead                 : Bool
   deriving DecidableEq, Repr
@@ -1011,14 +1014,17 @@ inductive Event
 
 /-- `PRV-9` says "A vanished operation record satisfies only the settlement condition; the sweep
 MUST still check the provisioning condition against retained `machines` rows." An attached
-machine may outlive its operation row, so the provisioning guard applies in either case. The
-`sweepRemovesCredential` event performs the eligible deletion. This single-operation model has
-no provider fingerprint namespace, registration ownership outcome or race, and does not prove duplicate
+machine may outlive its operation row, so the provisioning guard applies in either case.
+`PRV-9` also says "A tag alone binds nothing, even one naming an operation the store holds": the
+key is eligible only where `registrationBound` holds. `Provisiond.Cleanup` carries that amendment's
+guard and witness, and `Provisiond.Cleanup.eligibility_agrees_with_rescue` ties this definition to
+its own. The `sweepRemovesCredential` event performs the eligible deletion. This single-operation model has
+no provider fingerprint namespace, driver-side registration ownership outcome or race, and does not prove duplicate
 refusal, scheduler liveness or cross-operation races. It does not model the provider's key
 resource itself or the persisted recovery private key. -/
 @[req "PRV-9"]
 def keyEligible (w : World) : Bool :=
-  (!w.recordPresent || w.status == .succeeded || w.status == .failed) &&
+  w.registrationBound && (!w.recordPresent || w.status == .succeeded || w.status == .failed) &&
     !w.producedProvisioning
 
 /-- The step. `RSC-19`'s branch writes the key on the uncertain paths and on no other; the crash
@@ -1054,12 +1060,14 @@ def step (p : Params) (w : World) : Event → World
 def run (p : Params) (w : World) (evs : List Event) : World := evs.foldl (step p) w
 
 /-- A session about to be opened for one operation: no key written, no credential registered, the
-operation running. -/
+operation running. The registration it makes is the one its row records once the reply returns its
+identifier, so `registrationBound` starts `true`. -/
 def begin (operation : OperationId) (address : String) (port : Nat) : World :=
   { operation := operation, address := address, port := port, keyOnDisk := none,
     credentialRegistered := false, rescueExitedCleanly := none, dispatched := false,
     exitAttempted := false, uncertain := false, resolved := false, status := .running,
-    recordPresent := true, producedProvisioning := false, dead := false }
+    recordPresent := true, producedProvisioning := false, registrationBound := true,
+    dead := false }
 
 /-- In this model, an in-progress or reconciliation-pending operation keeps the registered key;
 a provisioning machine keeps it even after settlement or operation-row retention. -/
