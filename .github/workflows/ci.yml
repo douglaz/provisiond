@@ -1072,6 +1072,13 @@ jobs:
       #   orderScopedPayFirstDischarge (LDG-75): one confirmed pay-first payment covers its
       #     UTC month, removing an unpaid sibling order and charge from accrual --
       #     payment_leaves_sibling_charge_uncovered on payFirstBesideCharge.
+      # Orphan cleanup (PRV-9, OPS-32, ADR-0056), Cleanup.current:
+      #   ownershipFromStore (PRV-9, 2026-12-19): a key the store does not bind to the
+      #     operation its tag names is deleted on the tag alone --
+      #     unowned_key_survives_the_pass on cleanupAfterPass.
+      #   completePassDeletes (OPS-32, 2026-12-19): a deletion queued by an earlier pass goes
+      #     ahead after a pass that yielded -- interrupted_pass_leaves_queued_key on
+      #     cleanupAfterInterruptedPass.
       # Each witness pins the other fields it reads, so a row reds its own witness alone.
       - name: Prove the Lean build rejects each listed guard's removal, one witness each
         id: guard_proofs
@@ -1230,6 +1237,8 @@ jobs:
           Selection|blockAmbiguousReselect|true|false|lostReplyThenFailover
           Selection|oneCommitmentPerRequest|true|false|replayedCreate
           Payables|orderScopedPayFirstDischarge|true|false|payFirstBesideCharge
+          Cleanup|ownershipFromStore|true|false|cleanupAfterPass
+          Cleanup|completePassDeletes|true|false|cleanupAfterInterruptedPass
           ROWS
           )
           # Assignment validation runs on every shard on every run, including a
@@ -1267,7 +1276,7 @@ jobs:
               'Rescue': 17, 'Rehost': 10, 'ProviderTraffic': 10, 'Period': 16,
               'Admission': 216, 'AccountStatus': 216, 'PayFirstPilot': 10,
               'PilotStop': 10, 'SpendCap': 10, 'PayFirst': 10,
-              'Selection': 10, 'Payables': 10,
+              'Selection': 10, 'Payables': 10, 'Cleanup': 10,
           }
           loads = [438, 1627, 814, 720, 712, 712, 712, 712]
           assignments = [[] for _ in range(total)]

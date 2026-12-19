@@ -22,6 +22,7 @@ import Provisiond.SpendCap
 import Provisiond.PayFirst
 import Provisiond.Selection
 import Provisiond.Payables
+import Provisiond.Cleanup
 /-! Historical defects as executable witnesses. Each one looked correct, was nearly built or was
 built, and broke; each is retained here so the trap cannot be re-laid without a red build.
 
@@ -3736,8 +3737,11 @@ def failedExitSession : List Session.Event :=
 
 /-- The tagged eligibility guard preserves the registration after a crash pending reconciliation and
 after settlement while its machine is provisioning, even if retention removes the operation row.
-Once provisioning clears, the sweep can remove it with that row still absent. Disabling the guard
-admits premature deletion of the crashed key. -/
+Taken as bound with that row absent, a vanished row counts as settled whatever status it last
+recorded, `PRV-9`'s settlement condition, and the sweep can remove the key once provisioning clears.
+`Provisiond.Cleanup.storedOwner` binds only through a present row, so the store leaves it unbound,
+no stored owner remains and the key stays; so does a settled operation's key that its present row
+does not record. Disabling the guard admits premature deletion of the crashed key. -/
 @[req "PRV-9"]
 theorem temporary_key_eligibility_witness :
     let w := Session.run Rescue.current rescueSession crashedSession
@@ -3749,14 +3753,18 @@ theorem temporary_key_eligibility_witness :
     (Session.step Rescue.current { settled with producedProvisioning := true }
       .sweepRemovesCredential).credentialRegistered = true ∧
     (Session.step Rescue.current
-      { settled with recordPresent := false, producedProvisioning := true }
+      { settled with recordPresent := false, registrationBound := true, producedProvisioning := true }
       .sweepRemovesCredential).credentialRegistered = true ∧
     (Session.step Rescue.current
-      { settled with recordPresent := false, producedProvisioning := false }
+      { settled with recordPresent := false, registrationBound := true, producedProvisioning := false }
       .sweepRemovesCredential).credentialRegistered = false ∧
     (Session.step Rescue.current settled .sweepRemovesCredential).credentialRegistered = false ∧
-    (Session.step Rescue.current { clean with recordPresent := false }
-      .sweepRemovesCredential).credentialRegistered = false := by decide
+    (Session.step Rescue.current { clean with recordPresent := false, registrationBound := true }
+      .sweepRemovesCredential).credentialRegistered = false ∧
+    (Session.step Rescue.current { clean with recordPresent := false, registrationBound := false }
+      .sweepRemovesCredential).credentialRegistered = true ∧
+    (Session.step Rescue.current { settled with registrationBound := false }
+      .sweepRemovesCredential).credentialRegistered = true := by decide
 
 /-- A session that exits cleanly with no key on disk: `RSC-19` persists the key on the uncertain
 branch and on no other, `PRV-9` retains the registered public key while the operation remains running, and the record renders
@@ -5754,5 +5762,125 @@ theorem month_wide_discharge_covers_sibling_charge :
   decide
 
 end Payables
+
+section Cleanup
+
+/-! ## Orphan cleanup -/
+
+/-- Every `Provisiond.Reconcile` guard on, written out: no `ci.yml` row for that module reaches a
+witness of this section. -/
+def cleanupReconcileParams : Reconcile.Params :=
+  ⟨true, true, true, .visibility, true, true, true, true, true⟩
+
+/-- Account 1's machines: 11, which operation 1 produced, 12, which operation 2 produced, and 14,
+which no row records. -/
+def cleanupMachine (n : Nat) : Reconcile.Candidate := ⟨⟨1⟩, ⟨n⟩⟩
+
+/-- Operation 1 settled and its machine reads `running`; operation 2 settled and its machine
+still reads `provisioning`; operation 3 is `needs_reconciliation`, unsettled. Each row records the
+one key registration its operation made, under the operation's number. Each machine's
+`correlator_value` is an operation id, so its row records the operation that produced it. Operation
+9 is not in the store. -/
+def cleanupStore : Cleanup.Store := {
+  ops := [⟨⟨1⟩, true, [1]⟩, ⟨⟨2⟩, true, [2]⟩, ⟨⟨3⟩, false, [3]⟩]
+  machines := [⟨cleanupMachine 11, some ⟨1⟩, false, none⟩,
+               ⟨cleanupMachine 12, some ⟨2⟩, true, none⟩] }
+
+/-- The settled operation's tagged key. -/
+def settledKey : Cleanup.Key := ⟨1, 1, some ⟨1⟩⟩
+/-- A key with the same name pattern, tagged with an operation id the store does not hold. -/
+def plantedKey : Cleanup.Key := ⟨9, 9, some ⟨9⟩⟩
+/-- A key carrying the settled operation's own tag, which that operation's row does not record. -/
+def copiedKey : Cleanup.Key := ⟨5, 5, some ⟨1⟩⟩
+/-- A later registration under the settled operation's tag of a public key that an earlier,
+distinct registration carried: fingerprint 7 is that earlier registration's, and this registration
+is new, so no row records it. -/
+def reregisteredKey : Cleanup.Key := ⟨6, 7, some ⟨1⟩⟩
+/-- A key whose name carries no operation id, registered on the account by hand. -/
+def untaggedKey : Cleanup.Key := ⟨8, 8, none⟩
+
+/-- The account: one key per operation, the planted, copied, re-registered and untagged keys, a
+recorded machine and an unrecorded one. -/
+def cleanupWorld : Cleanup.World := {
+  store := cleanupStore
+  provider := [.key settledKey, .key ⟨2, 2, some ⟨2⟩⟩, .key ⟨3, 3, some ⟨3⟩⟩, .key plantedKey,
+               .key copiedKey, .key reregisteredKey, .key untaggedKey,
+               .billable (cleanupMachine 11), .billable (cleanupMachine 14)]
+  knowledge :=
+    { now := 0, dispatchedAt := 0, callWaitEndedAt := 0,
+      windows := { declaredVisibility := 8, negative := 1000 }, live := true,
+      knowledge := .unknown, commitment := .open, orderLanded := none, throttled := false,
+      retriedIntoThrottle := false, meterStoppedAt := none }
+  queued := []
+  alarms := []
+  outcomes := [] }
+
+/-- One complete pass, then a deletion attempt for the settled key and the planted, copied and
+re-registered ones: what the account still holds and what was reported. -/
+def cleanupAfterPass (g : Cleanup.Guards) : List Cleanup.Resource × List Cleanup.Resource :=
+  let w := Cleanup.run g cleanupReconcileParams cleanupWorld
+    [.pass true [] true .found, .delete (.key settledKey) false, .delete (.key plantedKey) false,
+     .delete (.key copiedKey) false, .delete (.key reregisteredKey) false]
+  (w.provider, w.alarms)
+
+/-- `PRV-9`: "The sweep reads ownership from the store and never from a key's name", and "a
+fingerprint binds nothing", and the sweep reports a key with no stored owner "whatever its name or
+tag". After one pass the settled operation's key is gone; the planted, copied, re-registered and
+untagged keys stay and are reported with the unrecorded machine; the keys of the unsettled
+operation and of the provisioning machine stay. -/
+@[req "PRV-9"]
+theorem unowned_key_survives_the_pass :
+    cleanupAfterPass Cleanup.current =
+      ([.key ⟨2, 2, some ⟨2⟩⟩, .key ⟨3, 3, some ⟨3⟩⟩, .key plantedKey, .key copiedKey,
+        .key reregisteredKey, .key untaggedKey, .billable (cleanupMachine 11),
+        .billable (cleanupMachine 14)],
+       [.key plantedKey, .key copiedKey, .key reregisteredKey, .key untaggedKey,
+        .billable (cleanupMachine 14)]) := by decide
+
+/-- Keyed on the name alone, the planted key's operation counts as one whose row has vanished and
+the copied and re-registered keys as the settled operation's own, and the sweep deletes all three,
+keys the deployment does not own. The untagged key names no operation and is still reported. -/
+@[req "PRV-9"]
+theorem name_keyed_cleanup_deletes_unowned_key :
+    cleanupAfterPass { Cleanup.current with ownershipFromStore := false } =
+      ([.key ⟨2, 2, some ⟨2⟩⟩, .key ⟨3, 3, some ⟨3⟩⟩, .key untaggedKey,
+        .billable (cleanupMachine 11), .billable (cleanupMachine 14)],
+       [.key untaggedKey, .billable (cleanupMachine 14)]) := by decide
+
+/-- One complete pass, which queues the settled key's deletion, then an interrupted pass that
+yielded before it listed anything, then that deletion: what the account still holds. -/
+def cleanupAfterInterruptedPass (g : Cleanup.Guards) : List Cleanup.Resource :=
+  (Cleanup.run g cleanupReconcileParams cleanupWorld
+    [.pass true [] true .found, .pass false [] true .found,
+     .delete (.key settledKey) false]).provider
+
+/-- `OPS-32`: "Only a complete account pass deletes a key". The interrupted pass leaves the
+settled key to the next complete pass, so the deletion that follows it removes nothing. -/
+@[req "OPS-32"]
+theorem interrupted_pass_leaves_queued_key :
+    cleanupAfterInterruptedPass Cleanup.current = cleanupWorld.provider := by decide
+
+/-- One complete pass, the settled key's deletion with its reply lost after the provider removed
+the key, then a second complete pass. -/
+def cleanupAfterLostReply : Cleanup.World :=
+  Cleanup.run Cleanup.current cleanupReconcileParams cleanupWorld
+    [.pass true [] true .found, .delete (.key settledKey) true, .pass true [] true .found]
+
+/-- `OPS-32`: a complete pass rebuilds the queue from its listing. The second pass no longer
+lists the removed key, so it leaves the key unqueued, and a later delete event for it changes
+nothing. -/
+@[req "OPS-32"]
+theorem lost_reply_key_leaves_the_queue :
+    Cleanup.Resource.key settledKey ∉ cleanupAfterLostReply.queued ∧
+      Cleanup.step Cleanup.current cleanupReconcileParams cleanupAfterLostReply
+        (.delete (.key settledKey) false) = cleanupAfterLostReply := by decide
+
+/-- Without the guard, the deletion an earlier pass queued goes ahead after a pass that yielded. -/
+@[req "OPS-32"]
+theorem interrupted_pass_deletes_queued_key :
+    cleanupAfterInterruptedPass { Cleanup.current with completePassDeletes := false } =
+      cleanupWorld.provider.filter (· != .key settledKey) := by decide
+
+end Cleanup
 
 end Provisiond.Witnesses
