@@ -1459,8 +1459,9 @@ Void request:
 
 **WIR-54** `GET /v1/provider-accounts/{account}/billing` (`API-67`) — operator-only,
 *added 2026-10-04 (`pv-gip.39`, `ADR-0031`)*. The body contains `provider_account`, `currencies`,
-`rows`, `next_cursor` (`WIR-32`), `coverage` and `pay_first_orders`. Rows use `STO-57`'s shape. `currencies` includes
-every currency with billing rows, derived accrual or an open outage cost for this account.
+`rows`, `next_cursor` (`WIR-32`), `coverage` and `pay_first_orders`. Rows use `STO-57`'s shape.
+`currencies` includes every currency with billing rows, derived accrual or an open outage
+cost for this account.
 Each element contains `currency`, signed `balance_minor`, signed `accrual_minor`, and
 `accrued_months`, ordered by `billing_period`, each with `billing_period` and signed `amount_minor`
 for recorded eligible cost still accrued in that month. Calculations cover all rows, not just the
@@ -1469,42 +1470,45 @@ returned page. Open outage costs are incomplete under `LDG-40`, not finalized ze
 `omitted_currencies` (currency-code list, including rated currencies with open outage rows),
 `halt_in_force` (boolean) and `scope: "deployment"`. `LDG-75` owns headroom and its limits;
 `required_sats` is the check's right-hand side over valued terms, not assurance about omitted
-legs. All money integers follow `WIR-1a`. Account reads observe the same deployment pool.
+legs. All JSON numbers follow `WIR-1a`. Account reads observe the same deployment pool.
 
-`pay_first_orders` (*added 2026-12-19*) carries the pay-first attribution `STO-61` retains for
-this account, one element per pay-first create, including a create whose operation retention
-has deleted; `STO-61` owns what is retained and for how long. It is computed over all retained
-attribution, not just the returned page of `rows`, and ordered by `operation_id` ascending,
-compared as the bytes of its lowercase canonical text. Each element contains:
+`pay_first_orders` (*added 2026-12-19*) contains one element per pay-first create with
+retained attribution for this account, including creates whose operation rows have been
+deleted. `STO-61` owns retention. Every page of `rows` includes the full array, sorted by
+ascending `operation_id` using the bytes of the canonical lowercase UUID text. Each element
+contains:
 
 - `operation_id`: the originating operation, which need not still be readable;
 - `provider_order`: the provider's order reference, null until one is recorded;
-- `payment_hash` and `decoded_invoice_msat`: the recorded invoice's payment hash and decoded
-  amount in millisatoshis, both null until an invoice is recorded;
+- `payment_hash`: the decoded payment hash, null if none is recorded;
+- `decoded_invoice_msat`: the decoded invoice amount in millisatoshis, null if no Lightning
+  invoice amount is recorded;
 - `native_currency` and `native_amount_minor`: the offer's native currency and the
   claim-rechecked paid period plus setup fee in its minor units;
-- `conversion`: null for a BTC-priced offer, otherwise the accepted rational's `rate_num` and
-  `rate_den` (satoshis per native minor unit), `source`, `observed_at` and `rounding_version`;
-- `payment`: null until a payment is confirmed, otherwise its `amount_msat` and `confirmed_at`;
-- `first_unit` and `setup_fee`: each null until its cost is established, otherwise
+- `conversion`: null for a BTC-priced offer or where no conversion basis was accepted.
+  Otherwise it contains the accepted `rate_num` and `rate_den` (satoshis per native minor
+  unit), `source`, `observed_at` and `rounding_version` (see `PRV-51` for the
+  fiat-to-BTC invoice ceiling);
+- `payment`: null until a payment is confirmed. Otherwise it contains `amount_msat` (null
+  for a non-Lightning payment) and `confirmed_at` (the recorded UTC confirmation instant);
+- `first_unit` and `setup_fee`: each null without a recorded cost reference, otherwise
   `{"kind": "ledger_entry" | "deficiency", "id": <UUID>}` naming the record that carries it.
 
-The element reports retained evidence and derives nothing: `LDG-75` owns what a confirmed full
-payment discharges, and `balance_minor`, `accrual_minor` and `accrued_months` already reflect
-it. The encoded invoice never appears (`STO-61`). Existing clients are unaffected: `WIR-2` says
-"clients MUST ignore unknown response fields". One element, for the 450-cent paid period of a
-EUR offer with no setup fee:
+`LDG-75` owns order-scoped discharge. The derived `balance_minor`, `accrual_minor` and
+`accrued_months` reflect it. The billing read omits the encoded invoice. `WIR-2` says
+"clients MUST ignore unknown response fields". This example shows a synthetic EUR offer
+with a 500-cent paid period and no setup fee.
 
 ```json
 {"operation_id": "0198c1c2-6b7a-7d3e-9f10-2a4c6e8b0d12",
- "provider_order": "order-4417",
- "payment_hash": "8f3a1c6e0b2d4f5a6c7e8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5",
- "decoded_invoice_msat": 10643000,
- "native_currency": "EUR", "native_amount_minor": 450,
- "conversion": {"rate_num": 1000000, "rate_den": 42283,
+ "provider_order": "example-order-1",
+ "payment_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+ "decoded_invoice_msat": 10000000,
+ "native_currency": "EUR", "native_amount_minor": 500,
+ "conversion": {"rate_num": 20, "rate_den": 1,
                 "source": "lnvps_exchange_rate",
-                "observed_at": "2026-12-17T10:00:00Z", "rounding_version": "v1"},
- "payment": {"amount_msat": 10643000, "confirmed_at": "2026-12-17T10:04:00Z"},
+                "observed_at": "2026-10-02T00:00:00Z", "rounding_version": "ceil-v1"},
+ "payment": {"amount_msat": 10000000, "confirmed_at": "2026-10-02T00:05:00Z"},
  "first_unit": {"kind": "ledger_entry", "id": "0198c1c2-6b7a-7d3e-9f10-2a4c6e8b0d13"},
  "setup_fee": null}
 ```

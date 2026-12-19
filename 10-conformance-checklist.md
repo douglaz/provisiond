@@ -5209,22 +5209,21 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
 
 - [ ] **CNF-385** — **A billing read keeps each pay-first order's attribution, and a payment
       discharges only its own order.** Only for a deployment with a channel declaring
-      `provider_payment: pay_first`. On provider account A, in one UTC month with no monthly
-      invoice recorded for A's EUR billing, complete pay-first creates 1 and 2 with matched
-      costs of 450 and 300 cents, and open a 120-cent non-outage deficiency on A in the same
-      month. Confirm a full payment for create 1 only. Read `WIR-54`: the month stays in
-      `accrued_months` with 420 cents, and `accrual_minor` and `balance_minor` are both 420.
-      Create 2 and the deficiency stay accrued, and the payment supplies no month coverage.
-      Confirm create 2's payment and assert the 120 cents still accrue in that month.
-      `CNF-375` holds the uncertain abandonment case. Delete both settled operations under
-      `STO-14` retention and read again. Assert `pay_first_orders` still holds one element per
-      create, in `operation_id` order, each with every member `WIR-54` lists and equal to the
-      read before retention. Assert create 1's element matches `CNF-379`'s invoice and
-      `CNF-380`'s accepted rational and names its first-unit record. In a separate run, assert
-      a BTC-priced create's element carries a null `conversion`. Page through `rows` with
-      `limit=1` and assert every page carries the same `pay_first_orders` and `coverage`, and
-      no read carries the encoded invoice. With the attribution present, repeat `CNF-309`'s
-      customer requests against this read and the record call: each returns `404` with no
-      attribution. Assert `coverage` is still the check `CNF-311` compares it with, and a read
-      of another account reports the same headroom.
-      (`WIR-54`, `STO-61`, `LDG-75`, `API-67`, `WIR-53`, `WIR-34`, `STO-14`)
+      `provider_payment: pay_first`. Use one uncovered EUR billing month on account A.
+      Seed a 120-cent non-outage deficiency unrelated to either order. Record two payable
+      invoices for synthetic creates. Confirm full payment and settle the first create,
+      with a 400-cent first unit and a 100-cent setup fee. Leave the second invoice unpaid.
+      For the settled order, compare every `WIR-54` member to the retained evidence, including
+      both cost references. For the other order, assert
+      `payment`, `first_unit` and `setup_fee` are null. Assert the month still accrues 120 cents
+      and both `accrual_minor` and `balance_minor` are 120. Confirm full payment and settle the
+      second create, then assert the same accrual and balance.
+
+      Snapshot the two attribution elements before eligible operation retention under
+      `STO-14`. After the operation rows are removed, assert both elements still match
+      that snapshot and follow canonical `operation_id` order. With an invoice and its void
+      for an earlier month on the same account, page through `rows` with `limit=1` and assert
+      every page carries the full attribution array and no encoded invoice. With attribution
+      present, apply the customer access assertions of `CNF-309` and the coverage assertions of
+      `CNF-311`. In a separate BTC-priced case, assert the read carries a null `conversion`.
+      (`WIR-54`, `STO-61`, `LDG-75`, `API-67`, `WIR-34`, `STO-14`)
