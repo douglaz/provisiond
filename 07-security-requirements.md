@@ -466,8 +466,8 @@ three conditions, released a tenant's money on one of them, and named no verb, n
 transition — so nothing could enter a state, `API-62`'s promise to "surface the affected tenants"
 surfaced them nowhere, and three conformance items fault-injected a change that no mechanism could
 produce. `STO-47`'s `provider_account_status` is the record and `API-63` is the verb; a driver
-observation outranks an operator record, and `terminated` is write-once because it is the state that
-releases customer commitments.
+observation outranks an operator record (`API-63` has the one exception), and `terminated` is
+write-once because it is the state that releases customer commitments.
 
 Where exposure must be carried without confirmation, it MUST be recorded as an **operator
 deficiency** (`LDG-66`) rather than left implicit. On confirmed termination the customers did

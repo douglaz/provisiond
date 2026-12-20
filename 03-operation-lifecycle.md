@@ -180,7 +180,8 @@ whose availability time has passed. The claim MUST increment the operation's **c
 (`operations.claim_number`, `05-persistence.md`) in the same indivisible step and return it to the
 worker that claimed it, and every write that worker makes to the operation MUST carry
 `claim_number = mine` (`STO-3`). A claim the per-machine index refuses (`OPS-8`) never left
-`queued` and does not advance the number.
+`queued` and does not advance the number. The selection MUST pass over a create in `OPS-15`'s startup
+wait (*added 2026-12-20, `ADR-0057`*), so it never blocks the work queued behind it.
 
 The case the term exists for, stated so it can be checked: execution A defers the operation
 under `OPS-8`, its write commits and the reply is lost; execution B claims the row and the
@@ -487,6 +488,73 @@ until a human noticed — which is exactly what `SEC-45`'s one-action terminatio
 *Amended 2026-10-23 (`pv-n98`; panel r63, r63c’s Form F′, `docs/research/panels-2026-10/r63/`; owner decision Q2 “Clean up every startup (Recommended)”): separated the per-startup running-row pass from step (2)’s mark and bounded the parent wait by the exception’s freeze.*
 
 *Amended 2026-10-24 (`pv-buc`; panel r66e, `docs/research/panels-2026-10/r66/r66e/`; owner decisions “Yes, R (Recommended)” and “Adopt; one combined Run”; `ADR-0047`): added the startup advance and amended the sweep’s ordering.*
+
+**Each provider account converges before a create on it is claimed** (added 2026-12-20,
+`ADR-0057`). After the pass above and any step of `STO-54`'s that precedes the first claim, the
+engine MUST begin `OPS-27`'s resolution sweep and one `OPS-32` pass on every configured provider
+account neither recorded `terminated` (`STO-47`) nor under `PRV-41`'s authentication stop, without
+first waiting out either sweep's interval. Until an `OPS-32` pass that this process began has
+completed on an account, the engine MUST NOT claim a create naming that account. This is the
+**startup wait**.
+
+- **What ends it.** A complete pass, in `OPS-32`'s sense. A pass that fails or yields to
+  `rate_limited` ends nothing, and the next one comes when `OPS-32`'s own interval and throttle
+  rules bring it. Under `PRV-41`'s authentication stop none does until the operator clears the
+  stop. The wait is not for a deletion the pass licenses, nor for an operation to leave
+  `needs_reconciliation`.
+- **What waits.** Creates naming that account, and nothing else. Creates on other accounts, every
+  other kind of operation and every periodic component proceed as their own rules allow.
+- **What the caller sees.** An ordinary `queued` operation. The create is never claimed while it
+  waits, so its claim number and availability time do not move and its commitment stays open.
+  Two administrative writes still settle it `failed` and release that commitment. One is its tenant's
+  suspension (`API-58`'s step (4)). The other is its account's recorded termination: `API-63` says
+  "transition every `queued`, never-claimed create naming that account straight to `failed`". The
+  wait adds no deadline. When it ends, the claim makes every check `OPS-43`
+  orders, against the price and status of that moment.
+- **What it does not replace.** A completed pass clears the startup wait and no other condition.
+  `PRV-51` still governs payment, `OVR-20` pilot admission, `STO-54` a restore, and `OPS-50` with
+  `PRV-51`'s steps 5 and 6 an invoice a restart interrupted. `OVR-20` says "a create still queued
+  and unclaimed is refused at its claim", and that claim comes after the wait. `STO-54`'s procedure
+  does not wait for a pass. Its first pass, once complete, ends the wait, which needs the account
+  listed in full and no absence recorded. That pass still records no absence, and the second pass
+  and its effective window stand.
+- **Whose pass counts.** The wait is this process's memory, not a column: every start begins with
+  every account waiting, and a pass by an earlier or superseded engine ends nothing here. `OPS-47`
+  and `OPS-50` govern these passes as they govern any other.
+
+**The startup summary.** It leaves out an account already recorded `terminated` when these passes
+are scheduled. On every other account the first pass has **ended** when it completes, when it stops
+with the `DOM-17` error kind it met, when `PRV-41`'s authentication stop skips it, which is reported
+as `authentication`, or when the account's recorded termination stops it. Once all have ended, the
+engine MUST log one summary of what needs a person, as it logs the count above, once per start. It
+MUST read the store for it in one transaction that makes `OPS-50`'s generation check, and MUST
+complete the event's append to the local log while that transaction still holds the check's lock.
+The append MUST be bounded and MUST wait for no remote delivery and no other store transaction. Once
+it completes, the engine MUST remember that for this start before any further store call, and a
+repeat under `OPS-49` MUST NOT append the event again. A successor's generation advance waits on
+that lock, so no engine logs a summary once it is superseded. The event lists, and says "none" for
+each that is empty:
+
+1. every operation in `needs_reconciliation`: its identifier and kind;
+2. every resource those passes reported because the store records no owner for it (`OPS-32`,
+   `PRV-9`): its provider account, its resource kind and the provider's identifier for it, where that
+   is an opaque identifier distinct from the resource's name, its tag and a key's fingerprint.
+   Otherwise the entry is a count by provider account and resource kind;
+3. every open `rate_outage` row (`STO-37`), the one deficiency cause with an open state: its
+   identifier, subject kind and subject identifier;
+4. every unsettled pay-first create whose `STO-61` record holds a payable invoice and no provider
+   payment, and whose provider account now has `internal_pilot` off: its operation identifier, as an
+   invoice that needs the payer's review (`OVR-20`). It does not say that an authorization was given
+   or suspended, or that no payment is in flight: `PRV-51` says "The operator retains the
+   authorization and payment evidence outside the engine";
+5. every ordering channel whose `STO-58` closure has not ended: its provider account, the channel and
+   the closure's end;
+6. every provider account not recorded `terminated` whose creates still wait, read from this
+   process's memory: the account and the error kind its first pass ended with.
+
+A quarantine (`LDG-72`) and a solvency halt (`LDG-40`) are left out, because no rule says where a
+restarted engine reads either (`pv-ca0g`). The event carries these fields and no others. It reports
+only: it changes no state, settles nothing and ends no wait.
 
 **OPS-16** The sweeper MUST NOT overwrite an error already recorded on the operation; it
 fills in an error only where none exists. It writes neither of `OPS-45`'s markers, which are facts
@@ -1733,7 +1801,10 @@ with an optional remedy.
 MUST state the sweep interval; the sweep MUST paginate the provider listing rather than assuming one
 response; it MUST yield to `rate_limited` rather than retrying into it (`DOM-17` carries that kind
 because providers throttle, and a sweep that trips the limit degrades every tenant's operations in
-that account); and it MUST NOT delay caller-initiated work. **Its lookup is by
+that account); and it MUST NOT delay caller-initiated work, except the
+creates in `OPS-15`'s startup wait (*amended 2026-12-20, `ADR-0057`*). Each first pass after a start
+is scheduled on its own under these same rules: it yields to its account's throttle, and
+caller-initiated work on that account goes first. **Its lookup is by
 `(provider_account, external_id)`**, which `STO-17`'s cross-tenant constraint supplies as an index —
 stated there as a constraint and now listed as an index, because the `machines` index list leads
 with `tenant_id` and the sweep does not have one.
@@ -1811,9 +1882,15 @@ startup:                                          # STO-13, OPS-47, OPS-15
                                                   #   while step (2) is unmarked, STO-54
     # refresh -> failed; restart-only null-column creates -> failed with atomic release.
     # OPS-15 owns the exceptions and their exclusions.
+    begin_resolution_sweep()                      # OPS-27
+    for account in accounts_to_read():            # not terminated, not under PRV-41's stop
+        begin_account_pass(account)               # OPS-15: every account's creates wait until an
+                                                  #   OPS-32 pass begun by this process completes
+    # once every first pass has ended: log the startup summary (OPS-15)
 
 loop:
-    op, mine = claim_next_queued_operation()      # OPS-5: atomic, marks running,
+    op, mine = claim_next_queued_operation()      # OPS-5: atomic, marks running; passes over a
+                                                  #   create in its account's startup wait (OPS-6)
     if op is none:                                # OPS-6: increments and returns claim_number
         idle_sleep(); continue                    # a lost reply here is fatal: exit (OPS-49)
     if claim refused by the per-machine index:    # STO-51: another running op holds the machine

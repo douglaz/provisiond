@@ -1324,7 +1324,8 @@ formulas — "Both are arithmetic every writer computes identically" — to the 
 **STO-47** **This table has readers, and until 2026-09-04 it had none.** `WIR-29` filters the
 customer catalogue on it, the create path refuses anything but `healthy`, and `STO-36`
 refuses to record an assignment to one — which is the sharper of the three, since `WIR-48` refused
-only `terminated` and `API-57` consulted nothing. `API-63` is the writer. *A one-writer, zero-reader
+only `terminated` and `API-57` consulted nothing. `API-63` is the writer, and since 2026-12-20
+`PRV-41`'s authentication stop is the other. *A one-writer, zero-reader
 table is not a control, and this one was cited by `API-62` as the reason its re-assignment verb
 exists.*
 
@@ -1342,23 +1343,24 @@ was). It is keyed on the account rather than on the tenant because the fact is a
 account: `SEC-43` deliberately spreads tenants across accounts, so one row answers for all of them
 and a per-tenant copy would be the two-homes drift `DOM-27` was reorganised to avoid.
 
-**`status` defaults to `healthy` and `source` records which established it.** The account states
-are mutually exclusive: a confirmed termination cannot coexist with a healthy account, and an
-operator MUST NOT shadow an account status the driver itself reports: `API-63` says "Recording a
-status the driver itself reports MUST be refused". A `driver_observation` is authoritative over
-an `operator_record`. **`configuration` ranks below both `driver_observation` and
-`operator_record`**: a configuration load MUST insert a `healthy` row only where none exists and
-MUST NOT update one that does — *stated 2026-09-05, when the row was required to exist and nothing
-named its writer, so a reload that re-inserted `healthy` would have overwritten a write-once
-`terminated`.* **`terminated` is
-write-once**: it is the state that releases customer commitments (`SEC-46`, `LDG-32`), and a state
-that can be entered and left silently re-opens or re-releases every affected tenant's money.
+**`status` defaults to `healthy` and `source` records which established it.** The account states are
+mutually exclusive: a confirmed termination cannot coexist with a healthy account, and an operator
+MUST NOT shadow an account status the driver itself reports: `API-63` says "Recording a status the
+driver itself reports MUST be refused", and owns the one exception. Outside it, a
+`driver_observation` is authoritative over an `operator_record`. **`configuration` ranks below both
+`driver_observation` and `operator_record`**: a configuration load MUST insert a `healthy` row only
+where none exists and MUST NOT update one that does — *stated 2026-09-05, when the row was required
+to exist and nothing named its writer, so a reload that re-inserted `healthy` would have overwritten
+a write-once `terminated`.* **`terminated` is write-once**: it is the state that releases customer
+commitments (`SEC-46`, `LDG-32`), and a state that can be entered and left silently re-opens or
+re-releases every affected tenant's money.
 
-**`driver_observation` is reserved and today unreachable, and saying so is the point.** No
-requirement in `02-provider-contract.md` obliges a driver to report account-level status, and no
-launch driver does. So on a launch deployment every row
-carries `configuration` until an operator records something and `operator_record` after — never
-`driver_observation` — and `API-63`'s refusal of an operator value that would shadow a driver
+**`driver_observation` has one writer** (*amended 2026-12-20, `ADR-0057`; until then it was reserved
+and unreachable*)**.** `PRV-41`'s authentication stop records `credentials_rejected` with it. No
+requirement in `02-provider-contract.md` obliges a driver to report any other account-level status,
+and no launch driver does. So on a launch deployment every other row
+carries `configuration` until an operator records something and `operator_record` after, and for
+every other status `API-63`'s refusal of an operator value that would shadow a driver
 value is a rule with nothing to fire on. **It is written now rather than later** because the
 alternative — adding it when a driver first reports one — is the amendment that gets forgotten while
 an operator value silently overrides a readable account status. `CNF-278` MUST assert that refusal

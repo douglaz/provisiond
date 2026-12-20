@@ -27,6 +27,7 @@ import Provisiond.SpendCap
 import Provisiond.PayFirst
 import Provisiond.Selection
 import Provisiond.Cleanup
+import Provisiond.Startup
 import Provisiond.Witnesses
 import Provisiond.RestoreIndependent
 import Provisiond.WalHistory

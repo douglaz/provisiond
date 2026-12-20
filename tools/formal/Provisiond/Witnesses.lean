@@ -23,6 +23,7 @@ import Provisiond.PayFirst
 import Provisiond.Selection
 import Provisiond.Payables
 import Provisiond.Cleanup
+import Provisiond.Startup
 /-! Historical defects as executable witnesses. Each one looked correct, was nearly built or was
 built, and broke; each is retained here so the trap cannot be re-laid without a red build.
 
@@ -5882,5 +5883,55 @@ theorem interrupted_pass_deletes_queued_key :
       cleanupWorld.provider.filter (· != .key settledKey) := by decide
 
 end Cleanup
+
+section Startup
+
+/-! ## Startup convergence -/
+
+/-- Every guard of the composed modules on, written out: no `ci.yml` row for them reaches a witness
+of this section. -/
+def startupRules : Startup.Rules :=
+  ⟨⟨true, true⟩, cleanupReconcileParams, ⟨true, true⟩, pilotGuardsOn⟩
+
+/-- Every account alike: `cleanupWorld`, whose settled key a crash left unqueued, and one queued
+create on an account that allows orders. -/
+def startupWorld : Startup.World := fun _ =>
+  ⟨cleanupWorld, ⟨true, true, 12000, [⟨⟨450, 0⟩, pilotTerms, .queued⟩]⟩, true⟩
+
+/-- After the events, where account `n`'s create stands and whether its settled key is queued. -/
+def startupAccount (g : Startup.Guards) (evs : List Startup.Event) (n : Nat) :
+    List PilotStop.Phase × Bool :=
+  let x := Startup.run g startupRules startupWorld evs ⟨n⟩
+  (x.orders.creates.map (·.phase), x.cleanup.queued.contains (.key settledKey))
+
+/-- A start, then a claim on account 1 before any pass. -/
+def claimBeforePass (g : Startup.Guards) : List PilotStop.Phase × Bool :=
+  startupAccount g [.start, .claim ⟨1⟩ 0] 1
+
+/-- `OPS-15`: "the engine MUST NOT claim a create naming that account". The create still waits. -/
+@[req "OPS-15"]
+theorem create_waits_for_the_pass :
+    claimBeforePass Startup.current = ([.queued], false) := by decide
+
+/-- Without the wait the create is claimed while the settled key the crash left is unqueued. -/
+@[req "OPS-15"]
+theorem create_claimed_before_the_pass :
+    claimBeforePass { Startup.current with createsWaitForPass := false } =
+      ([.claimed], false) := by decide
+
+/-- With the guard written out, so that its `ci.yml` row reds `create_waits_for_the_pass` alone:
+account 1's pass is interrupted and account 2's completes. Account 1's create waits and account 2's
+is claimed with its settled key queued. A later complete pass on account 1 does the same there. -/
+@[req "OPS-15"]
+theorem interrupted_account_waits_alone :
+    let evs : List Startup.Event :=
+      [.start, .pass ⟨1⟩ false [.key settledKey] true .found, .pass ⟨2⟩ true [] true .found,
+       .claim ⟨1⟩ 0, .claim ⟨2⟩ 0]
+    startupAccount ⟨true⟩ evs 1 = ([.queued], false) ∧
+      startupAccount ⟨true⟩ evs 2 = ([.claimed], true) ∧
+      startupAccount ⟨true⟩ (evs ++ [.pass ⟨1⟩ true [] true .found, .claim ⟨1⟩ 0]) 1 =
+        ([.claimed], true) := by decide
+
+end Startup
 
 end Provisiond.Witnesses

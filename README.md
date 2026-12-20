@@ -125,6 +125,7 @@ that followed from them.** They live in `docs/adr/`, and each records what was r
 | `0054` | UTC day and month ceiling specification amendment accepted 2026-12-18. `OVR-21` owns the rule. Both ceiling values and any pilot go-ahead remain separate pending owner decisions |
 | `0055` | Rationale for optional account selection at create admission (`API-69`) |
 | `0056` | Orphan cleanup reads ownership from the store and only a complete pass deletes a key. `PRV-9` owns the ownership rule and `OPS-32` the pass rule; it narrows `0040`'s 2026-10-12 amendment |
+| `0057` | After a start, creates on a provider account wait for that account's first complete pass, and the engine logs one summary of what needs a person. `OPS-15` owns both rules. `PRV-41`'s authentication stop, once recorded, now outlives the process |
 
 **Read `ADR-0002` through `ADR-0004` before `12-billing-and-ledger.md`**, and read `ADR-0003`'s
 dissent before treating satoshi denomination as settled. The credential question is settled:
