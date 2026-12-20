@@ -124,6 +124,11 @@ not its name)
 **Startup generation**:
 the `STO-59` value; see `OPS-15` and `OPS-50`
 
+**Startup wait**:
+After an engine start, the time a **provider account**'s queued creates stay unclaimed. `OPS-15`
+owns the rule (`ADR-0057`).
+_Avoid_: hold (banned — see flagged ambiguities), freeze (that is `STO-54`'s), lock, quarantine
+
 **Retry**:
 An operator opening a fresh **attempt** under a `stalled` **episode** (`API-64`). Never automatic:
 a deterministic refusal repeated by a timer is the loop `OPS-39` exists to prevent.

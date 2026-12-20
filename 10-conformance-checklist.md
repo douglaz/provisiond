@@ -2171,11 +2171,59 @@ rather than acquiring a default.
       *Amended 2026-10-17 (`pv-14b`; panel r55, `docs/research/panels-2026-10/r55/`):
       identified the channel-closure read in the after-read barrier.*
 
-- [ ] **CNF-284** — **An authentication failure is attempted once.** Give a driver a bad credential
-      and assert it makes exactly one attempt and escalates, with no scheduled re-attempt. Asserted
-      by counting requests, not by reading the code. On a provider that locks out on repeated
-      failures the retry loop takes every tenant's operations offline with it — an outage the
-      operator sees and the provider's support desk undoes. (`PRV-41`, `OPS-26`)
+- [ ] **CNF-284** — **An authentication failure is attempted once, and a recorded stop outlives the
+      process.** Give a driver a bad credential and assert it makes exactly one attempt and
+      escalates, with no scheduled re-attempt. Asserted by counting requests, not by reading the
+      code. On a provider that locks out on repeated failures the retry loop takes every tenant's
+      operations offline with it — an outage the operator sees and the provider's support desk
+      undoes.
+
+      **Concurrent reads.** Configure two provider accounts with one rejected credential and a third
+      with a good one at the same provider. Seed the first two with an operation whose resolution
+      read is due and an offer listing due for refresh, and start the engine. Hold the fixture's
+      first response on the rejected credential until the resolution sweep, the account passes and
+      the offer refresh have each reached the point where the engine decides whether to send. Assert
+      the fixture has received exactly one request on it, release the refusal, and assert it
+      receives no other. Assert both accounts read `credentials_rejected` with `source:
+      driver_observation`, an alarm names each, and the third account's pass completes. Claim a
+      delete on a stopped account and assert it settles `failed` with `authentication` and no
+      request sent.
+
+      **Prevented reads.** On fresh accounts whose credential the fixture first accepts, hold a
+      pay-first create after its order is accepted and a delete after its reply is lost. Have the
+      fixture refuse another component's request, then let both go on to their next read. Observe
+      each read reach the stop and return the local `authentication` error with no upstream status,
+      and let that resolution pass finish. Assert the fixture received neither read, both operations
+      are in `needs_reconciliation` with their evidence, the create keeps `details.accepted: true`,
+      and the delete its original error. Before `OPS-33` can release it on its own, assert the
+      create's commitment is open. Assert nothing is recorded absent, settled or released, and that
+      no prevented request writes the stop again.
+
+      **Restarts.** Once the stop is recorded, restart the engine five times and assert the fixture
+      receives no request on either stopped account. Replace the credential and restart: assert there
+      is still none. Record both `healthy` (`API-63`) and assert their passes complete. Repeat with a
+      replacement that is also rejected and assert exactly one more refusal and the stop recorded
+      again. Kill the engine after a refusal and before its record commits, and assert the next start
+      sends one request and records the stop.
+
+      **The record.** Over a stop, assert `account_unreachable` is refused `409` `state` and
+      `terminated` is accepted and stands. In separate runs, hold the stop's write after the refusal
+      and:
+
+      - record one of the two accounts `terminated`: assert the write leaves that row as it is and
+        records the other;
+      - start from rows an operator recorded `healthy`. Hold the store clock at the same instant
+        across the initial healthy record, the stop and the recovery. Let the stop commit, drop its
+        acknowledgement, and record both accounts `healthy` again with a fresh idempotency key and
+        the original `observed_at` and `operator_ref`. Observe the repeat read both rows. Assert
+        `updated_at` strictly advanced on each committed status record and both rows still read
+        `healthy`;
+      - advance the startup generation: assert the write changes neither row and the engine exits
+        (`OPS-50`).
+
+      Run two different rejected credentials and assert the stored rows and log events differ only in
+      times and identifiers. (`PRV-41`, `PRV-5`, `PRV-51`, `OPS-11`, `OPS-26`, `OPS-33`, `OPS-49`,
+      `OPS-50`, `STO-47`, `API-63`, `OVR-10c`)
 - [ ] **CNF-285** — **Auction resolution proves attribution before attachment** (amended 2026-10-09, `ADR-0040`). Lose the reply to an auction order and assert the per-order fingerprint is searched on every ordering channel. A read of the offer number returns absent while the matched order remains in progress: the operation and commitment stay unresolved, with `OPS-33`'s matched-order qualification intact. Deliver a `server_number` different from the offer number: resolution uses the matched transaction's delivered number, then confirms that machine by direct read before attachment. Return two fingerprint matches and assert no automatic attachment. Make the confirming read error or become unavailable and assert no success or settled absence; separately return authoritative `not_found` after the effective visibility window and assert resolved-absent when no matched order remains in progress. Expire the transaction listing before a match and assert operator escalation under `OPS-31`, with `OPS-33`'s release rule and the account sweep still active. A positive offer-number read alone does not establish attribution. Assert `offer_is_resource` still enforces `PRV-42`'s admission claim. (`PRV-42`, `PRV-44`, `PRV-38`, `OPS-27`, `OPS-33`, `PRV-36`)
 - [ ] **CNF-286** — **A landed order is not attached without confirming the resource
       exists.** Resolve a create whose order record reports success and whose resource has since been
@@ -2261,10 +2309,15 @@ rather than acquiring a default.
 - [ ] **CNF-188** — An unreachable provider account or rejected credentials leave commitments
       **open**, with the carried exposure recorded as an **operator deficiency** (`LDG-66`); only
       confirmed termination closes them and returns their reserved satoshis to available. A queued
-      create claimed meanwhile still fails and releases its own (`OPS-43`'s step 1, `API-63`). Run it
-      against `07-security-requirements.md` itself, because that amendment was written on
-      2026-08-13, failed to apply, and shipped as prose claiming it had. *Absorbed `CNF-114` and
-      `CNF-195`, which each tested the same table.* (`SEC-46`, `LDG-66`, `LDG-32`)
+      create claimed meanwhile still fails and releases its own (`OPS-43`'s step 1, `API-63`): admit
+      it while the account is `healthy`, let the account's first pass complete, and record the
+      status before the claim. In a separate run hold that pass, make the create the oldest
+      available operation, and queue an eligible non-create operation behind it with its
+      availability time already past. Record the status, observe the engine claim that other
+      operation, and assert the create is still `queued` with claim number zero and its commitment
+      open (`OPS-15`). Run it against `07-security-requirements.md` itself, because that amendment
+      was written on 2026-08-13, failed to apply, and shipped as prose claiming it had. *Absorbed
+      `CNF-114` and `CNF-195`, which each tested the same table.* (`SEC-46`, `LDG-66`, `LDG-32`)
 - [ ] **CNF-189** — The enrolment response carries both secrets **once**, they are stored hashed
       only, both work from that moment, and neither is ever returned by the handle poll. Losing the
       response loses the credentials — and the tenant is unfunded, so nothing of value is stranded.
@@ -3194,8 +3247,9 @@ rather than acquiring a default.
       `API-62` cited "`WIR-29` returns it nothing it can buy from" as the reason its re-assignment
       verb exists; the create reached a driver holding revoked credentials.*
       Then the three refusals: recording a status the driver itself reports is `409` `state` —
-      asserted against a **stubbed** driver observation, since no launch driver reports one and
-      `driver_observation` is reserved (`STO-47`), and the test MUST say which it used — moving
+      asserted against a **stubbed** driver observation of `account_unreachable`, since no launch
+      driver reports one (`STO-47`; `CNF-284` holds the authentication stop's own cases), and the
+      test MUST say which it used — moving
       an account **out of** `terminated` is `409` `state`, and a customer-authenticated request is
       `404`. Assert the event is emitted with principal, account, before, after and reason. **Until
       today `SEC-46`'s three states had no verb and no column at all**, so `CNF-188` and
@@ -3606,9 +3660,10 @@ rather than acquiring a default.
       withdrawn wording left permissive. (`API-58`, `API-7`, `WIR-39`)
 - [ ] **CNF-245** — **The account sweep has a budget.** It paginates the provider listing rather than
       assuming one response, yields on `rate_limited` instead of retrying into it, does not delay
-      caller-initiated work, and reads by `(provider_account, external_id)` against the index
-      `STO-17`'s constraint supplies. An imported image whose operation has settled is **deleted** by
-      the same sweep, while an unrecorded machine is only reported. (`OPS-32`, `STO-17`, `ADR-0013`)
+      caller-initiated work other than a create in `OPS-15`'s startup wait (`CNF-388`), and reads by
+      `(provider_account, external_id)` against the index `STO-17`'s constraint supplies. An
+      imported image whose operation has settled is **deleted** by the same sweep, while an
+      unrecorded machine is only reported. (`OPS-32`, `STO-17`, `ADR-0013`)
 - [ ] **CNF-246** — **The balance poll does not grow with the fleet.** `GET /v1/balance` returns the
       totals and `earliest_runway_until` with no per-commitment array; `?commitments=true` returns it
       cursor-paginated, and on the full listing `committed_sats` equals the sum of `reserved_sats`.
@@ -5246,40 +5301,46 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
 
 ## Orphan cleanup and the offline canary drill (`ADR-0056`, added 2026-12-19)
 
-- [ ] **CNF-386** — **The offline canary drill ends with an empty account and balanced books on
-      each of five paths.** Only for a deployment with a channel declaring `provider_payment:
-      pay_first`. Run it against a provider fixture on a loopback network, with no real provider
-      account, signing key, wallet or spend, and with a payer fixture outside the deployment that
-      pays under `PRV-51` step 4. One command takes one create through order, invoice, payment,
-      delivery, a login check, the engine's delete and the sweep's key cleanup. The provider
-      fixture registers SSH keys as account-level resources and gives each registration its own
-      identifier, so the create registers a tagged temporary key (`PRV-9`). Run the clean
-      path, then each fault on its own: kill the engine after the provider accepts the order;
-      kill it after the invoice marker (`STO-61`) commits and before the invoice reply arrives;
-      restart with the provider account's `allow_orders` false while the create is still queued
-      (`OVR-20`); invoke the payer twice for the same payment hash, and assert the fixture observes
-      exactly one rail submission (`PRV-51` step 4: "A pending or successful payment prevents
-      another submission."). On every path that registers that key, assert that the fixture lists
-      it and that the create's committed `request_summary` records the identifier the fixture gave
-      that registration, before the engine is killed on a path that kills it and before the sweep
-      runs on any other; then assert the fixture's log shows the sweep deleting that registration
-      by that identifier. Let each path settle under
-      its owning rules (`OPS-15`, `PRV-51`, `OVR-20`) before the final assertions. Each path
-      exits 0 and ends with: the fixture's machine listing and key listing both empty, any key
-      the create registered removed by the sweep (`PRV-9`); a `WIR-54` read for the account whose
-      `balance_minor` and `accrual_minor` equal what the drill's own record of costs and payments
-      gives; at most one invoice request in the fixture's log; and, for the first unit and the setup
-      fee each, at most one debit (`first_unit_debit`, `setup_fee_debit`) and at most one
-      deficiency (`unrecoverable_first_unit`, `unrecoverable_setup_fee`), never both (`LDG-39`).
-      A path whose invoice was paid has exactly one of the two for each nonzero component and
-      neither for a zero one: `LDG-39` says where `first_unit` is zero "the create MUST NOT
-      commit, park, debit or record anything for the unit", and `LDG-7` says "Every entry moves
-      real money." A path with no paid invoice has neither for either component, as the stop path
-      does: its queued create is refused at its claim and sends no order. The run writes a report
-      naming, for each path, its outcome, its listings, its billing read and its invoice count.
-      `CNF-375` holds the pay-first assertions this drill does not repeat. Any live run against
-      a hosted provider needs the owner's decision and is not part of this item. (`PRV-51`,
-      `STO-61`, `OVR-20`, `OPS-15`, `LDG-39`, `LDG-7`, `WIR-54`, `PRV-9`, `OPS-32`)
+- [ ] **CNF-386** — **The offline canary drill ends with an empty account and balanced books on each
+      of five paths.** Only for a deployment with a channel declaring `provider_payment: pay_first`.
+      Run it against a provider fixture on a loopback network, with no real provider account,
+      signing key, wallet or spend, and with a payer fixture outside the deployment that pays under
+      `PRV-51` step 4. One command takes one create through order, invoice, payment, delivery, a
+      login check, the engine's delete and the sweep's key cleanup. The provider fixture registers
+      SSH keys as account-level resources and gives each registration its own identifier, so the
+      create registers a tagged temporary key (`PRV-9`). Run the clean path, then each fault on its
+      own: kill the engine after the provider accepts the order and before any invoice request, and
+      resolve the create `absent` as `CNF-388`'s first kill point does; kill it after the invoice
+      marker (`STO-61`) commits, while the fixture has durably issued one invoice and holds its
+      reply, after the restart keep the invoice unexpired through one resolution pass that reaches
+      the order's invoice evidence, then assert that `PRV-51` step 4's read hands the payer no
+      invoice and that the fixture has received no second invoice request, and resolve the create
+      `absent` under step 6, on a provider read made after the expiry that shows the invoice unpaid
+      and expired or cancelled, and a payer's record that shows no payment to its hash; restart with
+      the provider account's `allow_orders` false while the create is still queued (`OVR-20`);
+      invoke the payer twice for the same payment hash, and assert the fixture observes exactly one
+      rail submission (`PRV-51` step 4: "A pending or successful payment prevents another
+      submission."). On every path that registers that key, assert that the fixture lists it and
+      that the create's committed `request_summary` records the identifier the fixture gave that
+      registration, before the engine is killed on a path that kills it and before the sweep runs on
+      any other; then assert the fixture's log shows the sweep deleting that registration by that
+      identifier. Let each path settle under its owning rules (`OPS-15`, `PRV-51`, `OVR-20`) before
+      the final assertions. Each path exits 0 and ends with: the fixture's machine listing and key
+      listing both empty, any key the create registered removed by the sweep (`PRV-9`); a `WIR-54`
+      read for the account whose `balance_minor` and `accrual_minor` equal what the drill's own
+      record of costs and payments gives; at most one invoice request in the fixture's log; and, for
+      the first unit and the setup fee each, at most one debit (`first_unit_debit`,
+      `setup_fee_debit`) and at most one deficiency (`unrecoverable_first_unit`,
+      `unrecoverable_setup_fee`), never both (`LDG-39`). A path whose invoice was paid has exactly
+      one of the two for each nonzero component and neither for a zero one: `LDG-39` says where
+      `first_unit` is zero "the create MUST NOT commit, park, debit or record anything for the
+      unit", and `LDG-7` says "Every entry moves real money." A path with no paid invoice has
+      neither for either component, as the stop path does: its queued create is refused at its claim
+      and sends no order. The run writes a report naming, for each path, its outcome, its listings,
+      its billing read and its invoice count. `CNF-375` holds the pay-first assertions this drill
+      does not repeat. Any live run against a hosted provider needs the owner's decision and is not
+      part of this item. (`PRV-51`, `STO-61`, `OVR-20`, `OPS-15`, `LDG-39`, `LDG-7`, `WIR-54`,
+      `PRV-9`, `OPS-32`)
 - [ ] **CNF-387** — **One complete pass removes an owned settled key, and keeps and reports a key no
       record owns.** Settle a create whose machine reads `running`, and keep a second settled
       create's machine in `provisioning`. Register a key with the same name pattern, tagged with an
@@ -5305,3 +5366,98 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       registration stays and is reported, since the identifier that create's row records names the
       registration the first pass removed. `CNF-303` holds the per-provider eligibility cases.
       (`PRV-9`, `OPS-32`, `PRV-36`, `OPS-11`)
+- [ ] **CNF-388** — **A restart converges each provider account before it buys on it, and says what
+      needs a person.** Use `CNF-386`'s offline drill, with a fixture channel that has a verified
+      correlator, and a second provider account whose fixture is separate. Script the fixture's
+      delivery, paid expiry and removal times, and use the same times in every run whose billing is
+      compared.
+
+      **Five kill points.** Run the drill uninterrupted, then once for each kill below, restarting
+      the engine after each.
+
+      1. *After the order.* Kill once the fixture has durably accepted the unpaid order and the
+         create's row records the identifier of its key's registration, and before any invoice
+         request. Leave the order pending. Assert that no invoice is requested, the create stays
+         `needs_reconciliation`, its key stays and the summary names the create. Verify that the
+         provider's record lists no invoice for the order and that the payer has no submission for
+         it. Use a fixture with no call to delete an unpaid order. Resolve the create `absent` under
+         `PRV-51`'s step 6, as the only operator action, and assert that its whole commitment is
+         released and the end state is the one `CNF-386` requires of a path with no paid invoice.
+      2. *After the invoice* is recorded payable and before it is paid. The payer then pays it under
+         `PRV-51` step 4.
+      3. *After the payment evidence* is recorded and before the create settles.
+      4. *Mid-delete*, after the provider accepts the delete and before its outcome is recorded.
+         Assert the delete resolves from completion evidence whose reading changes nothing at the
+         provider, with no second delete request, and that the machine is recorded gone from an
+         observed absence (`PRV-29`, `PRV-36`).
+      5. *Mid-sweep*, after the listing returns the create's key and before the pass completes, so
+         before any deletion is licensed, as in `CNF-387`'s interrupted pass. Assert the key is
+         still listed at the restart.
+
+      In 2 and 3, withhold the delivery evidence, and let one resolution pass observe the retained
+      invoice paid, reach the delivery check and finish. Assert the create is still
+      `needs_reconciliation` and no customer debit has posted. Then supply the evidence and assert
+      the create settles `succeeded`, with one attached machine and the entries `CNF-386` requires
+      of a paid invoice, from the invoice retained before the kill, the provider's record of that
+      same invoice paid and evidence of delivery before the paid expiry. Assert no second invoice is
+      requested. In 2 to 5, take no operator action beyond the payer's ordinary payment, and assert
+      the machine and key listings are empty and the `WIR-54` read gives the same `balance_minor`
+      and `accrual_minor` as the uninterrupted run.
+
+      **The probe.** After each kill, queue one more create on the account as the oldest available
+      operation, queue an eligible power operation, its availability time past, on the second
+      account's machine behind it, and restart with the first account's `allow_orders` false, which
+      the drill's own create no longer needs. Stop the first account's listing short of completion.
+      Assert the engine claims the power operation while the probe's claim number stays zero. Let a
+      pass complete and assert the probe is then claimed and refused at `OPS-43`'s step 3, with no
+      provider request attributable to it. Leave it out of the billing comparison.
+
+      **The startup wait.** In separate restarts, kill the engine with one create queued on each
+      account and an owned settled key listed on the first. Stop the first account's listing part way
+      with `rate_limited`. Assert no create on the first account is claimed, and that its operation
+      view still reads `queued` with its commitment open, while a power operation on the first account
+      and the create on the second account are both claimed. Let a later pass complete and assert the
+      waiting create is then claimed, after that pass licensed the key's deletion. Repeat with the
+      first fixture unreachable. While a create waits, in separate runs, suspend its tenant and record
+      its account `terminated`: assert it settles `failed` with its commitment released and no
+      provider request attributable to that create. Kill the engine after a complete pass and before
+      the next claim, and make the successor's pass yield: assert the create still waits.
+
+      Restore a store that holds a managed machine, its create long settled, which the fixture no
+      longer lists and whose direct read answers absent. Hold the first pass and, once `STO-54`'s
+      step (3) is marked, admit a create on the account. Make the create the oldest available
+      operation, and queue an eligible non-create operation behind it with its availability time
+      already past. Observe the engine claim that other operation while this create's claim number
+      stays zero, then release the pass. With the restore record still open, assert the first
+      complete pass ends the wait, so that this create is claimed, and records no absence, and that
+      a later pass, separated from it by the effective window, records that machine's absence
+      (`STO-54`).
+
+      **The summary.** Settle everything else, then plant one key no row owns and one create whose
+      order reply the fixture drops and whose order it leaves in progress with no machine. Give the
+      key a name, a tag and a provider identifier that all differ, and give the tenant and the
+      create's metadata distinctive strings. Restart and assert one summary, which lists exactly
+      that key, by its identifier, and that create, and says "none" for every other entry. Assert it
+      carries no field `OPS-15` does not list, and none of the key's name, its tag, the tenant or
+      the metadata. Repeat with a fixture that identifies a key by its name alone, then by its
+      fingerprint alone, and assert a count by provider account and resource kind. Restart with the
+      second fixture unreachable, then with the second account under `PRV-41`'s authentication stop,
+      and assert its account, with the error kind its pass met and then with `authentication`, is
+      the only addition each time, with no pass begun in the second case. In separate runs, record
+      that account `terminated` before the restart and during its first pass, and assert the summary
+      is logged and does not list it as waiting. In separate restarts, set up each condition of
+      `OPS-15`'s third, fourth and fifth entries and assert it is listed, then end it and assert it
+      is not.
+
+      **Supersession.** Compare the store before and after the summary is logged and assert the
+      summary wrote nothing. Advance the startup generation before the summary's check, and assert
+      the engine logs none and exits. Then pause inside the local append, immediately before the
+      event is published, and issue the generation update from a separate store session, since a
+      second engine would wait at `STO-51`'s lock instead. Assert that the update is blocked on the
+      summary transaction's lock on `STO-59`'s row, and fail the case if it never reaches that row.
+      Resume, and assert that the event is in the local log before the update commits. In a separate
+      run, drop the acknowledgement of the summary's transaction after the append, let the repeat
+      run, and assert exactly one summary. `CNF-387` holds the cleanup assertions this item does not
+      repeat. (`OPS-15`, `OPS-6`, `OPS-32`, `OPS-27`, `OPS-43`, `OPS-50`, `PRV-29`, `PRV-36`,
+      `PRV-41`, `PRV-51`, `API-58`, `API-63`, `OVR-20`, `WIR-54`, `STO-37`, `STO-51`, `STO-54`,
+      `STO-58`, `STO-59`, `STO-61`)

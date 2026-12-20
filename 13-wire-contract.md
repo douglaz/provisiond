@@ -1423,8 +1423,8 @@ in this same transaction (`SEC-46`, `LDG-32`); the other three statuses **retain
 report `0`, and their `affected_tenants` is `[]` — nothing was moved. Naming an account the
 deployment does not have configured is `invalid_request`.
 Recording a status the driver itself reports is `conflict` with `details.reason: "state"`
-(`API-63`), and so is any attempt to move an account **out of** `terminated`, which is write-once
-because it has already released customer money.
+(`API-63`, which has one exception), and so is any attempt to move an account **out of**
+`terminated`, which is write-once because it has already released customer money.
 
 **WIR-53** `POST /v1/provider-accounts/{account}/actions/record-billing` (`API-66`) —
 *added 2026-10-04 (`pv-gip.39`, `ADR-0031`)*; operator-only on the operator listener,

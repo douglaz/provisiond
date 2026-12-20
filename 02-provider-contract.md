@@ -1446,6 +1446,39 @@ terminal for that credential, MUST NOT re-attempt it on a schedule, and MUST sur
 operator (`OPS-26`). A rotated or mistyped credential is an operator problem; automating around it
 converts it into a provider-wide outage.
 
+**One refusal stops the credential in this process, and the recorded stop outlives it** (*added
+2026-12-20, `ADR-0057`*).
+
+- **In the process.** Until the provider has accepted a credential in this process, the engine MUST
+  have at most one request outstanding on it. The first `authentication` refusal the provider sends
+  stops every component that uses the credential, on every provider account configured with it,
+  until the process ends: `OVR-10c` says credentials MUST be read "from the environment exactly
+  once, at startup", so this process has no other to try.
+- **A request the stop prevents.** It is not sent, and it reports a local `authentication` error.
+  That error is not a refusal and starts no stop. An operation that has sent no mutating request
+  settles `failed` on it (`OPS-11`). For every other, `OPS-11`, `PRV-5`, `PRV-51` and `OPS-33`
+  still govern the operation as a whole: a create or delete already accepted or ambiguous keeps its
+  evidence and its original error, and a prevented search or confirming read is no evidence of
+  absence, settlement or release.
+- **The record.** At the refusal the engine MUST record each of those accounts as
+  `credentials_rejected`, with `source: driver_observation` (`STO-47`), and MUST raise a monitorable
+  alarm naming each. One transaction writes them all. It makes `OPS-50`'s check first, then locks
+  the accounts' rows in account-identifier order, and MUST leave a `terminated` row untouched. It
+  MUST NOT take a tenant's primitive (`LDG-35`) or span a provider request. A repeat after a lost
+  acknowledgement (`OPS-49`) MUST leave a row whose `updated_at` (`STO-47`) differs from what the
+  stop first read there under that lock: the row then holds this stop's own record or a later one by
+  an operator.
+- **What reads it.** The engine MUST read that row before the first provider request of each pass
+  and each operation, and MUST send none on the account while it reads `credentials_rejected`,
+  whatever its source.
+- **Trying a replaced credential.** The operator replaces it, restarts the engine and records the
+  account `healthy` (`API-63`). A further refusal starts the stop again. The stop MUST store nothing
+  about the credential itself, neither a copy nor any value derived from it.
+
+An engine that ends after the refusal and before that record commits lets the next start present the
+credential once more. A store that takes no write cannot cause this in a loop: such a start exits at
+`OPS-15`'s generation advance, before any provider request.
+
 *Authorization failures are not authentication failures. A namespace an account has not enabled
 answers `401` without counting toward the lockout — four such responses on Robot's `/order/*` paths
 left `/server` answering `200` immediately afterwards. **[observed 2026-09-04]** A driver that

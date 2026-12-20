@@ -1646,7 +1646,10 @@ Re-assignment stays a separate, deliberate act (`API-62`), because doing it auto
 every affected tenant at once, precisely when the surviving accounts can least absorb them.
 
 **Recording a status the driver itself reports MUST be refused** `conflict` with
-`details.reason: "state"`. **`terminated` MUST NOT be reversible** through this verb or any other: it
+`details.reason: "state"`, with one exception (*added 2026-12-20, `ADR-0057`*): `PRV-41`'s stop
+observes a credential, not the account, so `healthy` and `terminated` MUST be accepted over a
+`credentials_rejected` that stop recorded. `healthy` is how the operator says the credential was
+replaced. **`terminated` MUST NOT be reversible** through this verb or any other: it
 has already released customer money, and a state that can be left silently would re-reserve balances
 against machines the provider says are gone. The remedy for a mistaken termination is a fresh
 account and `API-62`, which is a decision with a record.

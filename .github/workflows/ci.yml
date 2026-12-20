@@ -1079,6 +1079,10 @@ jobs:
       #   completePassDeletes (OPS-32, 2026-12-19): a deletion queued by an earlier pass goes
       #     ahead after a pass that yielded -- interrupted_pass_leaves_queued_key on
       #     cleanupAfterInterruptedPass.
+      # Startup convergence (OPS-15, ADR-0057), Startup.current:
+      #   createsWaitForPass (OPS-15, 2026-12-20): a create is claimed after a start while an
+      #     owned settled key is still unqueued -- create_waits_for_the_pass on
+      #     claimBeforePass.
       # Each witness pins the other fields it reads, so a row reds its own witness alone.
       - name: Prove the Lean build rejects each listed guard's removal, one witness each
         id: guard_proofs
@@ -1239,6 +1243,7 @@ jobs:
           Payables|orderScopedPayFirstDischarge|true|false|payFirstBesideCharge
           Cleanup|ownershipFromStore|true|false|cleanupAfterPass
           Cleanup|completePassDeletes|true|false|cleanupAfterInterruptedPass
+          Startup|createsWaitForPass|true|false|claimBeforePass
           ROWS
           )
           # Assignment validation runs on every shard on every run, including a
@@ -1277,6 +1282,7 @@ jobs:
               'Admission': 216, 'AccountStatus': 216, 'PayFirstPilot': 10,
               'PilotStop': 10, 'SpendCap': 10, 'PayFirst': 10,
               'Selection': 10, 'Payables': 10, 'Cleanup': 10,
+              'Startup': 10,
           }
           loads = [438, 1627, 814, 720, 712, 712, 712, 712]
           assignments = [[] for _ in range(total)]
