@@ -1332,9 +1332,7 @@ exists.*
 **`provider_account_status`** — `provider_account` (text, primary key), `status`
 (`healthy` | `account_unreachable` | `credentials_rejected` | `terminated`), `source`
 (`driver_observation` | `operator_record` | `configuration`), `observed_at`, `operator_ref` (text, nullable; the same
-opaque-reference constraint as `WIR-42`'s, never a name or contact string), `updated_at`. Every
-write that records a status MUST strictly advance the row's `updated_at` under its lock, even where
-it repeats the other values; an idempotent replay writes nothing (*added 2026-12-20, `ADR-0057`*).
+opaque-reference constraint as `WIR-42`'s, never a name or contact string), `updated_at`.
 
 **`SEC-46` models three ways to lose an account and closes a tenant's commitments on one of them,
 and until 2026-09-02 there was no verb, no column and no way to be in any of the states.** It is a

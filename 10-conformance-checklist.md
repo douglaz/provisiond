@@ -2212,14 +2212,18 @@ rather than acquiring a default.
 
       - record one of the two accounts `terminated`: assert the write leaves that row as it is and
         records the other;
-      - start from rows an operator recorded `healthy`. Hold the store clock at the same instant
-        across the initial healthy record, the stop and the recovery. Let the stop commit, drop its
-        acknowledgement, and record both accounts `healthy` again with a fresh idempotency key and
-        the original `observed_at` and `operator_ref`. Observe the repeat read both rows. Assert
-        `updated_at` strictly advanced on each committed status record and both rows still read
-        `healthy`;
-      - advance the startup generation: assert the write changes neither row and the engine exits
-        (`OPS-50`).
+      - start from `healthy` rows. After the first attempt reads and locks both rows, make the store
+        roll back at commit and drop the reply. Before the repeat begins, record one account
+        `account_unreachable` through `API-63` with a fresh idempotency key. Verify the record
+        committed and arrange for its `updated_at` to differ from the value the first attempt read.
+        Release the repeat and assert both rows read `credentials_rejected`;
+      - let the write commit, drop its acknowledgement, and before the repeat record both accounts
+        `healthy`: assert the repeat records both `credentials_rejected` again;
+      - let the write commit and drop its acknowledgement. Pause the repeat before it begins its
+        transaction. In a separate store session, advance the startup generation as in `CNF-367`.
+        Record both accounts `healthy` through `API-63` with fresh idempotency keys and verify both
+        records committed. Release the repeat and assert it changes neither row, logs that the
+        engine was superseded, and exits non-zero without another retry (`OPS-50`).
 
       Run two different rejected credentials and assert the stored rows and log events differ only in
       times and identifiers. (`PRV-41`, `PRV-5`, `PRV-51`, `OPS-11`, `OPS-26`, `OPS-33`, `OPS-49`,

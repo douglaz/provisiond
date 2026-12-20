@@ -1464,10 +1464,11 @@ converts it into a provider-wide outage.
   `credentials_rejected`, with `source: driver_observation` (`STO-47`), and MUST raise a monitorable
   alarm naming each. One transaction writes them all. It makes `OPS-50`'s check first, then locks
   the accounts' rows in account-identifier order, and MUST leave a `terminated` row untouched. It
-  MUST NOT take a tenant's primitive (`LDG-35`) or span a provider request. A repeat after a lost
-  acknowledgement (`OPS-49`) MUST leave a row whose `updated_at` (`STO-47`) differs from what the
-  stop first read there under that lock: the row then holds this stop's own record or a later one by
-  an operator.
+  MUST NOT take a tenant's primitive (`LDG-35`) or span a provider request.
+  A repeat (`OPS-49`) MUST record the stop again under the same rules, whatever an operator recorded
+  since the first attempt: this process still holds the refused credential. Once a later start has
+  advanced the generation, `OPS-50`'s check refuses that repeat, so it cannot overwrite what the
+  operator records after the restart.
 - **What reads it.** The engine MUST read that row before the first provider request of each pass
   and each operation, and MUST send none on the account while it reads `credentials_rejected`,
   whatever its source.
