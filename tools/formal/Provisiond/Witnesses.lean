@@ -3155,6 +3155,14 @@ theorem rejected_order_witness :
     classify currentRules .createMachine ⟨.provider, false, .status5xx, false, false, false⟩
       ⟨false, true⟩ = some .needsReconciliation := by decide
 
+/-- `OPS-11`: a mutating redirect with unknown acceptance keeps the create or delete unresolved. -/
+@[req "OPS-11"]
+theorem mutating_redirect_witness :
+    let redirect : Failure := ⟨.provider, false, .redirectUnknown, false, false, false⟩
+    classify currentRules .createMachine redirect ⟨false, true⟩ = some .needsReconciliation ∧
+    classify currentRules .deleteMachine redirect ⟨true, true⟩ = some .needsReconciliation := by
+  decide
+
 /-- `OPS-11`'s create boundary (2026-10-18): "before any step-9 request (before any per-order
 key upload or order request) MUST settle `failed`, whatever its kind". A step-4 timeout and a
 cancellation of `execute` both fail; without the rule the timeout remains unresolved. -/

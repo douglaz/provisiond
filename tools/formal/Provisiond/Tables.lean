@@ -77,21 +77,23 @@ def ErrorKind.admissionOnly : ErrorKind → Bool
 
 /-! ## `OPS-11`, the classification -/
 
-/-- The upstream status recorded on a `provider` error: `OPS-11`'s "5xx, or no upstream status was
-recorded at all" against "a 4xx". -/
+/-- The upstream status of a failed mutation: `OPS-11`'s "5xx, or no upstream status was
+recorded at all" against "a 4xx", and "a 3xx response" with unknown acceptance. -/
 inductive Upstream
-  | status4xx | status5xx | unrecorded
+  | redirectUnknown | status4xx | status5xx | unrecorded
   deriving DecidableEq, Repr
 
 instance {p : Upstream → Prop} [DecidablePred p] : Decidable (∀ u, p u) :=
-  decidableForallOfList [.status4xx, .status5xx, .unrecorded] (by intro u; cases u <;> decide) p
+  decidableForallOfList [.redirectUnknown, .status4xx, .status5xx, .unrecorded]
+    (by intro u; cases u <;> decide) p
 
 /-- One failure as the classification reads it: the kind, and the facts `OPS-11`'s ambiguity list
 and goal-state rule turn on, plus the create boundary. `cutOff` is a `conflict` that "arose from the worker being cut off
 mid-flight (`OPS-21`)"; `goalStateHeld` is the driver's mapping of "a provider rejection whose
 meaning is 'already in the target state'". Acceptance is the `PRV-5` fact for the operation's
 mutation, not an ancillary request. Unknown acceptance retains the mutating request's mapped
-failure kind; this Boolean records known acceptance and does not model the wire's null separately.
+failure kind. This Boolean records known acceptance; `redirectUnknown` records a 3xx with null
+acceptance.
 `beforeStep9` records the worker's position: `OPS-11` says "before any step-9 request
 (before any per-order key upload or order request)". It reads no stored column or marker. -/
 structure Failure where
@@ -134,8 +136,9 @@ structure Rules where
 def currentRules : Rules := { goalStateRow := true, markerRule := true, acceptanceRule := true, preStep9Rule := true }
 
 /-- `OPS-11`: "A failure is **ambiguous** when" the kind is `network`, `timeout` or `internal`;
-`conflict` from a mid-flight cut-off; `provider` with a 5xx or no recorded status; or "the
-operation's mutating request was accepted by the provider". `acceptanceRule` restores the
+`conflict` from a mid-flight cut-off; `provider` with a 5xx or no recorded status; a mutating
+request with a 3xx and unknown acceptance; or "the operation's mutating request was accepted by
+the provider". `acceptanceRule` restores the
 pre-amendment predicate when disabled. Admission-only failures have no accepted mutation. -/
 @[req "OPS-11"]
 def ambiguous (r : Rules) (f : Failure) : Bool :=
