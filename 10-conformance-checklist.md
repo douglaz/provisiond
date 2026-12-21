@@ -1177,6 +1177,10 @@ takes the machines *and* the float" partly false.
       prerequisite is satisfied close and verify ordinary restart behavior. `CNF-218` carries
       the refused-close/returned-rate worker regressions. *Amended 2026-10-03 (`ADR-0029`):
       withdrawn — "Leave B without a rate through its bound: B ceases to block closure".*
+      Retain an account whose operator recorded termination before the incident. With all other
+      prerequisites met, refuse close and identify that account while it has outstanding recovery
+      work. After its work is resolved, close without recording a pass on the terminated account
+      (`STO-56`, `ADR-0058`).
       Exercise known evidence with the old primary unavailable; a last-abort record; null replay
       observation; unavailable source/event clock bounds; timestamp/WAL-order inversion; wrong
       ancestry; WAL holes; backup restore; and interruptions before and after step marks.

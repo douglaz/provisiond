@@ -1591,7 +1591,7 @@ open does not prolong that freeze.
 
 **Except for the atomic supersession above, the operator MUST NOT close the record until** step (3)
 is marked, `grace_ends_at` has passed,
-the account sweep's second pass is done, every waiting parent is confirmed or cancelled, and,
+the account-pass condition below is satisfied, every waiting parent is confirmed or cancelled, and,
 for **each currency**, either its accumulated rate-present time since step (3) has reached one
 re-derivation interval (`OPS-41`) or every machine priced in that currency is recorded gone or
 fenced (`machines.destroy_committed` is non-null; `OPS-42`, `LDG-62`). A finished currency does
@@ -1599,6 +1599,18 @@ not discharge another's obligation. Closing at the original end alone MUST NOT d
 paused grace for a currency with a live unfenced machine. The gone-or-fenced alternative requires
 no outage-bound crossing and discharges only that currency's grace obligation, not the wall-clock
 or other incident obligations.
+
+**Account-pass condition.** Each configured account MUST have a complete second pass for this
+incident, except an account whose retained operator-recorded `terminated` status was recorded
+before `restore_instant` and has no outstanding recovery work at close. Use the instant the
+termination was recorded, rather than the operator-supplied observation instant. For this
+exception, outstanding work is any machine that has yet to be recorded gone, any billable
+attachment that has yet to be recorded released, any open commitment on the account's machines
+or operations, or any unresolved create that may have been dispatched.
+A create quarantined by recovery remains potentially dispatched until resolved, including when its stored dispatch marker is null or its commitment has been released.
+An account whose pass is skipped gains no pass mark or provider observation. If a terminated account still lacks a
+required second pass, refusal to close MUST identify the account and why the exception did not
+apply. This exception discharges only the account-pass condition. See `ADR-0058`.
 
 *Amended 2026-10-04 (`pv-gip.27`).* The machine-disposition condition MUST be evaluated at the
 close, not latched from an earlier read: a late attach ordered before close can make it false
