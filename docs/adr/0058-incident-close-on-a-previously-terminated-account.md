@@ -16,8 +16,10 @@ require operator action after termination.
 
 ## Decision
 
-Allow the narrow account-pass exception in `STO-56`. The retained termination and
-the absence of outstanding work together justify closing without a provider read.
+Allow the narrow account-pass exception in `STO-56`. An account observed terminated in
+the establishment transaction and free of outstanding work at close can be skipped.
+Persisting the establishment read prevents a backward clock step from making a
+termination recorded during the incident look earlier.
 Keep the second-pass requirement for recoverable credential stops and do not
 treat a skipped pass as evidence of provider absence. Evaluate the exception when
 closing, so any work recorded since the termination remains visible.
