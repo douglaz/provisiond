@@ -1606,8 +1606,9 @@ before `restore_instant` and has no outstanding recovery work at close. Use the 
 termination was recorded, rather than the operator-supplied observation instant. For this
 exception, outstanding work is any machine that has yet to be recorded gone, any billable
 attachment that has yet to be recorded released, any open commitment on the account's machines
-or operations, or any unresolved create that may have been dispatched. An account whose pass
-is skipped gains no pass mark or provider observation. If a terminated account still lacks a
+or operations, or any unresolved create that may have been dispatched.
+A create quarantined by recovery remains potentially dispatched until resolved, including when its stored dispatch marker is null or its commitment has been released.
+An account whose pass is skipped gains no pass mark or provider observation. If a terminated account still lacks a
 required second pass, refusal to close MUST identify the account and why the exception did not
 apply. This exception discharges only the account-pass condition. See `ADR-0058`.
 
