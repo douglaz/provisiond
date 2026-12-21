@@ -1179,8 +1179,11 @@ takes the machines *and* the float" partly false.
       withdrawn — "Leave B without a rate through its bound: B ceases to block closure".*
       Retain an account whose operator recorded termination before the incident. With all other
       prerequisites met, refuse close and identify that account while it has outstanding recovery
-      work. After its work is resolved, close without recording a pass on the terminated account
-      (`STO-56`, `ADR-0058`).
+      work. After its work is resolved, close without recording a pass on the terminated account.
+      Establish a separate incident while another account has no second pass and is still active.
+      Record its termination during the incident with a recording time earlier than establishment
+      to model a backward clock step. With the other conditions met, closing still refuses and
+      identifies that account (`STO-56`, `ADR-0058`).
       Exercise known evidence with the old primary unavailable; a last-abort record; null replay
       observation; unavailable source/event clock bounds; timestamp/WAL-order inversion; wrong
       ancestry; WAL holes; backup restore; and interruptions before and after step marks.

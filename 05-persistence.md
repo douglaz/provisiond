@@ -1353,7 +1353,12 @@ where none exists and MUST NOT update one that does — *stated 2026-09-05, when
 to exist and nothing named its writer, so a reload that re-inserted `healthy` would have overwritten
 a write-once `terminated`.* **`terminated` is write-once**: it is the state that releases customer
 commitments (`SEC-46`, `LDG-32`), and a state that can be entered and left silently re-opens or
-re-releases every affected tenant's money.
+re-releases every affected tenant's money. For a terminated row, `updated_at` is the instant of
+its recording write, independent of `observed_at`. It MUST be set on entry and preserved by
+later writes and receipt replays. When migrating existing terminated rows, preserve their
+recording instant if retained as such. For a legacy row without that instant, initialize it
+once at migration and document that provenance. Neither value establishes order with respect
+to recovery incident establishment.
 
 **`driver_observation` has one writer** (*amended 2026-12-20, `ADR-0057`; until then it was reserved
 and unreachable*)**.** `PRV-41`'s authentication stop records `credentials_rejected` with it. No
@@ -1601,12 +1606,14 @@ no outage-bound crossing and discharges only that currency's grace obligation, n
 or other incident obligations.
 
 **Account-pass condition.** Each configured account MUST have a complete second pass for this
-incident, except an account whose retained operator-recorded `terminated` status was recorded
-before `restore_instant` and has no outstanding recovery work at close. Use the instant the
-termination was recorded, rather than the operator-supplied observation instant. For this
-exception, outstanding work is any machine that has yet to be recorded gone, any billable
-attachment that has yet to be recorded released, any open commitment on the account's machines
-or operations, or any unresolved create that may have been dispatched.
+incident, except a currently terminated account whose operator-recorded termination was present
+in the restored store at incident establishment and which has no outstanding recovery work at
+close. The establishment transaction MUST retain with the incident the set of accounts whose
+operator-recorded termination it read. A matching establishment retry MUST preserve the set.
+An incident lacking that evidence cannot use the exception. For this exception, outstanding
+work is any machine that has yet to be recorded gone, any billable attachment that has yet to
+be recorded released, any open commitment on the account's machines or operations, or any
+unresolved create that may have been dispatched.
 A create quarantined by recovery remains potentially dispatched until resolved, including when its stored dispatch marker is null or its commitment has been released.
 An account whose pass is skipped gains no pass mark or provider observation. If a terminated account still lacks a
 required second pass, refusal to close MUST identify the account and why the exception did not
