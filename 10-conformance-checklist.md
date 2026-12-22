@@ -445,8 +445,8 @@ not optional hardening — they are the only structural defence there is.
       the end of the previous record, and check out a new connection. Assert the check sampled the
       boundary as its target and first saw the standby short of it, wrote one WAL message that took
       no transaction ID and wrote no COMMIT, and passed only on a later designated walsender
-      observation at or beyond the boundary. Repeat the cut record after a deposit destination
-      read, before that read's check. With the designated standby's receiver paused, assert the
+      observation at or beyond the boundary. Repeat on an admitted session, so that a deposit
+      destination read's own check samples the cut target. With the designated standby's receiver paused, assert the
       check fails closed at its bound after the message was written. In a separate setup with
       ordinary lag only, pause the receiver, flush the target fully, hold the message connection's
       statement past the checkout bound and resume the receiver: assert, from an observation made
