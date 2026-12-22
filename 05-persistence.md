@@ -235,11 +235,12 @@ The operator MUST keep this synchronous replication configuration in force while
   MUST issue no statement but the message, with its session settings given as connection parameters, and MUST NOT
   carry component work, enter a pool or be handed to a caller. A store MUST hold at most one message connection at a
   time, from before it connects until its client is closed. The check MAY end, passing or failing, while the
-  message connection is still connecting or writing: once the check has ended the connection MUST NOT send the
-  message if it has not sent it, and it MUST be closed after the server's reply to what it has sent, or when the
-  client-side deadline on a store call expires, whichever is first. A store therefore never runs two message connections at once.
-  A backend that outlives its message connection's client, because that deadline cut off its connection attempt
-  or its message, is a residual backend under `STO-55`.
+  message connection is still connecting or writing. The check's end and the sending of the message MUST exclude
+  each other, so a message not sent when the check ends is never sent. The connection MUST be closed after the
+  server's reply to what it has sent, or when the client-side deadline on a store call expires, whichever is first.
+  Closing it sends PostgreSQL the termination message and does not wait for the backend to exit, so its backend can
+  outlive its client: after a reply, until PostgreSQL processes the termination, and longer when that deadline cut
+  off its connection attempt or its message. Such a backend is a residual backend under `STO-55`.
 Before exposing a deposit destination read from the store, repeat the flush-position check, a read apart from
   that message, with a target sampled after that read and its observations made on the same uninterrupted
   PostgreSQL session. On session failure discard the result and repeat the whole read.
@@ -354,9 +355,11 @@ migration activity and operator headroom appropriate to the deployment phase.
 
 Residual PostgreSQL backends and uncertain connection attempts can outlive an application process.
 The sum of current pool limits is therefore not a guaranteed upper bound on server occupancy across
-process lifetimes. The same holds within a process for a `STO-7` message connection that the
-client-side deadline cut off (*amended 2026-12-22, `ADR-0045`*): its backend can outlive its client, and the
-next message connection does not wait for it.
+process lifetimes. The same holds within a process for a `STO-7` message connection (*amended 2026-12-22,
+`ADR-0045`*): closing its client does not wait for its backend to exit, so after any close, and for longer after
+the client-side deadline cut it off, that backend can outlive its client and overlap the next message connection,
+which does not wait for it. The budget's one message connection per store is therefore not an upper bound on that
+store's message backends.
 
 The deployment MUST limit reconnect and supervisor restart attempts, use backoff, alarm sustained
 database unavailability or connection exhaustion, and provide an operator recovery procedure. These
