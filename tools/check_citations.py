@@ -23,8 +23,8 @@ FOUR RULES, deliberately narrow.
            concatenated text of every ADR satisfied any attribution, which let
            `11-open-findings.md` attribute to `OPS-47` and `OPS-39` wording
            only `ADR-0019` and `ADR-0021` still hold (`pv-vwe.25`).
-           Unbaselined findings fail. Reads the root *.md Markdown
-           documents and /-- ... -/ and /-! ... -/ docstrings under tools/formal/,
+           Unbaselined findings fail. Checks root Markdown, docs/*.md and
+           /-- ... -/ and /-! ... -/ docstrings under tools/formal/,
            excluding .lake/. check_docstrings() first runs fixture cases for
            nested comments, literals and intact extraction of later docstrings;
            a failed case prints FAIL and exits 1. An unterminated block comment
@@ -367,8 +367,8 @@ INDEX = os.path.join(ROOT, "tools", "formal", ".lake", "index.jsonl")
 MODULES = os.path.join(ROOT, "tools", "formal", "Provisiond.lean")
 
 # A quotation of wording that was deliberately removed cannot be found in the
-# body, and this set retains such quotations on purpose (README, "Identifiers
-# are append-only. Text is not."). Recognise the sentence, do not check it.
+# body, and this set retains such quotations under docs/requirement-conventions.md.
+# Recognise the sentence, do not check it.
 # "withdrawn" marks retained wording; domain withdrawal prose does not.
 HISTORICAL = re.compile(
     r"\bwithdrawn\b|withdrew|until 20|previously|the original|first draft|old (?:item|text|wording)"
@@ -639,7 +639,7 @@ def load(rev=None):
             return subprocess.run(["git", "show", f"{rev}:{f}"],
                                   capture_output=True, text=True).stdout
         return open(f).read()
-    docs = {f: read(f) for f in sorted(glob.glob("*.md") + glob.glob("docs/*.md"))}
+    docs = {f: read(f) for f in sorted(glob.glob("*.md"))}
     # Keyed by the id a chunk cites, so find() can admit one ADR's file and no other.
     adrs = {f"ADR-{os.path.basename(f)[:4]}": read(f)
             for f in sorted(glob.glob("docs/adr/*.md"))}
@@ -717,8 +717,8 @@ def find(docs, adrs, reqs, corpus=None):
     """Return (unverified_quotes, unquoted_attributions, quotes_compared).
 
     `corpus` is where a cited root document (`DOC`) is looked up; it defaults to
-    the texts being checked, which is right for Markdown and wrong for Lean
-    docstrings, whose caller passes the Markdown set. Until 2026-10-02 the Lean
+    the texts being checked. The full gate passes the root Markdown separately
+    from the reference pages and Lean docstrings it checks. Until 2026-10-02 the Lean
     pass looked the citation up in the Lean set and no root document ever
     resolved. The count is the quotes that sat after an attribution and were
     compared, after the HISTORICAL/TEACHING skip; main() prints it."""
@@ -1540,7 +1540,8 @@ def main():
         print(f"FAIL: {BASELINE}: cannot read citation baseline; restore the committed "
               f"baseline from version control. Baseline left unchanged.")
         return 1
-    docs, adrs, reqs = load()
+    root_docs, adrs, reqs = load()
+    docs = root_docs | {f: open(f).read() for f in sorted(glob.glob("docs/*.md"))}
     mark_errors = [(f, line, kind) for f, text in docs.items()
                    for line, kind in unpaired_marks(text)]
     nested_errors = []
@@ -1564,9 +1565,9 @@ def main():
               "use curly outer marks (“…”).")
     if nested_errors:
         return 1
-    bad, unquoted, markdown_compared = find(docs, adrs, reqs)
-    lean_bad, _, compared = find(lean, adrs, reqs, corpus=docs)
-    missing, total = exists(lean, list(docs.values()) + list(adrs.values()))
+    bad, unquoted, markdown_compared = find(docs, adrs, reqs, corpus=root_docs)
+    lean_bad, _, compared = find(lean, adrs, reqs, corpus=root_docs)
+    missing, total = exists(lean, list(root_docs.values()) + list(adrs.values()))
     lean_new = [(f, rid, q) for f, rid, q in lean_bad
                 if f"{f}:{rid}:{q}" not in quoted_base]
     markdown_bad = bad

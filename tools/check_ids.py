@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Requirement-identifier gate.
 
-Enforces the README's append-only convention mechanically:
+Enforces the append-only convention in docs/requirement-conventions.md:
 
   * every requirement id is defined exactly once      (duplicate ids)
   * every cited id is defined somewhere               (dangling citations)
@@ -13,6 +13,7 @@ Enforces the README's append-only convention mechanically:
 Identifiers are append-only. Deleting a requirement is permitted -- the gap in
 the sequence IS the tombstone -- so a withdrawn id may be absent, but it must be
 listed in the README's withdrawn-identifier index, which this gate checks.
+Definitions come from root Markdown. Top-level docs pages contribute citations.
 
 Run from anywhere; it locates the repository root from its own path.
 Exit status 0 = clean, 1 = failures.
@@ -62,14 +63,15 @@ RETIRED_RE = re.compile(r"\*\*(WITHDRAWN|MERGED INTO|SPLIT)\b")
 
 def docs():
     os.chdir(ROOT)
-    return sorted(glob.glob("*.md") + glob.glob("docs/*.md")), sorted(glob.glob("docs/adr/*.md"))
+    return sorted(glob.glob("*.md")), sorted(glob.glob("docs/*.md")), sorted(glob.glob("docs/adr/*.md"))
 
 
 def main():
-    spec_md, adr_md = docs()
+    root_md, reference_md, adr_md = docs()
+    spec_md = root_md + reference_md
 
     defined, dupes = {}, []
-    for f in spec_md:
+    for f in root_md:
         for m in DEF_RE.finditer(open(f).read()):
             rid = m.group(1) or m.group(2)
             if rid in defined:
