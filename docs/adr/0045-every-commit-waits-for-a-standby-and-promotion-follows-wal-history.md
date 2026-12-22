@@ -144,8 +144,8 @@ promises nothing about the wire, so a dispatched message can reach the server
 after the check has ended, or never if the connection fails first. A message not dispatched when
 the check ends is never dispatched and never reaches the server, and the check's end does not cut
 off one already dispatched. The connection is closed after the server's reply, or at the
-client-side deadline on a store call. That deadline is the connection's own, started when it takes
-the store's message slot, so the connection can outlive the check, and the checkout or read that
+client-side deadline on a store call. That deadline is the connection's own, started the moment it takes
+the store's message slot, before anything else, so the connection can outlive the check, and the checkout or read that
 started it, by up to the store-call deadline; a message still waiting for the slot when its check
 ends is never sent. Until it is closed it is the one message connection the store's budget counts.
 Closing need not send the termination message, and a close at the deadline
