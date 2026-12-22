@@ -133,13 +133,17 @@ its session settings as connection parameters, and never carries component work,
 reaches a caller. A store holds at most one, from before it connects until its client is closed,
 and `STO-55`'s budget and the engine's startup fit check count it. The check does not wait for it:
 the check can pass on an acknowledgement while the message connection is still authenticating or
-writing. The check's end and the sending of the message therefore exclude each other: a message
-not sent when the check ends is never sent, and one already sent is not cut off. The connection is
-closed after the server's reply, or at the client-side deadline. Closing sends the termination
-message and closes the client's side; it does not wait for the backend to exit. So a backend can
-outlive its client after any close: after a reply, until PostgreSQL processes the termination, and
-longer when the deadline cut off a connection attempt or a message. The next message connection does
-not wait for it, so their backends can overlap. Such a backend is a residual backend under
+writing. The check's end and the dispatch of the message therefore exclude each other. Dispatch is
+the client handing the whole encoded message to its connection for writing, without waiting for
+the network; it promises nothing about the wire, so a dispatched message can reach the server
+after the check has ended, or never if the connection fails first. A message not dispatched when
+the check ends is never dispatched and never reaches the server, and the check's end does not cut
+off one already dispatched. The connection is closed after the server's reply, or at the
+client-side deadline. Closing need not send the termination message, and a close at the deadline
+or after a failure may simply drop the socket; it does not wait for the backend to exit. So a
+backend can outlive its client after any close, longest when the deadline cut off a connection
+attempt or a message. The next message connection does not wait for it, so their backends can
+overlap. Such a backend is a residual backend under
 `STO-55`, as for any other store connection closed at a deadline, and the budget's one message
 connection per store is not an upper bound on a store's message backends.
 

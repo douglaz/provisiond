@@ -235,12 +235,15 @@ The operator MUST keep this synchronous replication configuration in force while
   MUST issue no statement but the message, with its session settings given as connection parameters, and MUST NOT
   carry component work, enter a pool or be handed to a caller. A store MUST hold at most one message connection at a
   time, from before it connects until its client is closed. The check MAY end, passing or failing, while the
-  message connection is still connecting or writing. The check's end and the sending of the message MUST exclude
-  each other, so a message not sent when the check ends is never sent. The connection MUST be closed after the
+  message connection is still connecting or writing. The message is dispatched when the client has encoded it and
+  handed it, whole, to its connection for writing, without waiting for the network. Dispatch promises nothing
+  about the wire: a dispatched message can reach the server after the check has ended, or never if the connection
+  fails first. The check's end and the dispatch of the message MUST exclude each other, so a message not dispatched
+  when the check ends is never dispatched and never reaches the server. The connection MUST be closed after the
   server's reply to what it has sent, or when the client-side deadline on a store call expires, whichever is first.
-  Closing it sends PostgreSQL the termination message and does not wait for the backend to exit, so its backend can
-  outlive its client: after a reply, until PostgreSQL processes the termination, and longer when that deadline cut
-  off its connection attempt or its message. Such a backend is a residual backend under `STO-55`.
+  Closing it need not send PostgreSQL the termination message and need not wait for the backend to exit, so its
+  backend can outlive its client after any close, longest when that deadline cut off its connection attempt or its
+  message. Such a backend is a residual backend under `STO-55`.
 Before exposing a deposit destination read from the store, repeat the flush-position check, a read apart from
   that message, with a target sampled after that read and its observations made on the same uninterrupted
   PostgreSQL session. On session failure discard the result and repeat the whole read.
