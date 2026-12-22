@@ -223,9 +223,18 @@ The operator MUST keep this synchronous replication configuration in force while
   connection after a restart of the primary is new, whether the restart was in place or after a crash, so it is
   checked: a commit that was waiting for a standby when the primary stopped is "marked fully committed once the
   primary database recovers", whether or not a standby has it.
-Before exposing a deposit destination read from the store, repeat the read-only flush-position check with a
-  target sampled after that read, on the same uninterrupted PostgreSQL session. On session failure discard the
-  result and repeat the whole read.
+**A check may complete a record its target cuts** (*added 2026-12-22, `ADR-0045`*): the primary's flush position
+  can end inside a WAL record whose tail is not yet flushed, and the designated standby then reports no position
+  at or beyond it until more WAL is flushed. When the designated walsender's first valid observation is below the
+  target, the check MAY write one non-transactional WAL message and flush it. The message MUST NOT commit or take a
+  transaction ID, and neither the message nor any position it produces is evidence: the target stays the flush
+  position sampled before the message, and only a later observation of the designated walsender at or beyond that
+  target passes the check. The message MAY be written on a separate connection that carries no component work and
+  is closed when the check ends; a store holds at most one such connection at a time. Apart from that message the
+  check is a read.
+Before exposing a deposit destination read from the store, repeat the flush-position check, a read apart from
+  that message, with a target sampled after that read and its observations made on the same uninterrupted
+  PostgreSQL session. On session failure discard the result and repeat the whole read.
 
 **No pooler in transaction mode fronts the pools** (*amended 2026-10-23, `ADR-0045`; until then one "MAY front the pools only on two conditions"*): behind one, a crash of the primary ends its backends but not the component's connection to the pooler, so the new-connection check would never run. The flush-position checks require an uninterrupted PostgreSQL session. The operator MUST maintain this exclusion while components use this path, including after routing changes. No additional runtime topology-drift check is required.
 
@@ -248,8 +257,8 @@ of the barrier's history (`DurablePrefix`). Commit identity is independent of po
 agreement is about records, not equal timeline labels. None of these premises is established
 about a deployment by the proof.
 
-Here *barrier* names the successful observation, including the read-only check above; it does
-not require a write. The new-connection check alone does not order a later read before its
+Here *barrier* names the successful observation, including the flush-position check above; it
+does not require a write, and the message that check may write is not part of it. The new-connection check alone does not order a later read before its
 endpoint. `Provisiond.WalHistory.stale_target_admitted` retains that failure, and
 `Provisiond.WalHistory.false_report_admitted` retains the failure of a false durable report.
 `Provisiond.WalHistory.hd_admitted_without_history` retains H-d: a read obtains a commit on one
@@ -289,6 +298,8 @@ inspection or a configuration example alone is not a successful bootstrap drill.
 
 *Amended 2026-10-23 (`pv-s4m`; panel r63, `docs/research/panels-2026-10/r63/`; owner decisions Q1 “I think we should just suppose synchronous replication”; S1 “Three servers (Recommended)”; S2′ “A: stop on time (Recommended)”; S3 “B: check each new connection (Recommended)”; owner question F (a quick shutdown while both standbys are down) “Check again (Recommended)”; the lost-reply sentences of `STO-7` and `OPS-49` “Amend both (Recommended)”; `ADR-0045`): adopted synchronous commits, retained sent COMMIT connections, excluded standby waits from deadlines, added connection and deposit-read checks, and made a commit returned with the replication warning the second lost reply.*
 
+*Amended 2026-12-22 (proposed in `ADR-0045`; not accepted): the connection and deposit-read checks may write one non-transactional WAL message that is never evidence, so a record the sampled flush position cuts can complete.*
+
 **STO-55** **ADDED 2026-09-12 (`F51`) — each pool is sized by construction, and a component holds
 at most one transaction at a time.** The engine's pool holds one connection per worker plus one
 per periodic component that runs in the engine process (`OVR-17`); each `api` replica's pool holds
@@ -319,18 +330,19 @@ concurrency** (`OVR-19`); the pools are sized from them.
   not the caller's rate, so the decision is `503` rather than a non-rate `429`. Read and write
   checkouts are budgeted separately, on the same reasoning `API-50` applies to rate limits, so a
   poller cannot crowd out an extension.
-- **The ordinary budget fits, and the engine checks its share.** The deployment MUST state a
+- **The ordinary budget fits, and the engine checks its share** (*amended 2026-12-22, `ADR-0045`*). The deployment MUST state a
   phase-appropriate ordinary connection budget against `max_connections` less reserved slots,
   including the engine pool, the fixed deployment's API pools, the startup-lock connection,
-  migrators and waiting runners when present, and operator headroom (`OVR-19`). The deployment MUST
+  one connection per store for `STO-7`'s check message, migrators and waiting runners when
+  present, and operator headroom (`OVR-19`). The deployment MUST
   size ordinary database/OS resources in its deployment procedure (`OVR-19`). At startup the
-  engine MUST read `max_connections` and refuse to run if its own pool plus lock connection does
-  not fit. Read/write separation reserves local checkouts; it guarantees no read availability
+  engine MUST read `max_connections` and refuse to run if its own pool, lock connection and
+  check-message connection do not fit. Read/write separation reserves local checkouts; it guarantees no read availability
   during deployment-wide exhaustion.
 
 Pool and connection budgets cover the supported fixed deployment. They MUST include every
-application pool, the engine's startup-lock connection, migration activity and operator headroom
-appropriate to the deployment phase.
+application pool, the engine's startup-lock connection, each store's check-message connection,
+migration activity and operator headroom appropriate to the deployment phase.
 
 Residual PostgreSQL backends and uncertain connection attempts can outlive an application process.
 The sum of current pool limits is therefore not a guaranteed upper bound on server occupancy across

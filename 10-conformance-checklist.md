@@ -439,6 +439,18 @@ not optional hardening — they are the only structural defence there is.
       the designated `application_name`. With the designated standby stalled, let a caught-up
       non-designated `pg_basebackup` walsender report a later flush position; assert the connection
       is closed unused, with no fallback. (`STO-7`, `DEF-12`)
+- [ ] **CNF-389** — **A check completes a record its target cuts, without taking evidence from
+      it.** With the WAL writer's delay raised, leave the primary's flush position on a page
+      boundary inside a record whose tail is not flushed, with the designated standby reporting
+      the end of the previous record, and check out a new connection. Assert the check sampled the
+      boundary as its target and first saw the standby short of it, wrote one WAL message that took
+      no transaction ID and wrote no COMMIT, and passed only on a later designated walsender
+      observation at or beyond the boundary. With the designated standby's receiver paused, assert
+      the check still fails closed at its bound after the message. Hold the message longer than
+      the checkout bound and resume the receiver: assert the connection passes on the
+      acknowledgement without waiting for the message. Repeat the cut record before a deposit
+      destination read's check. (`STO-7`, `STO-55`) *Added 2026-12-22 (proposed in `ADR-0045`;
+      not accepted).*
 - [ ] **CNF-57** — Migrations are version-tracked and re-running them is a no-op. **Then the offline release drill:** stop all previous-release components and prevent their
       restart; establish that their old sessions cannot continue writing. Apply the required
       migrations through `migrate`, and assert no new-release component starts before they complete

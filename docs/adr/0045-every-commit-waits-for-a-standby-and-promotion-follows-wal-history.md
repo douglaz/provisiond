@@ -13,6 +13,11 @@ state a phase-appropriate ordinary connection budget" and "Connection exhaustion
 application progress and fresh observer access."; `STO-54` keeps "Every promotion or replacement
 of authoritative history MUST enter the recovery-incident procedure".
 
+**Proposed amendment (2026-12-22; not accepted)**: the connection and deposit-read checks may
+write one non-transactional WAL message that is never evidence, so a record the sampled flush
+position cuts can complete; see "Why the connection check is a read". `STO-55`'s budget counts the
+connection that message may use.
+
 **Status:** accepted (2026-10-23; `pv-s4m`). The requirement edits precede this record.
 Decision record: [panel r63](../research/panels-2026-10/r63/), especially
 [the chosen form](../research/panels-2026-10/r63/r63h/forms-chosen.md).
@@ -97,11 +102,37 @@ A flush target is safe because no connection is below `local`. The check is a re
 a write check leaves one `SyncRep` waiter per attempt during a stall (H-f: 3 of 3).
 Rejected for v1: re-admitting a transaction-mode pooler with a per-transaction check.
 
+**Proposed 2026-12-22, not accepted.** A flush target can itself be unreachable. PostgreSQL's WAL
+writer flushes whole pages, so on an idle primary the flush position can stop on a page boundary
+inside a record whose tail is inserted but not flushed. The implementation's corrections case
+observed it on PostgreSQL 18.7: target `0/3056000`, insert position `0/3056040`, sent
+`0/3056000`, standby flush `0/3055FE8`, the end of the previous record; nothing flushed the tail
+within the 250 ms checkout bound, so every new connection was refused before `BEGIN`. Why the
+standby reports the end of the last whole record rather than the received page boundary is not
+established. Writing before sampling would not help, because another session's record can be the
+one cut.
+
+The amendment lets the check write one non-transactional WAL message and flush it when the
+designated walsender's first valid observation is below the target. Its flush completes every
+record before it, including the cut one. It is not the rejected write check: it commits nothing,
+takes no transaction ID, writes no COMMIT record, so it never waits in `SyncRep`, and it changes
+no table. It is not evidence either. The target stays the flush position sampled before it, and
+only a later observation of the designated walsender at or beyond that target passes, so a paused
+or absent standby still fails the check at its bound. Written on the checked session, the message
+would stop the session observing while the primary flushes it, and an acknowledgement arriving
+meanwhile would wait for the flush; so it may be written on a separate connection that carries no
+component work, one per store at a time, which `STO-55`'s budget counts.
+
+The alternatives the owner weighs with it: keep the check a read and have each component write a
+background WAL heartbeat often enough that a cut record is completed within the checkout bound;
+or change nothing in the product and accept the refusal on an idle primary.
+
 ## Deposit reads and residual availability
 
 The unmeasured fast-shutdown window is the reason for the deposit-read check. `STO-7` owns it:
-“Before exposing a deposit destination read from the store, repeat the read-only flush-position
-check with a target sampled after that read, on the same uninterrupted PostgreSQL session.”
+“Before exposing a deposit destination read from the store, repeat the flush-position check, a read
+apart from that message, with a target sampled after that read and its observations made on the
+same uninterrupted PostgreSQL session.”
 It needs S3-B′'s read permission and an uninterrupted session. It covers deposit destinations only:
 `WIR-14`'s “`POST /v1/deposits`”, including `API-45`'s “re-sending one MUST return the **same**
 deposit”, and `WIR-15`'s “`GET /v1/deposits/{id}`”. The non-deposit consequences stay with
