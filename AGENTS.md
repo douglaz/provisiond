@@ -61,7 +61,8 @@ Single-context: `CONTEXT.md` and `docs/adr/` at the root. See `docs/agents/domai
 
 ## Conventions with a home already
 
-- Identifiers, retention, withdrawn ids → `README.md`, *Requirement conventions*.
+- [Requirement conventions](docs/requirement-conventions.md) cover identifiers and retention.
+  The [withdrawn index](README.md#withdrawn-identifiers) records published ids whose text was removed.
 - Vocabulary, overloaded and banned words → `CONTEXT.md`.
 - Decisions and what was rejected to reach them → `docs/adr/`.
 - What an implementation must demonstrate → `10-conformance-checklist.md`.

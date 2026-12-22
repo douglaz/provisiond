@@ -24,7 +24,7 @@ licensing evidence and external effect, without copying their counts.
 | [Wire Views](../../13-wire-contract.md#views), including WIR-10a's closed kind enumeration | Cross-check operation kinds against the request and driver inventories |
 | [OVR-17, component assignment](../../00-overview.md#deployment-assumptions) | Work without a caller: worker/startup, account/resolution sweeps, exhaustion sweep, LDG-64's outage-bound canceller, offer refresh, meter, rate derivation, solvency, settlement watching, tenancy and retention; I-BACKGROUND maps the cancellation triggers to I-MACHINE and its traces |
 | [Rescue/install](../../06-rescue-install.md), [security](../../07-security-requirements.md), [ledger](../../12-billing-and-ledger.md), [persistence](../../05-persistence.md) | Remote disk effects, image copies, credentials, audit records, rail effects, money writes and promotion evidence |
-| [Glossary](../../CONTEXT.md), [requirement conventions](../../README.md#requirement-conventions) and [withdrawn index](../../README.md#withdrawn-identifiers) | Restore/restart/runway vocabulary and exclusions |
+| [Glossary](../../CONTEXT.md), [requirement conventions](../requirement-conventions.md#requirement-conventions) and [withdrawn index](../../README.md#withdrawn-identifiers) | Restore/restart/runway vocabulary and exclusions |
 
 Historical inputs are [r63h's chosen form, FSW-N and F4](panels-2026-10/r63/r63h/forms-chosen.md),
 [forms and errata](panels-2026-10/r63/r63h/forms-r63h.md),
