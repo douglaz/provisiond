@@ -20,6 +20,8 @@ Allow the narrow account-pass exception in `STO-56`. An account observed termina
 the establishment transaction and free of outstanding work at close can be skipped.
 Persisting the establishment read prevents a backward clock step from making a
 termination recorded during the incident look earlier.
+For an older incident without the establishment read, use STO-56's incident-keyed
+attestation against retained evidence of the restored history.
 Keep the second-pass requirement for recoverable credential stops and do not
 treat a skipped pass as evidence of provider absence. Evaluate the exception when
 closing, so any work recorded since the termination remains visible.
