@@ -455,12 +455,16 @@ not optional hardening — they are the only structural defence there is.
       server only after the connection was admitted. Hold the message connection after it
       connects and before it claims the message, let the check pass meanwhile, and assert that
       the message is never sent. Hold it after it claims the message and before it hands it to
-      its connection's queue, and let the check pass or reach its bound meanwhile: assert that the
-      checkout returned within its bound, admitted before the message was queued when it passed,
-      and that the claimed message was sent. Hold the message connection after it connects and
-      before it claims the message until past its own deadline: assert that it never claims or
-      sends the message. Hold the message connection's own thread inside each diagnostic it
-      reports, past the checkout bound: assert that the checkout still returns within its bound. In every arm, identify each message connection by its connection identity rather
+      its connection's queue, releasing the hold before the message connection's own deadline, and
+      let the check pass or reach its bound meanwhile: assert that the checkout returned within its
+      bound, admitted before the message was queued when it passed, and that the claimed message
+      was sent. Hold the message connection until past its own deadline, once after it connects
+      and before it claims the message and once after it claims the message and before it hands it
+      to its connection's queue: assert that it never claims the message in the first case, and in
+      both that it never sends it. Make the output the check and the message connection report to
+      stall past the checkout bound on each diagnostic the message connection reports, whichever
+      thread writes it: assert that the checkout still returns within its bound and that every
+      diagnostic is still written. In every arm, identify each message connection by its connection identity rather
       than by what it sends, and assert that it sent no statement but the message, or nothing when
       the message was not dispatched. Assert that the engine refuses to start when its pools, lock, observer, startup advance and one
       message connection exceed the ordinary capacity but would fit without the message

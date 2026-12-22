@@ -143,7 +143,7 @@ an output the check also writes to. Dispatch is the connection's claim on the
 message, one step that the check's end cannot interleave with; the client then hands the whole
 encoded message to its connection's queue for writing, without waiting for the network. Dispatch
 promises nothing about the wire, so a dispatched message can reach the server
-after the check has ended, or never if the connection fails first. A message not dispatched when
+after the check has ended, or never if the connection fails, or its deadline closes it, first. A message not dispatched when
 the check ends is never dispatched and never reaches the server, and the check's end does not cut
 off one already dispatched. The connection is closed after the server's reply, or at the
 client-side deadline on a store call. That deadline is the connection's own, started the moment it takes

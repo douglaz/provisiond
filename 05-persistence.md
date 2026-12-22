@@ -241,8 +241,8 @@ The operator MUST keep this synchronous replication configuration in force while
   message connection is still connecting or writing. The message is dispatched when the message connection claims
   it, in one step that the check's end cannot interleave with; the client then encodes the claimed message and hands
   it, whole, to its connection's queue for writing, without waiting for the network. Dispatch promises nothing about
-  the wire: a dispatched message can reach the server after the check has ended, or never if the connection fails
-  first. The check's end and the dispatch of the message MUST exclude each other, and the check, its end included,
+  the wire: a dispatched message can reach the server after the check has ended, or never if the connection fails,
+  or its deadline closes it, first. The check's end and the dispatch of the message MUST exclude each other, and the check, its end included,
   MUST NOT wait for the message connection or for anything it holds, such as a lock on an output the check also writes
   to, so a message not dispatched when the check ends is never dispatched and never reaches the server, and one
   already dispatched is not cut off. The connection MUST be closed after the
