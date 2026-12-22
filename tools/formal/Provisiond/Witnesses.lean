@@ -24,6 +24,7 @@ import Provisiond.Selection
 import Provisiond.Payables
 import Provisiond.Cleanup
 import Provisiond.Startup
+import Provisiond.Solvency
 /-! Historical defects as executable witnesses. Each one looked correct, was nearly built or was
 built, and broke; each is retained here so the trap cannot be re-laid without a red build.
 
@@ -5943,5 +5944,352 @@ theorem interrupted_account_waits_alone :
         ([.claimed], true) := by decide
 
 end Startup
+
+
+section Solvency
+
+/-! ## Multi-tenant solvency, zombie-billing prevention, failover exposure, and recovery close -/
+
+private def solvT1 : TenantId := ⟨1⟩
+private def solvT2 : TenantId := ⟨2⟩
+private def solvM1 : MachineId := ⟨1⟩
+private def solvM2 : MachineId := ⟨2⟩
+private def solvA1 : Solvency.AccountId := ⟨1⟩
+private def solvA2 : Solvency.AccountId := ⟨2⟩
+private def solvP1 : Solvency.ProviderId := ⟨1⟩
+private def solvInit : Solvency.SystemState :=
+  Solvency.SystemState.init 10 5 true
+
+/-- Multi-tenant positive witness: two tenants enrol, deposit, execute an atomic cross-tenant
+attribution, open commitments, meter a fractional `Rat` rate across a synchronous failover and
+period reset, and close recovery on a terminated account with a valid non-empty attestation. -/
+@[req "LDG-9"]
+theorem solvency_multi_tenant_positive_witness :
+    let evs : List Solvency.Event :=
+      [ .enrolTenant solvT1,
+        .enrolTenant solvT2,
+        .deposit solvT1 100,
+        .deposit solvT2 50,
+        .attributeDeposit solvT1 solvT2 30,
+        .openCommitment solvT1 solvM1 40,
+        .openCommitment solvT2 solvM2 60,
+        .provisionMachine solvT1 solvM1 solvA1 solvP1 (3 / 2) 0,
+        .providerTick solvM1 3,
+        .meterMachine solvM1 3,
+        .resetMeterPeriod solvM1,
+        .setAccountStatus solvA2 .terminated,
+        .crashAndFailover 1 4 0 0,
+        .operatorClose ⟨1, solvA2⟩ ⟨solvA2, 1, "audit-snap-001", true⟩ ]
+    ∃ s, Solvency.run? Solvency.current solvInit evs = some s ∧
+      Solvency.Reach Solvency.current s ∧
+      s.totalDeposits - s.totalPostedDebits = Solvency.sumAllTenantBalances s ∧
+      (s.tenants solvT1).map (·.available) = some 30 ∧
+      (s.tenants solvT2).map (·.available) = some 20 := by
+  have hok : Solvency.runSatisfies Solvency.current solvInit
+      [ .enrolTenant solvT1,
+        .enrolTenant solvT2,
+        .deposit solvT1 100,
+        .deposit solvT2 50,
+        .attributeDeposit solvT1 solvT2 30,
+        .openCommitment solvT1 solvM1 40,
+        .openCommitment solvT2 solvM2 60,
+        .provisionMachine solvT1 solvM1 solvA1 solvP1 (3 / 2) 0,
+        .providerTick solvM1 3,
+        .meterMachine solvM1 3,
+        .resetMeterPeriod solvM1,
+        .setAccountStatus solvA2 .terminated,
+        .crashAndFailover 1 4 0 0,
+        .operatorClose ⟨1, solvA2⟩ ⟨solvA2, 1, "audit-snap-001", true⟩ ]
+      (fun s =>
+        decide (s.totalDeposits - s.totalPostedDebits = Solvency.sumAllTenantBalances s) &&
+        ((s.tenants solvT1).map (·.available) == some 30) &&
+        ((s.tenants solvT2).map (·.available) == some 20)) = true := by
+    decide +kernel
+  obtain ⟨s, hrun, hr, hp⟩ :=
+    Solvency.runSatisfies_sound (Solvency.Reach.init 10 5 true) hok
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hp
+  exact ⟨s, hrun, hr, hp.1.1, hp.1.2, hp.2⟩
+
+/-- Guard 1 (`LDG-31`): with `clampAtCommitment` enabled, a metered debit exceeding remaining
+commitment clamps at zero and records operator deficiency; disabling `clampAtCommitment` produces
+a reachable state with a negative commitment balance, refuting `multi_tenant_ledger_conservation`. -/
+@[req "LDG-31"]
+theorem solvency_unclamped_debit_breaks_conservation :
+    let evs : List Solvency.Event :=
+      [ .enrolTenant solvT1,
+        .deposit solvT1 100,
+        .openCommitment solvT1 solvM1 10,
+        .provisionMachine solvT1 solvM1 solvA1 solvP1 5 0,
+        .providerTick solvM1 4,
+        .meterMachine solvM1 4 ]
+    let gOff : Solvency.Guards := { Solvency.current with clampAtCommitment := false }
+    (∃ sGood t c, Solvency.run? Solvency.current solvInit evs = some sGood ∧
+      sGood.tenants solvT1 = some t ∧ t.commitments solvM1 = some c ∧
+      c.reserved = 0 ∧ sGood.operatorDeficiency = 10) ∧
+    (∃ sBad t c, Solvency.Reach gOff sBad ∧
+      sBad.tenants solvT1 = some t ∧ t.commitments solvM1 = some c ∧
+      ¬(0 ≤ c.reserved)) := by
+  let evs : List Solvency.Event :=
+    [ .enrolTenant solvT1,
+      .deposit solvT1 100,
+      .openCommitment solvT1 solvM1 10,
+      .provisionMachine solvT1 solvM1 solvA1 solvP1 5 0,
+      .providerTick solvM1 4,
+      .meterMachine solvM1 4 ]
+  let gOff : Solvency.Guards := { Solvency.current with clampAtCommitment := false }
+  constructor
+  · have hok : Solvency.runSatisfies Solvency.current solvInit evs
+        (fun s =>
+          match s.tenants solvT1 with
+          | none => false
+          | some t =>
+            match t.commitments solvM1 with
+            | none => false
+            | some c => (c.reserved == 0) && (s.operatorDeficiency == 10)) = true := by
+      decide +kernel
+    obtain ⟨s, hrun, _, hp⟩ := Solvency.runSatisfies_sound (Solvency.Reach.init 10 5 true) hok
+    cases ht : s.tenants solvT1 with
+    | none => simp [ht] at hp
+    | some t =>
+      rw [ht] at hp
+      dsimp only at hp
+      cases hc : t.commitments solvM1 with
+      | none => simp [hc] at hp
+      | some c =>
+        rw [hc] at hp
+        dsimp only at hp
+        simp only [Bool.and_eq_true, beq_iff_eq] at hp
+        exact ⟨s, t, c, hrun, ht, hc, hp.1, hp.2⟩
+  · have hok : Solvency.runSatisfies gOff solvInit evs
+        (fun s =>
+          match s.tenants solvT1 with
+          | none => false
+          | some t =>
+            match t.commitments solvM1 with
+            | none => false
+            | some c => decide (c.reserved < 0)) = true := by
+      decide +kernel
+    obtain ⟨s, _, hr, hp⟩ := Solvency.runSatisfies_sound (Solvency.Reach.init 10 5 true) hok
+    cases ht : s.tenants solvT1 with
+    | none => simp [ht] at hp
+    | some t =>
+      rw [ht] at hp
+      dsimp only at hp
+      cases hc : t.commitments solvM1 with
+      | none => simp [hc] at hp
+      | some c =>
+        rw [hc] at hp
+        dsimp only at hp
+        simp only [decide_eq_true_eq] at hp
+        exact ⟨s, t, c, hr, ht, hc, by omega⟩
+
+/-- Guard 2 (`LDG-35`): with `serializedAuth` enabled, a second open exceeding live available
+balance is refused; disabling `serializedAuth` authorizes against the stale snapshot and drives
+tenant available balance negative, refuting `multi_tenant_clamping_and_solvency_floor`. -/
+@[req "LDG-35"]
+theorem solvency_stale_snapshot_breaks_floor :
+    let evs : List Solvency.Event :=
+      [ .enrolTenant solvT1,
+        .deposit solvT1 100,
+        .takeSnapshot solvT1,
+        .openCommitment solvT1 solvM1 80,
+        .openCommitment solvT1 solvM2 80 ]
+    let gOff : Solvency.Guards := { Solvency.current with serializedAuth := false }
+    Solvency.run? Solvency.current solvInit evs = none ∧
+    (∃ sBad t, Solvency.Reach gOff sBad ∧
+      sBad.tenants solvT1 = some t ∧ ¬(0 ≤ t.available)) := by
+  let evs : List Solvency.Event :=
+    [ .enrolTenant solvT1,
+      .deposit solvT1 100,
+      .takeSnapshot solvT1,
+      .openCommitment solvT1 solvM1 80,
+      .openCommitment solvT1 solvM2 80 ]
+  let gOff : Solvency.Guards := { Solvency.current with serializedAuth := false }
+  constructor
+  · decide +kernel
+  · have hok : Solvency.runSatisfies gOff solvInit evs
+        (fun s =>
+          match s.tenants solvT1 with
+          | none => false
+          | some t => decide (t.available < 0)) = true := by
+      decide +kernel
+    obtain ⟨s, _, hr, hp⟩ := Solvency.runSatisfies_sound (Solvency.Reach.init 10 5 true) hok
+    cases ht : s.tenants solvT1 with
+    | none => simp [ht] at hp
+    | some t =>
+      rw [ht] at hp
+      simp only [decide_eq_true_eq] at hp
+      exact ⟨s, t, hr, ht, by omega⟩
+
+/-- Guard 3 (`OPS-48`): with `trackProviderOrders` enabled, an ambiguous provider create records an
+unresolved reconciliation entry; disabling `trackProviderOrders` reaches a state where a provider
+resource is `.billing` with no active runway, no open episode or reconciliation, and no halted
+account or active incident alarm, refuting `no_silent_zombie_billing`. -/
+@[req "OPS-48"]
+theorem solvency_untracked_order_creates_zombie_billing :
+    let evs : List Solvency.Event := [.ambiguousProviderCreate solvA1 solvP1]
+    let gOff : Solvency.Guards := { Solvency.current with trackProviderOrders := false }
+    (∃ sGood, Solvency.run? Solvency.current solvInit evs = some sGood ∧
+      Solvency.HasOpenEpisodeOrReconciliation sGood solvA1 solvP1) ∧
+    (∃ sBad, Solvency.Reach gOff sBad ∧
+      sBad.providerWorld (solvA1, solvP1) = .billing ∧
+      ¬Solvency.TrackedWithActiveRunway sBad solvA1 solvP1 ∧
+      ¬Solvency.HasOpenEpisodeOrReconciliation sBad solvA1 solvP1 ∧
+      ¬Solvency.AccountHaltedOrIncidentAlarmActive sBad solvA1) := by
+  let evs : List Solvency.Event := [.ambiguousProviderCreate solvA1 solvP1]
+  let gOff : Solvency.Guards := { Solvency.current with trackProviderOrders := false }
+  constructor
+  · have hok : Solvency.runSatisfies Solvency.current solvInit evs
+        (fun s =>
+          match Solvency.assocGet s.reconcileList (solvA1, solvP1) with
+          | some rr => !rr.resolved
+          | none => false) = true := by
+      decide +kernel
+    obtain ⟨s, hrun, _, hp⟩ := Solvency.runSatisfies_sound (Solvency.Reach.init 10 5 true) hok
+    cases hrr : Solvency.assocGet s.reconcileList (solvA1, solvP1) with
+    | none => simp [hrr] at hp
+    | some rr =>
+      rw [hrr] at hp
+      simp only [Bool.not_eq_true'] at hp
+      exact ⟨s, hrun, Or.inr ⟨rr, hrr, hp⟩⟩
+  · have hok : Solvency.runSatisfies gOff solvInit evs
+        (fun s =>
+          (s.providerWorld (solvA1, solvP1) == .billing) &&
+          s.machineList.isEmpty &&
+          s.episodeList.isEmpty &&
+          s.reconcileList.isEmpty &&
+          (s.accounts solvA1 == .healthy) &&
+          s.recoveryIncident.isNone) = true := by
+      decide +kernel
+    obtain ⟨s, _, hr, hp⟩ := Solvency.runSatisfies_sound (Solvency.Reach.init 10 5 true) hok
+    simp only [Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff, Option.isNone_iff_eq_none] at hp
+    rcases hp with ⟨⟨⟨⟨⟨hbill, hmEmpty⟩, heEmpty⟩, hrEmpty⟩, hacc⟩, hinc⟩
+    refine ⟨s, hr, hbill, ?_, ?_, ?_⟩
+    · rintro ⟨m, mr, hm, _⟩
+      simp [Solvency.SystemState.machines, hmEmpty, Solvency.assocGet] at hm
+    · rintro (⟨eid, ep, he, _⟩ | ⟨rr, hrr, _⟩)
+      · simp [heEmpty, Solvency.assocGet] at he
+      · simp [hrEmpty, Solvency.assocGet] at hrr
+    · rintro (hnh | ⟨inc, hinc', _⟩)
+      · exact hnh hacc
+      · rw [hinc] at hinc'; cases hinc'
+
+/-- Guard 4 (`LDG-35` / `STO-7`): with `syncCommitFailover` enabled, synchronous failover rejects
+lossy standby rewind and keeps exposure within bound; disabling `syncCommitFailover` lets failover
+rewind committed meter postings and exceed `providerRate * (maxOutageSecs + reconcileWindowSecs) + 1`,
+refuting `bounded_operator_exposure_under_crash_failover`. -/
+@[req "LDG-35"]
+theorem solvency_async_failover_breaks_exposure_bound :
+    let evs : List Solvency.Event :=
+      [ .enrolTenant solvT1,
+        .deposit solvT1 1000,
+        .openCommitment solvT1 solvM1 500,
+        .provisionMachine solvT1 solvM1 solvA1 solvP1 10 0,
+        .providerTick solvM1 5,
+        .meterMachine solvM1 5,
+        .crashAndFailover 1 10 5 50,
+        .providerTick solvM1 5 ]
+    let gOff : Solvency.Guards := { Solvency.current with syncCommitFailover := false }
+    Solvency.run? Solvency.current solvInit evs = none ∧
+    (∃ sBad mr, Solvency.Reach gOff sBad ∧
+      Solvency.SyncCommitPolicy sBad ∧
+      sBad.machines solvM1 = some mr ∧
+      sBad.accounts mr.account = .healthy ∧
+      ¬(Solvency.unbilledProviderCost sBad solvM1 ≤
+        mr.providerRate * ((sBad.maxOutageSecs + sBad.reconcileWindowSecs : Nat) : Rat) + 1)) := by
+  let evs : List Solvency.Event :=
+    [ .enrolTenant solvT1,
+      .deposit solvT1 1000,
+      .openCommitment solvT1 solvM1 500,
+      .provisionMachine solvT1 solvM1 solvA1 solvP1 10 0,
+      .providerTick solvM1 5,
+      .meterMachine solvM1 5,
+      .crashAndFailover 1 10 5 50,
+      .providerTick solvM1 5 ]
+  let gOff : Solvency.Guards := { Solvency.current with syncCommitFailover := false }
+  constructor
+  · decide +kernel
+  · have hok : Solvency.runSatisfies gOff solvInit evs
+        (fun s =>
+          s.syncCommitEnabled &&
+          match s.machines solvM1 with
+          | none => false
+          | some mr =>
+            (s.accounts mr.account == .healthy) &&
+            !(decide (Solvency.unbilledProviderCost s solvM1 ≤
+              mr.providerRate * ((s.maxOutageSecs + s.reconcileWindowSecs : Nat) : Rat) + 1))) = true := by
+      decide +kernel
+    obtain ⟨s, _, hr, hp⟩ := Solvency.runSatisfies_sound (Solvency.Reach.init 10 5 true) hok
+    simp only [Bool.and_eq_true] at hp
+    rcases hp with ⟨hsync, hmCheck⟩
+    cases hm : s.machines solvM1 with
+    | none => simp [hm] at hmCheck
+    | some mr =>
+      rw [hm] at hmCheck
+      simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', decide_eq_false_iff_not] at hmCheck
+      exact ⟨s, mr, hr, hsync, hm, hmCheck.1, hmCheck.2⟩
+
+/-- Guard 5 (`STO-56`): with `requireTerminatedAttestation` enabled, closing recovery on a
+terminated account with an empty invalid attestation is refused; disabling the guard admits the
+unattested close, refuting the first conjunct of `recovery_close_requires_valid_attestation`. -/
+@[req "STO-56"]
+theorem solvency_unattested_terminated_close_admitted :
+    let pre : List Solvency.Event :=
+      [ .setAccountStatus solvA1 .terminated,
+        .crashAndFailover 1 0 0 0 ]
+    let ep : Solvency.RecoveryCloseTarget := ⟨1, solvA1⟩
+    let badAtt : Solvency.Attestation := ⟨solvA1, 1, "", false⟩
+    let gOff : Solvency.Guards := { Solvency.current with requireTerminatedAttestation := false }
+    ∃ s, Solvency.run? Solvency.current solvInit pre = some s ∧
+      Solvency.step? Solvency.current s (.operatorClose ep badAtt) = none ∧
+      ∃ sBad, Solvency.Step gOff s (.operatorClose ep badAtt) sBad ∧
+        s.accounts ep.account = .terminated ∧
+        badAtt.valid = false ∧ badAtt.nonEmpty = false := by
+  let pre : List Solvency.Event :=
+    [ .setAccountStatus solvA1 .terminated,
+      .crashAndFailover 1 0 0 0 ]
+  let ep : Solvency.RecoveryCloseTarget := ⟨1, solvA1⟩
+  let badAtt : Solvency.Attestation := ⟨solvA1, 1, "", false⟩
+  let gOff : Solvency.Guards := { Solvency.current with requireTerminatedAttestation := false }
+  have hok : Solvency.stepRefusedThenAdmitted Solvency.current gOff solvInit pre
+      (.operatorClose ep badAtt)
+      (fun s _ => s.accounts ep.account == .terminated) = true := by
+    decide +kernel
+  obtain ⟨s, sBad, hpre, href, hst, hp⟩ := Solvency.stepRefusedThenAdmitted_sound hok
+  simp only [beq_iff_eq] at hp
+  exact ⟨s, hpre, href, sBad, hst, hp, rfl, rfl⟩
+
+/-- Guard 6 (`PRV-41` / `STO-56`): with `haltDispatchOnAuthFailure` enabled, closing recovery on an
+auth-halted account is refused with zero provider dispatch; disabling the guard admits a close step
+that dispatches to the auth-halted provider account, refuting the second conjunct of
+`recovery_close_requires_valid_attestation`. -/
+@[req "PRV-41"]
+theorem solvency_auth_halted_close_dispatches_to_provider :
+    let pre : List Solvency.Event :=
+      [ .setAccountStatus solvA1 .authHalted,
+        .crashAndFailover 1 0 0 0 ]
+    let ep : Solvency.RecoveryCloseTarget := ⟨1, solvA1⟩
+    let att : Solvency.Attestation := ⟨solvA1, 1, "audit-snap-001", true⟩
+    let gOff : Solvency.Guards := { Solvency.current with haltDispatchOnAuthFailure := false }
+    ∃ s, Solvency.run? Solvency.current solvInit pre = some s ∧
+      Solvency.step? Solvency.current s (.operatorClose ep att) = none ∧
+      ∃ sBad, Solvency.Step gOff s (.operatorClose ep att) sBad ∧
+        s.accounts ep.account = .authHalted ∧
+        Solvency.DispatchedToProvider sBad ep.account := by
+  let pre : List Solvency.Event :=
+    [ .setAccountStatus solvA1 .authHalted,
+      .crashAndFailover 1 0 0 0 ]
+  let ep : Solvency.RecoveryCloseTarget := ⟨1, solvA1⟩
+  let att : Solvency.Attestation := ⟨solvA1, 1, "audit-snap-001", true⟩
+  let gOff : Solvency.Guards := { Solvency.current with haltDispatchOnAuthFailure := false }
+  have hok : Solvency.stepRefusedThenAdmitted Solvency.current gOff solvInit pre
+      (.operatorClose ep att)
+      (fun s sBad => (s.accounts ep.account == .authHalted) && sBad.lastDispatches.contains ep.account) = true := by
+    decide +kernel
+  obtain ⟨s, sBad, hpre, href, hst, hp⟩ := Solvency.stepRefusedThenAdmitted_sound hok
+  simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hp
+  exact ⟨s, hpre, href, sBad, hst, hp.1, hp.2⟩
+
+end Solvency
 
 end Provisiond.Witnesses

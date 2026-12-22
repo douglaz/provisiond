@@ -32,3 +32,4 @@ import Provisiond.Witnesses
 import Provisiond.RestoreIndependent
 import Provisiond.WalHistory
 import Provisiond.RecoveryEntry
+import Provisiond.Solvency
