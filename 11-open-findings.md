@@ -562,7 +562,8 @@ decision beyond confirming it:
 *What the review got right that this set had not: a green gate is evidence of internal hygiene,
 not of buildability, and the blockers were concentrated exactly where a plausible guess buys a
 second server or destroys the wrong disk. What it got wrong is instructive too — two of its twelve
-were checked against the text and did not hold, which is the base rate `README.md` already warns
+were checked against the text and did not hold, which is the base rate the
+[specification background](docs/specification-background.md#how-much-to-trust-this) already warns
 about, now measured on a reviewer instead of on the authors.*
 
 ## Closed by measurement — 2026-09-04

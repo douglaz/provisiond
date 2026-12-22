@@ -113,8 +113,8 @@ Deleted from the documents. Never reused. Listed so an older citation still reso
 *Swept 2026-08-31. The `machines` table also lost five `reserve_*` columns in the same pass —
 written by nothing, read by nothing, and left over from the `holds` model `LDG-30` replaced on
 2026-08-12. Columns carry no identifier, so they are recorded here rather than listed above.
-`CNF-5` left this table 2026-09-09: it survives in the checklist as a marker bullet, which is the
-retained-trap case above, not a deletion.*
+`CNF-5` left this table 2026-09-09: it survives in the checklist as a marker bullet under the
+[wording retention rule](docs/requirement-conventions.md#identifiers-are-append-only-text-is-not).*
 
 *Amended 2026-10-08 (`ADR-0037`, accepted 2026-10-06): `provider_observations.kind` is dropped
 with the billing-stop sample kind. See `STO-53` for the amended table. Columns carry no
