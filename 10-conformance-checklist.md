@@ -466,8 +466,9 @@ not optional hardening — they are the only structural defence there is.
       thread writes it: assert that the checkout still returns within its bound and that every
       diagnostic is still written. In every arm, identify each message connection by its connection identity rather
       than by what it sends, and assert that it sent no statement but the message, or nothing when
-      the message was not dispatched. Assert that the engine refuses to start when its pools, lock, observer, startup advance and one
-      message connection exceed the ordinary capacity but would fit without the message
+      the message was not dispatched. Assert that the engine refuses to start when its own share — its pool, lock connection, any
+      other engine connections it budgets, and one check-message connection — exceeds the ordinary
+      capacity (`max_connections` less reserved slots) while fitting without the check-message
       connection. (`STO-7`, `STO-55`) *Added 2026-12-22 (`ADR-0045`).*
 - [ ] **CNF-57** — Migrations are version-tracked and re-running them is a no-op. **Then the offline release drill:** stop all previous-release components and prevent their
       restart; establish that their old sessions cannot continue writing. Apply the required
