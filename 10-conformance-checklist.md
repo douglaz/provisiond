@@ -439,6 +439,37 @@ not optional hardening — they are the only structural defence there is.
       the designated `application_name`. With the designated standby stalled, let a caught-up
       non-designated `pg_basebackup` walsender report a later flush position; assert the connection
       is closed unused, with no fallback. (`STO-7`, `DEF-12`)
+- [ ] **CNF-389** — **A check completes a record its target cuts, without taking evidence from
+      it.** With the WAL writer's delay raised, leave the primary's flush position on a page
+      boundary inside a record whose tail is not flushed, with the designated standby reporting
+      the end of the previous record, and check out a new connection. Assert the check sampled the
+      boundary as its target and first saw the standby short of it, wrote one WAL message that took
+      no transaction ID and wrote no COMMIT, and passed only on a later designated walsender
+      observation at or beyond the boundary. Repeat on an admitted session, so that a deposit
+      destination read's own check samples the cut target. With the designated standby's receiver paused, assert the
+      check fails closed at its bound after the message was written. In a separate setup with
+      ordinary lag only, pause the receiver, flush the target fully, hold the message in transport
+      before it reaches the server, past the checkout bound, and resume the receiver, holding only
+      the message connection's exact message: assert that the connection passed on a later
+      designated walsender observation at or beyond the target, and that the message reached the
+      server only after the connection was admitted. Hold the message connection after it
+      connects and before it claims the message, let the check pass meanwhile, and assert that
+      the message is never sent. Hold it after it claims the message and before it hands it to
+      its connection's queue, releasing the hold before the message connection's own deadline, and
+      let the check pass or reach its bound meanwhile: assert that the checkout returned within its
+      bound, admitted before the message was queued when it passed, and that the claimed message
+      was sent. Hold the message connection until past its own deadline, once after it connects
+      and before it claims the message and once after it claims the message and before it hands it
+      to its connection's queue: assert that it never claims the message in the first case, and in
+      both that it never sends it. Make the output the check and the message connection report to
+      stall past the checkout bound on each diagnostic the message connection reports, whichever
+      thread writes it: assert that the checkout still returns within its bound and that every
+      diagnostic is still written. In every arm, identify each message connection by its connection identity rather
+      than by what it sends, and assert that it sent no statement but the message, or nothing when
+      the message was not dispatched. Assert that the engine refuses to start when its own share — its pool, lock connection, any
+      other engine connections it budgets, and one check-message connection — exceeds the ordinary
+      capacity (`max_connections` less reserved slots) while fitting without the check-message
+      connection. (`STO-7`, `STO-55`) *Added 2026-12-22 (`ADR-0045`).*
 - [ ] **CNF-57** — Migrations are version-tracked and re-running them is a no-op. **Then the offline release drill:** stop all previous-release components and prevent their
       restart; establish that their old sessions cannot continue writing. Apply the required
       migrations through `migrate`, and assert no new-release component starts before they complete

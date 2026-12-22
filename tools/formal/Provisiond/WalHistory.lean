@@ -3,10 +3,11 @@ import Std
 
 /-! WAL history checking interpretation for `STO-7` and `STO-54` (pv-26ju).
 
-`STO-7`: "Before exposing a deposit destination read from the store, repeat the read-only
-flush-position check with a target sampled after that read, on the same uninterrupted
-PostgreSQL session." `BarrierAck` abstracts the successful position observation in this check;
-it does not issue a write. It can also describe the flush observation behind an acknowledged
+`STO-7`: "Before exposing a deposit destination read from the store, repeat the flush-position
+check, a read apart from that message, with a target sampled after that read and its
+observations made on the same uninterrupted PostgreSQL session." `BarrierAck` abstracts the
+successful position observation in this check. The non-transactional message the check may
+write is not modelled and supplies no endpoint: `flushEnd` is the target sampled before it. It can also describe the flush observation behind an acknowledged
 WAL-writing transaction. H-d uses that historical write-barrier shape only as a counterexample.
 The new-connection check alone precedes later reads and supplies no `ReadBeforeTarget` for them.
 
@@ -74,7 +75,8 @@ structure Read where
 
 structure Barrier where
   history : History
-  /-- Endpoint sampled by a read-only check, or the end of a WAL-writing transaction. -/
+  /-- Endpoint sampled by the flush-position check before any message it writes, or the end of a
+  WAL-writing transaction. -/
   flushEnd : Nat
   deriving DecidableEq, Repr
 
