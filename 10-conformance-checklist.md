@@ -448,12 +448,16 @@ not optional hardening — they are the only structural defence there is.
       observation at or beyond the boundary. Repeat on an admitted session, so that a deposit
       destination read's own check samples the cut target. With the designated standby's receiver paused, assert the
       check fails closed at its bound after the message was written. In a separate setup with
-      ordinary lag only, pause the receiver, flush the target fully, hold the message connection's
-      statement past the checkout bound and resume the receiver: assert, from an observation made
-      inside the held statement, that the connection passed on the acknowledgement while the
-      message was still held. Hold the message connection after it connects and before it sends,
-      let the check pass meanwhile, and assert that the message is never sent. In the other arms,
-      assert the message connection sent no statement but the message. Assert that the engine refuses to start when its pools, lock, observer, startup advance and one
+      ordinary lag only, pause the receiver, flush the target fully, hold the message in transport
+      before it reaches the server, past the checkout bound, and resume the receiver: assert that
+      the connection passed on a later designated walsender observation at or beyond the target
+      while the message had still not reached the server. Hold the message connection after it
+      connects and before it decides to dispatch the message, let the check pass meanwhile, and
+      assert that the message is never sent. Hold it after it decides to dispatch and before it
+      dispatches, let the check pass meanwhile, and assert that the check's end waited for the
+      dispatch. In every arm, identify each message connection by its connection identity rather
+      than by what it sends, and assert that it sent no statement but the message, or nothing when
+      the message was not dispatched. Assert that the engine refuses to start when its pools, lock, observer, startup advance and one
       message connection exceed the ordinary capacity but would fit without the message
       connection. (`STO-7`, `STO-55`) *Added 2026-12-22 (proposed in `ADR-0045`; not accepted).*
 - [ ] **CNF-57** — Migrations are version-tracked and re-running them is a no-op. **Then the offline release drill:** stop all previous-release components and prevent their
