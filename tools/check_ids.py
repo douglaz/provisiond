@@ -62,14 +62,14 @@ RETIRED_RE = re.compile(r"\*\*(WITHDRAWN|MERGED INTO|SPLIT)\b")
 
 def docs():
     os.chdir(ROOT)
-    return sorted(glob.glob("*.md")), sorted(glob.glob("docs/adr/*.md"))
+    return sorted(glob.glob("*.md") + glob.glob("docs/*.md")), sorted(glob.glob("docs/adr/*.md"))
 
 
 def main():
-    root_md, adr_md = docs()
+    spec_md, adr_md = docs()
 
     defined, dupes = {}, []
-    for f in root_md:
+    for f in spec_md:
         for m in DEF_RE.finditer(open(f).read()):
             rid = m.group(1) or m.group(2)
             if rid in defined:
@@ -79,9 +79,9 @@ def main():
 
     cited = set()
     live_cited = set()
-    for f in root_md:
+    for f in spec_md:
         live_cited.update(m.group(1) for m in CITE_RE.finditer(open(f).read()))
-    for f in root_md + adr_md:
+    for f in spec_md + adr_md:
         cited.update(m.group(1) for m in CITE_RE.finditer(open(f).read()))
 
     # An id may be cited after deletion only if the README records it as
@@ -144,12 +144,12 @@ def main():
 
     adrs = {os.path.basename(p)[:4] for p in adr_md}
     bad_adrs = set()
-    for f in root_md + adr_md:
+    for f in spec_md + adr_md:
         for m in ADR_RE.finditer(open(f).read()):
             if m.group(1) not in adrs:
                 bad_adrs.add(m.group(1))
 
-    print(f"requirements: {len(defined)} | md files: {len(root_md)} | ADRs: {len(adrs)}")
+    print(f"requirements: {len(defined)} | md files: {len(spec_md)} | ADRs: {len(adrs)}")
     print(f"withdrawn ids indexed: {len(withdrawn)}")
     print("DUPES:", dupes or "none")
     print("DANGLING:", dangling or "none")

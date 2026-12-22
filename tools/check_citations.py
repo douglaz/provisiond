@@ -43,7 +43,7 @@ FOUR RULES, deliberately narrow.
            REACH: a quote is checked only when its SPLIT chunk carries an
            ATTRIB match (a speech verb, or `X`'s <noun> that) before it, or is
            directly after a bare possessive (`X`'s "four or more words") or,
-           in root Markdown only, a colon (`X`: "four or more words"). The
+           in scanned Markdown only, a colon (`X`: "four or more words"). The
            chunk must not be TEACHING. Lean also skips HISTORICAL chunks;
            Markdown assesses history per candidate as described below. A bare possessive
            owns only its immediately following quote; each such pair is checked,
@@ -639,7 +639,7 @@ def load(rev=None):
             return subprocess.run(["git", "show", f"{rev}:{f}"],
                                   capture_output=True, text=True).stdout
         return open(f).read()
-    docs = {f: read(f) for f in sorted(glob.glob("*.md"))}
+    docs = {f: read(f) for f in sorted(glob.glob("*.md") + glob.glob("docs/*.md"))}
     # Keyed by the id a chunk cites, so find() can admit one ADR's file and no other.
     adrs = {f"ADR-{os.path.basename(f)[:4]}": read(f)
             for f in sorted(glob.glob("docs/adr/*.md"))}
