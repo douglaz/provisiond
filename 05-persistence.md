@@ -229,7 +229,10 @@ The operator MUST keep this synchronous replication configuration in force while
   target, the check MAY write one non-transactional WAL message and flush it. The message MUST NOT commit or take a
   transaction ID, and neither the message nor any position it produces is evidence: the target stays the flush
   position sampled before the message, and only a later observation of the designated walsender at or beyond that
-  target passes the check. Apart from that message the check is a read.
+  target passes the check. The message changes neither way the check fails: while the designated walsender's valid
+  observations stay below the target, as a paused standby's do, the check fails at its bound; an observation that
+  finds no such walsender or more than one, or one that is not the designated synchronous streaming peer, fails the
+  check closed when it is made. Apart from that message the check is a read.
 **The message connection is the one exception to checking each new connection** (*added 2026-12-22, `ADR-0045`*):
   the check MAY write the message on a separate connection that is neither checked nor admitted. That connection
   MUST issue no statement but the message, with its session settings given as connection parameters, and MUST NOT
@@ -241,6 +244,10 @@ The operator MUST keep this synchronous replication configuration in force while
   fails first. The check's end and the dispatch of the message MUST exclude each other, so a message not dispatched
   when the check ends is never dispatched and never reaches the server. The connection MUST be closed after the
   server's reply to what it has sent, or when the client-side deadline on a store call expires, whichever is first.
+  That deadline is the message connection's own: it starts when the connection takes the store's message slot, before
+  it connects, and does not end with the check, so the connection can outlive the check and the checkout or read that
+  started it by up to that deadline. A message that is still waiting for the slot when its check ends is never sent.
+  Until its client is closed the connection is the store's one message connection that `STO-55`'s budget counts.
   Closing it need not send PostgreSQL the termination message and need not wait for the backend to exit, so its
   backend can outlive its client after any close, longest when that deadline cut off its connection attempt or its
   message. Such a backend is a residual backend under `STO-55`.

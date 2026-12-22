@@ -122,8 +122,11 @@ designated walsender's first valid observation is below the target. Its flush co
 record before it, including the cut one. It is not the rejected write check: it commits nothing,
 takes no transaction ID, writes no COMMIT record, so it never waits in `SyncRep`, and it changes
 no table. It is not evidence either. The target stays the flush position sampled before it, and
-only a later observation of the designated walsender at or beyond that target passes, so a paused
-or absent standby still fails the check at its bound. Written on the checked session, the message
+only a later observation of the designated walsender at or beyond that target passes. So a standby
+whose walsender stays below the target, a paused one for example, still fails the check at its bound,
+and an absent one fails it at once: an observation that finds no designated walsender, more than
+one, or one that is not the designated synchronous streaming peer is invalid, and the check fails
+closed on it without waiting, as before. Written on the checked session, the message
 would stop the session observing while the primary flushes it, and an acknowledgement arriving
 meanwhile would wait for the flush; so it may be written on a separate connection.
 
@@ -139,7 +142,11 @@ waiting for the network; it promises nothing about the wire, so a dispatched mes
 after the check has ended, or never if the connection fails first. A message not dispatched when
 the check ends is never dispatched and never reaches the server, and the check's end does not cut
 off one already dispatched. The connection is closed after the server's reply, or at the
-client-side deadline. Closing need not send the termination message, and a close at the deadline
+client-side deadline on a store call. That deadline is the connection's own, started when it takes
+the store's message slot, so the connection can outlive the check, and the checkout or read that
+started it, by up to the store-call deadline; a message still waiting for the slot when its check
+ends is never sent. Until it is closed it is the one message connection the store's budget counts.
+Closing need not send the termination message, and a close at the deadline
 or after a failure may simply drop the socket; it does not wait for the backend to exit. So a
 backend can outlive its client after any close, longest when the deadline cut off a connection
 attempt or a message. The next message connection does not wait for it, so their backends can
