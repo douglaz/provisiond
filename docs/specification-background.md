@@ -49,8 +49,8 @@ Every requirement here wears the same costume — a MUST, a stable identifier, a
 item. **The confidence behind them is not uniform, and the formatting hides that.** Read this
 before treating a checklist tick as assurance.
 
-- **Nothing here has been validated against a running implementation.** The set was extracted
-  from code that never compiled and never ran.
+- **The original specification had no validation against a running implementation when it was
+  published on 2026-08-09.** The set was extracted from code that never compiled and never ran.
 - **Provider facts carry explicit markers** — `[design]`, `[observed]`, `[verify]` — in
   `08-provider-notes.md`. Treat `[verify]` as unverified, because it is.
 - **Requirements are reversed in place when they turn out wrong, and the reversals are recorded**
@@ -97,8 +97,12 @@ For the supported initial deployment profile, see `05-persistence.md` (`ADR-0048
 
 ## Status
 
-These documents describe a target system. No part of them has been validated against
-a running implementation. Provider API details in `08-provider-notes.md` are marked
+The separate [Rust prototype](https://github.com/douglaz/provisiond-rust) has since exercised
+selected requirements against provider and payment simulators and real PostgreSQL. Its
+[conformance map](https://github.com/douglaz/provisiond-rust/blob/master/docs/conformance-map.md)
+records which requirements have evidence. The validation covers a subset of the target system.
+
+Provider API details in `08-provider-notes.md` are marked
 **per item**, each with a dated confidence note: some were read out of the reference
 adapters and never checked, some have since been verified against current provider
 documentation, and the DigitalOcean section came from neither — the reference set had
