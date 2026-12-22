@@ -229,9 +229,17 @@ The operator MUST keep this synchronous replication configuration in force while
   target, the check MAY write one non-transactional WAL message and flush it. The message MUST NOT commit or take a
   transaction ID, and neither the message nor any position it produces is evidence: the target stays the flush
   position sampled before the message, and only a later observation of the designated walsender at or beyond that
-  target passes the check. The message MAY be written on a separate connection that carries no component work and
-  is closed when the check ends; a store holds at most one such connection at a time. Apart from that message the
-  check is a read.
+  target passes the check. Apart from that message the check is a read.
+**The message connection is the one exception to checking each new connection** (*added 2026-12-22, `ADR-0045`*):
+  the check MAY write the message on a separate connection that is neither checked nor admitted. That connection
+  MUST issue no statement but the message, with its session settings given as connection parameters, and MUST NOT
+  carry component work, enter a pool or be handed to a caller. A store MUST hold at most one message connection at a
+  time, from before it connects until its client is closed. The check MAY end, passing or failing, while the
+  message connection is still connecting or writing: once the check has ended the connection MUST NOT send the
+  message if it has not sent it, and it MUST be closed after the server's reply to what it has sent, or when the
+  client-side deadline on a store call expires, whichever is first. A store therefore never runs two message connections at once.
+  A backend that outlives its message connection's client, because that deadline cut off its connection attempt
+  or its message, is a residual backend under `STO-55`.
 Before exposing a deposit destination read from the store, repeat the flush-position check, a read apart from
   that message, with a target sampled after that read and its observations made on the same uninterrupted
   PostgreSQL session. On session failure discard the result and repeat the whole read.
@@ -298,7 +306,7 @@ inspection or a configuration example alone is not a successful bootstrap drill.
 
 *Amended 2026-10-23 (`pv-s4m`; panel r63, `docs/research/panels-2026-10/r63/`; owner decisions Q1 “I think we should just suppose synchronous replication”; S1 “Three servers (Recommended)”; S2′ “A: stop on time (Recommended)”; S3 “B: check each new connection (Recommended)”; owner question F (a quick shutdown while both standbys are down) “Check again (Recommended)”; the lost-reply sentences of `STO-7` and `OPS-49` “Amend both (Recommended)”; `ADR-0045`): adopted synchronous commits, retained sent COMMIT connections, excluded standby waits from deadlines, added connection and deposit-read checks, and made a commit returned with the replication warning the second lost reply.*
 
-*Amended 2026-12-22 (proposed in `ADR-0045`; not accepted): the connection and deposit-read checks may write one non-transactional WAL message that is never evidence, so a record the sampled flush position cuts can complete.*
+*Amended 2026-12-22 (proposed in `ADR-0045`; not accepted): the connection and deposit-read checks may write one non-transactional WAL message that is never evidence, so a record the sampled flush position cuts can complete, on a separate connection that is the one exception to checking each new connection and may issue nothing but that message.*
 
 **STO-55** **ADDED 2026-09-12 (`F51`) — each pool is sized by construction, and a component holds
 at most one transaction at a time.** The engine's pool holds one connection per worker plus one
@@ -346,7 +354,9 @@ migration activity and operator headroom appropriate to the deployment phase.
 
 Residual PostgreSQL backends and uncertain connection attempts can outlive an application process.
 The sum of current pool limits is therefore not a guaranteed upper bound on server occupancy across
-process lifetimes.
+process lifetimes. The same holds within a process for a `STO-7` message connection that the
+client-side deadline cut off (*amended 2026-12-22, `ADR-0045`*): its backend can outlive its client, and the
+next message connection does not wait for it.
 
 The deployment MUST limit reconnect and supervisor restart attempts, use backoff, alarm sustained
 database unavailability or connection exhaustion, and provide an operator recovery procedure. These
@@ -392,6 +402,7 @@ decision without one. What was found beside it — the engine's worker count and
 on no register — is a defect of `OVR-19`'s own rule, and both rows are added.*
 *Amended 2026-10-23 (`pv-s4m`; panel r63, `docs/research/panels-2026-10/r63/`; owner decisions Q1 “I think we should just suppose synchronous replication”; S3 “B: check each new connection (Recommended)”; `ADR-0045`): removed the synchronous-commit cap, recorded residual backends, and excluded transaction-mode pooling.*
 *Amended 2026-10-28 (`pv-oehp`; owner decision 2, `docs/research/panels-2026-10/r74/owner-decisions.md`, “B4* as reviewed (Recommended)”; `ADR-0045`): added durable admission and its deployment obligations.*
+*Amended 2026-12-22 (proposed in `ADR-0045`; not accepted): the deployment's connection budget and the engine's startup fit check count one connection per store for `STO-7`'s check message, and a message connection's backend that outlives its client is a residual backend.*
 
 ## Schema
 
