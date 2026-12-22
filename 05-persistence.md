@@ -236,7 +236,7 @@ The operator MUST keep this synchronous replication configuration in force while
   carry component work, enter a pool or be handed to a caller. A store MUST hold at most one message connection at a
   time, from before it connects until its client is closed. The check MAY end, passing or failing, while the
   message connection is still connecting or writing. The message is dispatched when the client has encoded it and
-  handed it, whole, to its connection for writing, without waiting for the network. Dispatch promises nothing
+  handed it, whole, to its connection's queue for writing, without waiting for the network. Dispatch promises nothing
   about the wire: a dispatched message can reach the server after the check has ended, or never if the connection
   fails first. The check's end and the dispatch of the message MUST exclude each other, so a message not dispatched
   when the check ends is never dispatched and never reaches the server. The connection MUST be closed after the

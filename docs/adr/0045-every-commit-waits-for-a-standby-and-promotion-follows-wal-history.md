@@ -134,8 +134,8 @@ reaches a caller. A store holds at most one, from before it connects until its c
 and `STO-55`'s budget and the engine's startup fit check count it. The check does not wait for it:
 the check can pass on an acknowledgement while the message connection is still authenticating or
 writing. The check's end and the dispatch of the message therefore exclude each other. Dispatch is
-the client handing the whole encoded message to its connection for writing, without waiting for
-the network; it promises nothing about the wire, so a dispatched message can reach the server
+the client handing the whole encoded message to its connection's queue for writing, without
+waiting for the network; it promises nothing about the wire, so a dispatched message can reach the server
 after the check has ended, or never if the connection fails first. A message not dispatched when
 the check ends is never dispatched and never reaches the server, and the check's end does not cut
 off one already dispatched. The connection is closed after the server's reply, or at the
