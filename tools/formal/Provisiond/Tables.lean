@@ -139,13 +139,16 @@ def currentRules : Rules := { goalStateRow := true, markerRule := true, acceptan
 `conflict` from a mid-flight cut-off; `provider` with a 5xx or no recorded status; a mutating
 request with a 3xx and unknown acceptance; or "the operation's mutating request was accepted by
 the provider". `acceptanceRule` restores the
-pre-amendment predicate when disabled. Admission-only failures have no accepted mutation. -/
+pre-amendment predicate when disabled. Admission-only failures cannot report a response to a
+mutating request. -/
 @[req "OPS-11"]
 def ambiguous (r : Rules) (f : Failure) : Bool :=
-  (r.acceptanceRule && f.accepted) || match f.kind with
+  (r.acceptanceRule && f.accepted) ||
+    (!f.kind.admissionOnly && f.upstream == .redirectUnknown) ||
+    match f.kind with
   | .network | .timeout | .internal => true
   | .conflict => f.cutOff
-  | .provider => f.upstream != .status4xx
+  | .provider => f.upstream == .status5xx || f.upstream == .unrecorded
   | .invalidRequest | .notFound | .unsupported | .authentication | .rateLimited | .integrity
   | .insufficientBalance | .notActivated | .halted | .gone | .suspended | .ceilingExceeded
   | .overloaded => false

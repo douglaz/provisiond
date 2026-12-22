@@ -1610,7 +1610,14 @@ incident, except a currently terminated account whose operator-recorded terminat
 in the restored store at incident establishment and which has no outstanding recovery work at
 close. The establishment transaction MUST retain with the incident the set of accounts whose
 operator-recorded termination it read. A matching establishment retry MUST preserve the set.
-An incident lacking that evidence cannot use the exception. For this exception, outstanding
+For an open incident established before snapshots were recorded, the operator MAY record an
+incident-keyed attestation for an account in place of the missing establishment read. It MUST name
+the account and reference retained evidence that its operator-recorded termination was already
+present in the restored store when this incident was established. Present status or a comparison
+of wall-clock timestamps alone does not establish that order. Each attestation is written once
+with the incident, without altering its establishment evidence, and cannot supplement an
+establishment snapshot that exists. Without either source of evidence the exception does not
+apply. For this exception, outstanding
 work is any machine that has yet to be recorded gone, any billable attachment that has yet to
 be recorded released, any open commitment on the account's machines or operations, or any
 unresolved create that may have been dispatched.

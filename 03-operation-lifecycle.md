@@ -298,7 +298,7 @@ A failure is **ambiguous** when:
   was recorded at all. A 4xx rejection of the mutating request itself means the provider did not
   accept that request; a 5xx means it may have acted and then failed to say so; or
 - the operation's mutating request returned a 3xx response and the driver reports unknown
-  acceptance (`details.accepted: null`, `PRV-5`); or
+  acceptance (`details.accepted: null`, `PRV-5`), regardless of the mapped error kind; or
 - the operation's mutating request was accepted by the provider (`details.accepted: true`,
   `PRV-5`), whatever the later error kind or status.
 
