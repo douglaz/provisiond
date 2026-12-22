@@ -138,7 +138,7 @@ agent to parse English. Minimum keys:
 | `halted` | `retry_after_ms`, `gate` (`"solvency"` \| `"rate_unavailable"`) |
 | `overloaded` | `retry_after_ms` (`STO-55`; added 2026-09-12) |
 | `gone` | `retained_until` — and the safe reaction is to read machines and balance, never re-issue (`DOM-21`) |
-| `conflict` | `reason` (`"idempotency_mismatch"` \| `"state"` \| `"credential_already_replaced"` (`API-56`) \| `"suspension_in_flight"` (`WIR-41`) \| `"tenant_suspended"` (`API-58`) \| `"case_closed"` (`WIR-43`) \| `"signup_window_closed"` (`API-34`) \| `"deposit_already_attributed"` (`WIR-42`) \| `"cancellation_committed"` (`OPS-42`) \| `"price_moved"` (`OPS-43`; with `shortfall_native` and `currency`) \| `"account_terminated"` (`API-63`) \| `"incomplete_record"` (`OPS-23`) \| `"cut_off"` (`OPS-21`) \| `"no_eligible_provider_account"` \| `"ambiguous_offer_identifier"` (both `API-69`)) |
+| `conflict` | `reason` (`"idempotency_mismatch"` \| `"state"` \| `"credential_already_replaced"` (`API-56`) \| `"suspension_in_flight"` (`WIR-41`) \| `"tenant_suspended"` (`API-58`) \| `"case_closed"` (`WIR-43`) \| `"signup_window_closed"` (`API-34`) \| `"deposit_already_attributed"` (`WIR-42`) \| `"cancellation_committed"` (`OPS-42`) \| `"price_moved"` (`OPS-43`; with `shortfall_native` and `currency`) \| `"account_terminated"` (`API-63`) \| `"incomplete_record"` (`OPS-23`) \| `"cut_off"` (`OPS-21`; when entering `needs_reconciliation`, with `attempted`, and with `accepted` and created provider-side identifiers where known, as below) \| `"no_eligible_provider_account"` \| `"ambiguous_offer_identifier"` (both `API-69`)) |
 | `unsupported` | `provider_account`, `capability` (`DOM-10`) |
 | `authentication` | `reason` (`"token"` \| `"unknown_principal"`) |
 | `integrity` | `expected`, `observed` where disclosable (`SEC-16`) |
@@ -237,6 +237,16 @@ reaching it — `OPS-45`'s second marker, rendered as `disk_effect` renders the 
 the error also carries `rescue_address` and `rescue_port` (`RSC-19`): the machine is the tenant's own
 and its address is already on `WIR-11`. It never carries a recovery-key path; the file is named by
 the operation id and the directory is the operator's (`RSC-20`).
+
+**On a cut-off `conflict` that enters `needs_reconciliation`, `details.attempted` is required**
+(`OPS-21`, `OPS-13`). It is a string, the operation's `kind` exactly as `WIR-10a` spells it:
+`"create_machine"` for a create, `"delete_machine"` for a delete, and otherwise `"power"`,
+`"reverse_dns"`, `"release_attachment"`, `"install"` or `"rescue_inventory"`. No other kind enters
+that state through a cut-off. `details.accepted: true` is required beside it where the driver
+observed the `2xx` status of the operation's own mutating request (`OPS-21`, `PRV-5`). Any provider-side identifiers that were created are carried too (`OPS-13`), with `details.order`
+as a JSON object holding the provider's order-reply fields when a create's order reply was read
+before the cut-off. `details.order` is absent where the stop cut that reply off before the reply
+was read; `details.accepted: true` still stands.
 
 **Restore marker provenance is durable (`STO-54`).** On an install or rescue-inventory operation's
 error, `disk_effect` (install) and `rescue_exit` (both kinds) are rendered `unknown` where

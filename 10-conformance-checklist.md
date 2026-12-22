@@ -1460,8 +1460,14 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       check passes. This rejects remembering only a short complete check or only the current
       shortfall. `CNF-138` owns no-rate-alone with no prior halt. See `CNF-310` for
       quarantine closure without posting (*pointer added 2026-10-04, `pv-gip.39`, S1*).
+      **Restart preservation (`pv-ca0g`):** after inducing the halt (persisting
+      `funding_health.solvency_halt = true`), restart the engine and `api` replica before the
+      incomplete passing check; assert the halt survives the restart before any `api` replica
+      can mint, `OPS-15`'s startup summary reports `solvency_halt: "solvency"`, and the incomplete
+      passing check after the restart preserves the stored halt. Then run a complete passing check
+      and assert it sets `funding_health.solvency_halt` to `false`.
       (*Amended 2026-10-04, `pv-gip.42`.*)
-      (`LDG-40`, `LDG-20`, `WIR-15`)
+      (`LDG-40`, `LDG-20`, `WIR-15`, `OPS-15`)
 - [ ] **CNF-307** — **Rich purchase-tail refusals.** Exercise create and extend-runway after
       the common pipeline, with a fresh key each time. For each fault alone assert a singleton
       `details.refusals` whose singleton is exactly a `WIR-9` inner object, matching
@@ -1957,6 +1963,21 @@ rather than acquiring a default.
       `OPS-21` says "A cancelled `suspend_tenant` parent MUST be returned to `queued` with `available_at` advanced at any point in its fan-out, subject to the same Stop-record bound and exits."
       Stop that parent at successive fan-out positions and assert the guarded defer leaves it
       `queued` with `available_at` advanced; its next claim resumes and enqueues no child twice.
+      **Cut-off details:** in every case above that enters `needs_reconciliation`, assert the error
+      carries `details.reason: "cut_off"` and `details.attempted` equal to the operation view's
+      `kind`: `"delete_machine"` for a delete, `"power"` for a power action, and likewise for the
+      rest (`WIR-9a`). Also stop a create during its order request and assert `"create_machine"`.
+      For that create and for power, reverse DNS, delete and release attachment, deliver the stop
+      after dispatch and before the driver observes any status line, and assert `details.accepted` is
+      not `true`.
+      Then have the provider answer the operation's own mutating request with a `2xx` status line and
+      hold the response body open; wait until the driver has observed that status line while the body
+      is still incomplete, then stop the engine. Run it for a
+      create's order request and for a delete. Assert `needs_reconciliation`, `retryable: false`,
+      `details.reason: "cut_off"`, the same `details.attempted`, and `details.accepted: true`.
+      As a control, stream and cut off the `2xx` body of a create's preceding key upload instead:
+      assert `needs_reconciliation` and `details.attempted: "create_machine"`, with
+      `details.accepted` not `true` and no order request sent.
       **Shielding:** `OPS-21` says "The record write MUST NOT be cancelled by the cancellation that stopped `execute`."
       Deliver the original stop's cancellation to the record write's first transaction and
       assert it still lands.
@@ -2059,8 +2080,8 @@ rather than acquiring a default.
       `cut_off`. In each case assert engine exit only after the settle write lands.
       This item is the only check of these after-return cases; no gate or formal model
       decides whether a first stop after `execute` returns is recorded by the settle write or exits.
-      (`OPS-21`, `OPS-11`, `OPS-49`, `OVR-19`, `WIR-9a`, `WIR-9b`, `OPS-15`, `OPS-22`,
-      `STO-3`, `OPS-8`, `OPS-39`, `OPS-6`, `OPS-43`, `OPS-45`, `API-51`, `API-58`, `OPS-27`,
+      (`OPS-21`, `OPS-11`, `OPS-13`, `OPS-49`, `OVR-19`, `WIR-9a`, `WIR-9b`, `WIR-10a`, `OPS-15`,
+      `OPS-22`, `PRV-5`, `STO-3`, `OPS-8`, `OPS-39`, `OPS-6`, `OPS-43`, `OPS-45`, `API-51`, `API-58`, `OPS-27`,
       `PRV-13`, `PRV-13c`, `LDG-32`, `LDG-39`)
       *Added 2026-10-18 (`pv-tst`; panels r58 and r58b, `docs/research/panels-2026-10/r58/` and `docs/research/panels-2026-10/r58/r58b/`; `ADR-0044`): added stop recording, shielding, duration, parent, validation and crash controls.*
       *Amended 2026-10-18 (`pv-tst`; panel r58c, `docs/research/panels-2026-10/r58/r58c/`; `ADR-0044`): kept the cut-off reason off the parent's defer; added the install stopped inside its marker write's loop.*
@@ -3814,7 +3835,19 @@ rather than acquiring a default.
       quarantine: deletion and the gone write complete, and `absorbed_until` receives the stop
       boundary. Mark, `r`, usage entries and usage decrements remain untouched; closing the
       deficiency row does not repair the quarantined meter. Run both quarantine fixtures above.
-      (`LDG-72`, `LDG-38`, `LDG-64`, `STO-37`)
+      **Restart preservation (`pv-ca0g`):** run this for both stored subject types, in separate
+      runs with only the named subject quarantined: a machine
+      (`machines.meter_quarantined = true`), and an unreleased billable attachment
+      (`machine_attachments.meter_quarantined = true`) whose machine is not quarantined. After the
+      required check quarantines the subject and persists its column, perform an ordinary engine
+      restart before any usage debit, commitment decrement or exhaustion decision runs for it.
+      Assert the stored column is still `true`, `OPS-15`'s startup summary lists exactly that
+      subject's kind and identifier in `meter_quarantines`, and no usage debit, commitment decrement
+      or exhaustion decision occurs for it. Assert the machine's deletion, or the attachment's
+      release (`PRV-45`), still completes without posting for that subject or changing its mark and
+      `r`. In the attachment run, also assert the machine's own meter keeps posting after the
+      restart. Neither run stands in for the other.
+      (`LDG-72`, `LDG-38`, `LDG-64`, `STO-37`, `OPS-15`)
 - [ ] **CNF-216** — The billing period boundary is `00:00:00Z` on the first of the month for every
       tenant and every machine, and a metered increment straddling it is apportioned across the
       two periods rather than falling wholly into either — **the increment closes at the boundary,
@@ -5489,7 +5522,13 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       that account `terminated` before the restart and during its first pass, and assert the summary
       is logged and does not list it as waiting. In separate restarts, set up each condition of
       `OPS-15`'s third, fourth and fifth entries and assert it is listed, then end it and assert it
-      is not.
+      is not. For the seventh entry, store a quarantined machine and a quarantined billable
+      attachment and restart: assert `meter_quarantines` lists exactly both, each by subject kind and
+      identifier. Have the fixture reset both stored columns to `false`, restart, and assert
+      `meter_quarantines` is present and is `"none"`. For the eighth, induce a solvency halt and
+      restart: assert `solvency_halt` is `"solvency"`. Lift the halt with a complete passing check
+      (`LDG-40`), restart, and assert `solvency_halt` is still present and is `"none"`; a summary
+      that omits either field fails.
 
       **Supersession.** Compare the store before and after the summary is logged and assert the
       summary wrote nothing. Advance the startup generation before the summary's check, and assert
@@ -5501,5 +5540,5 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       run, drop the acknowledgement of the summary's transaction after the append, let the repeat
       run, and assert exactly one summary. `CNF-387` holds the cleanup assertions this item does not
       repeat. (`OPS-15`, `OPS-6`, `OPS-32`, `OPS-27`, `OPS-43`, `OPS-50`, `PRV-29`, `PRV-36`,
-      `PRV-41`, `PRV-51`, `API-58`, `API-63`, `OVR-20`, `WIR-54`, `STO-37`, `STO-51`, `STO-54`,
-      `STO-58`, `STO-59`, `STO-61`)
+      `PRV-41`, `PRV-51`, `API-58`, `API-63`, `OVR-20`, `WIR-54`, `LDG-20`, `LDG-40`, `LDG-72`,
+      `STO-37`, `STO-51`, `STO-54`, `STO-58`, `STO-59`, `STO-61`)
