@@ -11,8 +11,8 @@ implements the specified system belongs here, and none should be added. *The car
 made on 2026-08-31 for a concrete reason: the gates had always lived in a scratch directory,
 that directory was cleaned by age, and they ceased to exist without anyone noticing. A check
 that guards this set has to outlive the machine that last ran it.* The specs were extracted
-from a Rust reference implementation that was found to be unbuilt, untested,
-and holed in two of its load-bearing safety claims. The *architecture* of that implementation is
+from a Rust reference implementation. Inspection found that it had never been built or tested
+and that two of its load-bearing safety claims had gaps. The *architecture* of that implementation is
 worth keeping; the *code* is not. Everything the code got right is written down here as a
 requirement, and everything it got wrong is written down in `09-known-defects.md` as a requirement
 not to repeat it.
