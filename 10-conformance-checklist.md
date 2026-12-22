@@ -464,7 +464,7 @@ not optional hardening — they are the only structural defence there is.
       than by what it sends, and assert that it sent no statement but the message, or nothing when
       the message was not dispatched. Assert that the engine refuses to start when its pools, lock, observer, startup advance and one
       message connection exceed the ordinary capacity but would fit without the message
-      connection. (`STO-7`, `STO-55`) *Added 2026-12-22 (proposed in `ADR-0045`; not accepted).*
+      connection. (`STO-7`, `STO-55`) *Added 2026-12-22 (`ADR-0045`).*
 - [ ] **CNF-57** — Migrations are version-tracked and re-running them is a no-op. **Then the offline release drill:** stop all previous-release components and prevent their
       restart; establish that their old sessions cannot continue writing. Apply the required
       migrations through `migrate`, and assert no new-release component starts before they complete

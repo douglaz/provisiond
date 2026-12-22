@@ -323,7 +323,7 @@ inspection or a configuration example alone is not a successful bootstrap drill.
 
 *Amended 2026-10-23 (`pv-s4m`; panel r63, `docs/research/panels-2026-10/r63/`; owner decisions Q1 “I think we should just suppose synchronous replication”; S1 “Three servers (Recommended)”; S2′ “A: stop on time (Recommended)”; S3 “B: check each new connection (Recommended)”; owner question F (a quick shutdown while both standbys are down) “Check again (Recommended)”; the lost-reply sentences of `STO-7` and `OPS-49` “Amend both (Recommended)”; `ADR-0045`): adopted synchronous commits, retained sent COMMIT connections, excluded standby waits from deadlines, added connection and deposit-read checks, and made a commit returned with the replication warning the second lost reply.*
 
-*Amended 2026-12-22 (proposed in `ADR-0045`; not accepted): the connection and deposit-read checks may write one non-transactional WAL message that is never evidence, so a record the sampled flush position cuts can complete, on a separate connection that is the one exception to checking each new connection and may issue nothing but that message.*
+*Amended 2026-12-22 (`ADR-0045`): the connection and deposit-read checks may write one non-transactional WAL message that is never evidence, so a record the sampled flush position cuts can complete, on a separate connection that is the one exception to checking each new connection and may issue nothing but that message. Until then the deposit-read check was "the read-only flush-position check"; that statement is historical from 2026-12-22.*
 
 **STO-55** **ADDED 2026-09-12 (`F51`) — each pool is sized by construction, and a component holds
 at most one transaction at a time.** The engine's pool holds one connection per worker plus one
@@ -421,7 +421,7 @@ decision without one. What was found beside it — the engine's worker count and
 on no register — is a defect of `OVR-19`'s own rule, and both rows are added.*
 *Amended 2026-10-23 (`pv-s4m`; panel r63, `docs/research/panels-2026-10/r63/`; owner decisions Q1 “I think we should just suppose synchronous replication”; S3 “B: check each new connection (Recommended)”; `ADR-0045`): removed the synchronous-commit cap, recorded residual backends, and excluded transaction-mode pooling.*
 *Amended 2026-10-28 (`pv-oehp`; owner decision 2, `docs/research/panels-2026-10/r74/owner-decisions.md`, “B4* as reviewed (Recommended)”; `ADR-0045`): added durable admission and its deployment obligations.*
-*Amended 2026-12-22 (proposed in `ADR-0045`; not accepted): the deployment's connection budget and the engine's startup fit check count one connection per store for `STO-7`'s check message, and a message connection's backend that outlives its client is a residual backend.*
+*Amended 2026-12-22 (`ADR-0045`): the deployment's connection budget and the engine's startup fit check count one connection per store for `STO-7`'s check message, and a message connection's backend that outlives its client is a residual backend.*
 
 ## Schema
 

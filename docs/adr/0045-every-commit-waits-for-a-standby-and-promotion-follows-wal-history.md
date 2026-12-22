@@ -4,8 +4,8 @@
 budgets and accepted saturation outages replace the former topology and external grants; every
 promotion enters recovery. Connection/read checks and sent-COMMIT uncertainty remain.
 `STO-7` keeps "checks each new connection before using it" and "repeat the read-only
-flush-position check" (the second quotation is historical once the proposed amendment below is
-accepted); `STO-55` keeps "Pool checkout failure, connection failure and failed
+flush-position check" (the second quotation is historical from 2026-12-22, when the amendment
+below was accepted); `STO-55` keeps "Pool checkout failure, connection failure and failed
 connection checks MUST NOT be interpreted as proof that a previously sent COMMIT rolled back or
 that a previously dispatched provider mutation did not execute.". `STO-7` keeps "The deployment
 MUST NOT let the primary acknowledge a provisiond state-changing transaction, a migration or a
@@ -14,14 +14,15 @@ state a phase-appropriate ordinary connection budget" and "Connection exhaustion
 application progress and fresh observer access."; `STO-54` keeps "Every promotion or replacement
 of authoritative history MUST enter the recovery-incident procedure".
 
-**Proposed amendment (2026-12-22; not accepted)**: the connection and deposit-read checks may
-write one non-transactional WAL message that is never evidence, so a record the sampled flush
-position cuts can complete; see "Why the connection check is a read". The message's connection is
-the one exception to checking each new connection, issues nothing but the message, and is counted
-in `STO-55`'s budget and the engine's fit check. If it is accepted, the statements here and below
-that the check is a read without exception are historical from that date.
+**Amended 2026-12-22**: the connection and deposit-read checks may write one non-transactional
+WAL message that is never evidence, so a record the sampled flush position cuts can complete; see
+"Why the connection check is a read". The message's connection is the one exception to checking
+each new connection, issues nothing but the message, and is counted in `STO-55`'s budget and the
+engine's fit check. The statements here and below that the check is a read without exception are
+historical from 2026-12-22.
 
-**Status:** accepted (2026-10-23; `pv-s4m`). The requirement edits precede this record.
+**Status:** accepted (2026-10-23; `pv-s4m`). Amended 2026-12-22 with the check message, under
+"Why the connection check is a read". The requirement edits precede this record.
 Decision record: [panel r63](../research/panels-2026-10/r63/), especially
 [the chosen form](../research/panels-2026-10/r63/r63h/forms-chosen.md).
 Line references in the voted rationale are at `dc5d40d`.
@@ -103,11 +104,11 @@ The target is the flush position, not the insert position (H-f;
 The insert position can sit past a page header that no standby's flush reaches on an idle primary.
 A flush target is safe because no connection is below `local`. The check is a read, not a write:
 a write check leaves one `SyncRep` waiter per attempt during a stall (H-f: 3 of 3). (Historical
-once the proposed amendment below is accepted: the check stays free of commits and `SyncRep`
-waiters, but may then write one non-transactional message.)
+from 2026-12-22, by the amendment below: the check stays free of commits and `SyncRep` waiters, but
+may write one non-transactional message.)
 Rejected for v1: re-admitting a transaction-mode pooler with a per-transaction check.
 
-**Proposed 2026-12-22, not accepted.** A flush target can itself be unreachable. PostgreSQL's WAL
+**Amended 2026-12-22.** A flush target can itself be unreachable. PostgreSQL's WAL
 writer flushes whole pages, so on an idle primary the flush position can stop on a page boundary
 inside a record whose tail is inserted but not flushed. The implementation's corrections case
 observed it on PostgreSQL 18.7: target `0/3056000`, insert position `0/3056040`, sent
@@ -160,9 +161,14 @@ overlap. Such a backend is a residual backend under
 `STO-55`, as for any other store connection closed at a deadline, and the budget's one message
 connection per store is not an upper bound on a store's message backends.
 
-The alternatives the owner weighs with it: keep the check a read and have each component write a
-background WAL heartbeat often enough that a cut record is completed within the checkout bound;
-or change nothing in the product and accept the refusal on an idle primary.
+Rejected with it:
+
+- **A background WAL heartbeat per component**, keeping the check a read and writing often enough
+  that a cut record completes within the checkout bound. It writes WAL continuously: at a 50 ms
+  interval, about 110 MB of WAL, 14 GB of page writes and 1.7 million fsyncs per day per
+  component. It is not deterministic either: a cut record can still outlast the checkout bound
+  between beats.
+- **No product fix**, accepting the refusal: every new connection is refused on an idle primary.
 
 ## Deposit reads and residual availability
 
