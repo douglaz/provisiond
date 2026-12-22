@@ -4,7 +4,8 @@
 budgets and accepted saturation outages replace the former topology and external grants; every
 promotion enters recovery. Connection/read checks and sent-COMMIT uncertainty remain.
 `STO-7` keeps "checks each new connection before using it" and "repeat the read-only
-flush-position check"; `STO-55` keeps "Pool checkout failure, connection failure and failed
+flush-position check" (the second quotation is historical once the proposed amendment below is
+accepted); `STO-55` keeps "Pool checkout failure, connection failure and failed
 connection checks MUST NOT be interpreted as proof that a previously sent COMMIT rolled back or
 that a previously dispatched provider mutation did not execute.". `STO-7` keeps "The deployment
 MUST NOT let the primary acknowledge a provisiond state-changing transaction, a migration or a
@@ -15,8 +16,10 @@ of authoritative history MUST enter the recovery-incident procedure".
 
 **Proposed amendment (2026-12-22; not accepted)**: the connection and deposit-read checks may
 write one non-transactional WAL message that is never evidence, so a record the sampled flush
-position cuts can complete; see "Why the connection check is a read". `STO-55`'s budget counts the
-connection that message may use.
+position cuts can complete; see "Why the connection check is a read". The message's connection is
+the one exception to checking each new connection, issues nothing but the message, and is counted
+in `STO-55`'s budget and the engine's fit check. If it is accepted, the statements here and below
+that the check is a read without exception are historical from that date.
 
 **Status:** accepted (2026-10-23; `pv-s4m`). The requirement edits precede this record.
 Decision record: [panel r63](../research/panels-2026-10/r63/), especially
@@ -99,7 +102,9 @@ The target is the flush position, not the insert position (H-f;
 [source code, xlog.c:9488](https://github.com/postgres/postgres/blob/b049b4e7b4a159d373ef394bda67f7cf25758998/src/backend/access/transam/xlog.c#L9488)).
 The insert position can sit past a page header that no standby's flush reaches on an idle primary.
 A flush target is safe because no connection is below `local`. The check is a read, not a write:
-a write check leaves one `SyncRep` waiter per attempt during a stall (H-f: 3 of 3).
+a write check leaves one `SyncRep` waiter per attempt during a stall (H-f: 3 of 3). (Historical
+once the proposed amendment below is accepted: the check stays free of commits and `SyncRep`
+waiters, but may then write one non-transactional message.)
 Rejected for v1: re-admitting a transaction-mode pooler with a per-transaction check.
 
 **Proposed 2026-12-22, not accepted.** A flush target can itself be unreachable. PostgreSQL's WAL
@@ -120,8 +125,20 @@ no table. It is not evidence either. The target stays the flush position sampled
 only a later observation of the designated walsender at or beyond that target passes, so a paused
 or absent standby still fails the check at its bound. Written on the checked session, the message
 would stop the session observing while the primary flushes it, and an acknowledgement arriving
-meanwhile would wait for the flush; so it may be written on a separate connection that carries no
-component work, one per store at a time, which `STO-55`'s budget counts.
+meanwhile would wait for the flush; so it may be written on a separate connection.
+
+That connection is unchecked and unadmitted, which the new-connection rule otherwise forbids, so the
+amendment makes it the rule's one, narrow exception: it issues no statement but the message, takes
+its session settings as connection parameters, and never carries component work, enters a pool or
+reaches a caller. A store holds at most one, from before it connects until its client is closed,
+and `STO-55`'s budget and the engine's startup fit check count it. The check does not wait for it:
+the check can pass on an acknowledgement while the message connection is still authenticating or
+writing. Ending the check therefore stops the connection before it sends the message, but does not
+cut off what it has already sent. It is closed after the server's reply, when its backend is idle
+and ends on the client's termination, so the next message connection does not overlap it. Only a
+connection attempt or a message that the client-side deadline cuts off can leave a backend running
+after its client, and that backend is a residual backend under `STO-55`, as for any other store
+connection closed at that deadline.
 
 The alternatives the owner weighs with it: keep the check a read and have each component write a
 background WAL heartbeat often enough that a cut record is completed within the checkout bound;
