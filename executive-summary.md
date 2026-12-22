@@ -353,12 +353,13 @@ Four areas deserve real thought:
 ## 7. What is established, and what is not
 
 **When this specification was first published on 2026-08-09, nothing in it had been validated
-against a running implementation.** The code it came from never ran. The separate
-[Rust prototype](https://github.com/douglaz/provisiond-rust) has since exercised selected
-requirements against provider and payment simulators and real PostgreSQL, and its
+against a running implementation**: no real provider transaction, no paying customer, and the code
+it came from never ran. The separate [Rust prototype](https://github.com/douglaz/provisiond-rust)
+has since exercised selected requirements against provider and payment simulators and real
+PostgreSQL, and its
 [conformance map](https://github.com/douglaz/provisiond-rust/blob/master/docs/conformance-map.md)
-records which. That covers a subset of the target system, with still no real provider transaction
-and no paying customer.
+records which. That covers a subset of the target system. Real provider measurements recorded
+since are in `08-provider-notes.md` and `11-open-findings.md`. There is still no paying customer.
 
 What it *has* had is sustained adversarial review: four audits and sixteen multi-reviewer rounds,
 which found and repaired the non-decaying hold, a missing money-in path, a setup-fee double count,
