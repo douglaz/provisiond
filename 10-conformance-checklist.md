@@ -445,12 +445,16 @@ not optional hardening — they are the only structural defence there is.
       the end of the previous record, and check out a new connection. Assert the check sampled the
       boundary as its target and first saw the standby short of it, wrote one WAL message that took
       no transaction ID and wrote no COMMIT, and passed only on a later designated walsender
-      observation at or beyond the boundary. With the designated standby's receiver paused, assert
-      the check still fails closed at its bound after the message. Hold the message longer than
-      the checkout bound and resume the receiver: assert the connection passes on the
-      acknowledgement without waiting for the message. Repeat the cut record before a deposit
-      destination read's check. (`STO-7`, `STO-55`) *Added 2026-12-22 (proposed in `ADR-0045`;
-      not accepted).*
+      observation at or beyond the boundary. Repeat the cut record after a deposit destination
+      read, before that read's check. With the designated standby's receiver paused, assert the
+      check fails closed at its bound after the message was written. In a separate setup with
+      ordinary lag only, pause the receiver, flush the target fully, hold the message connection's
+      statement past the checkout bound and resume the receiver: assert, from an observation made
+      inside the held statement, that the connection passed on the acknowledgement while the
+      message was still held. In the other arms, assert the message connection sent no statement
+      but the message. Assert that the engine refuses to start when its pools, lock, observer, startup advance and one
+      message connection exceed the ordinary capacity but would fit without the message
+      connection. (`STO-7`, `STO-55`) *Added 2026-12-22 (proposed in `ADR-0045`; not accepted).*
 - [ ] **CNF-57** — Migrations are version-tracked and re-running them is a no-op. **Then the offline release drill:** stop all previous-release components and prevent their
       restart; establish that their old sessions cannot continue writing. Apply the required
       migrations through `migrate`, and assert no new-release component starts before they complete
