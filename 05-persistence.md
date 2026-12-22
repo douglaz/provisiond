@@ -242,13 +242,17 @@ The operator MUST keep this synchronous replication configuration in force while
   it, in one step that the check's end cannot interleave with; the client then encodes the claimed message and hands
   it, whole, to its connection's queue for writing, without waiting for the network. Dispatch promises nothing about
   the wire: a dispatched message can reach the server after the check has ended, or never if the connection fails
-  first. The check's end and the dispatch of the message MUST exclude each other, and the check's end MUST NOT wait
-  for the message connection, so a message not dispatched when the check ends is never dispatched and never reaches
-  the server, and one already dispatched is not cut off. The connection MUST be closed after the
+  first. The check's end and the dispatch of the message MUST exclude each other, and the check, its end included,
+  MUST NOT wait for the message connection or for anything it holds, such as a lock on an output the check also writes
+  to, so a message not dispatched when the check ends is never dispatched and never reaches the server, and one
+  already dispatched is not cut off. The connection MUST be closed after the
   server's reply to what it has sent, or when the client-side deadline on a store call expires, whichever is first.
   That deadline is the message connection's own: it starts the moment the connection takes the store's message slot,
   before it does anything else, and does not end with the check, so the connection can outlive the check and the checkout or read that
-  started it by up to that deadline. A message that is still waiting for the slot when its check ends is never sent.
+  started it by up to that deadline. The deadline stops a message not yet dispatched as the check's end does, whichever
+  comes first: the message connection MUST NOT dispatch the message at or after its deadline, even when it resumes
+  after the deadline with its connection ready. A message that is still waiting for the slot when
+  its check ends is never sent.
   Until its client is closed the connection is the store's one message connection that `STO-55`'s budget counts.
   Closing it need not send PostgreSQL the termination message and need not wait for the backend to exit, so its
   backend can outlive its client after any close, longest when that deadline cut off its connection attempt or its

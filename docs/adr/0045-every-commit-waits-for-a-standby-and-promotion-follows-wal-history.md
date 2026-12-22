@@ -136,8 +136,9 @@ its session settings as connection parameters, and never carries component work,
 reaches a caller. A store holds at most one, from before it connects until its client is closed,
 and `STO-55`'s budget and the engine's startup fit check count it. The check does not wait for it:
 the check can pass on an acknowledgement while the message connection is still authenticating or
-writing. The check's end and the dispatch of the message therefore exclude each other, and the
-check's end never waits for the message connection. Dispatch is the connection's claim on the
+writing. The check's end and the dispatch of the message therefore exclude each other, and neither
+the check nor its end waits for the message connection or for anything it holds, such as a lock on
+an output the check also writes to. Dispatch is the connection's claim on the
 message, one step that the check's end cannot interleave with; the client then hands the whole
 encoded message to its connection's queue for writing, without waiting for the network. Dispatch
 promises nothing about the wire, so a dispatched message can reach the server
@@ -146,8 +147,11 @@ the check ends is never dispatched and never reaches the server, and the check's
 off one already dispatched. The connection is closed after the server's reply, or at the
 client-side deadline on a store call. That deadline is the connection's own, started the moment it takes
 the store's message slot, before anything else, so the connection can outlive the check, and the checkout or read that
-started it, by up to the store-call deadline; a message still waiting for the slot when its check
-ends is never sent. Until it is closed it is the one message connection the store's budget counts.
+started it, by up to the store-call deadline. That deadline stops a message not yet dispatched as
+the check's end does: the connection never dispatches the message at or after it, even when it
+resumes past the deadline with its connection ready, because a timeout checked only between steps
+would otherwise let one late step claim, queue and write it. A message still waiting for the slot
+when its check ends is never sent. Until it is closed it is the one message connection the store's budget counts.
 Closing need not send the termination message, and a close at the deadline
 or after a failure may simply drop the socket; it does not wait for the backend to exit. So a
 backend can outlive its client after any close, longest when the deadline cut off a connection
