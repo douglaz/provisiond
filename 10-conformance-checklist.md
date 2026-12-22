@@ -453,10 +453,11 @@ not optional hardening — they are the only structural defence there is.
       the message connection's exact message: assert that the connection passed on a later
       designated walsender observation at or beyond the target, and that the message reached the
       server only after the connection was admitted. Hold the message connection after it
-      connects and before it decides to dispatch the message, let the check pass meanwhile, and
-      assert that the message is never sent. Hold it after it decides to dispatch and before it
-      dispatches, let the check pass meanwhile, and assert that the check's end waited for the
-      dispatch. In every arm, identify each message connection by its connection identity rather
+      connects and before it claims the message, let the check pass meanwhile, and assert that
+      the message is never sent. Hold it after it claims the message and before it hands it to
+      its connection's queue, and let the check pass or reach its bound meanwhile: assert that the
+      checkout returned within its bound, admitted before the message was queued when it passed,
+      and that the claimed message was sent. In every arm, identify each message connection by its connection identity rather
       than by what it sends, and assert that it sent no statement but the message, or nothing when
       the message was not dispatched. Assert that the engine refuses to start when its pools, lock, observer, startup advance and one
       message connection exceed the ordinary capacity but would fit without the message
