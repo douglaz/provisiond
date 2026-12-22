@@ -449,9 +449,10 @@ not optional hardening — they are the only structural defence there is.
       destination read's own check samples the cut target. With the designated standby's receiver paused, assert the
       check fails closed at its bound after the message was written. In a separate setup with
       ordinary lag only, pause the receiver, flush the target fully, hold the message in transport
-      before it reaches the server, past the checkout bound, and resume the receiver: assert that
-      the connection passed on a later designated walsender observation at or beyond the target
-      while the message had still not reached the server. Hold the message connection after it
+      before it reaches the server, past the checkout bound, and resume the receiver, holding only
+      the message connection's exact message: assert that the connection passed on a later
+      designated walsender observation at or beyond the target, and that the message reached the
+      server only after the connection was admitted. Hold the message connection after it
       connects and before it decides to dispatch the message, let the check pass meanwhile, and
       assert that the message is never sent. Hold it after it decides to dispatch and before it
       dispatches, let the check pass meanwhile, and assert that the check's end waited for the
