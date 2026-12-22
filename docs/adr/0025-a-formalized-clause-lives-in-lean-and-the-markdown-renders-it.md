@@ -10,8 +10,9 @@ implements none of it.
 
 ## The problem as found
 
-`README.md`'s gates read the documents; one, `tools/check_arithmetic.py`, executes two formulas. On
-2026-09-12 three defects landed that passed every gate and two readers because each citation
+The [specification gates](../checks.md#gates) read the documents. At the time,
+`tools/check_arithmetic.py` also executed two formulas. On 2026-09-12 three defects landed
+that passed every gate and two readers because each citation
 resolved while the consequences contradicted: `LDG-38` described its period reset as "in the
 customer's favour" when `r ≥ 0` makes the reset charge more on every input; `STO-12` required one
 migration per transaction while `STO-13` required `CONCURRENTLY` index builds, which PostgreSQL
@@ -59,8 +60,7 @@ stuck on rational equalities and reached for `native_decide`; the other closed t
 - **A theorem is never conformance.** `tools/check_coverage.py` counts conformance items and
   nothing from the formal layer; a `CNF` identifier does not appear in `tools/formal/`. A proof is
   about the model under its stated hypotheses; a conformance item is about a running implementation.
-  Nothing here changes the README's "Nothing here has been validated against a running
-  implementation."
+  The [original validation caveat](../specification-background.md#how-much-to-trust-this) still applied.
 - **What is not Lean's to carry enters as a hypothesis, never an axiom.** Provider behaviour
   (`PRV-36`'s window), PostgreSQL's semantics, and `OPS-47`'s "a deployment obligation and not a
   property this specification enforces" are named parameters on the theorems that depend on them, so
@@ -132,7 +132,8 @@ because two hand-kept copies drift — `SEC-46` is the record — and only gener
 second copy free.
 
 **A separate repository.** Rejected: the gates lived in a scratch directory once and "ceased to
-exist without anyone noticing" (`README.md`); a check that guards this set lives with it.
+exist without anyone noticing" ([specification background](../specification-background.md#specification-background));
+a check that guards this set lives with it.
 
 **A hand-kept `requirements.json` mapping ids to declarations**, `lean-01.md`'s proposal. Rejected as
 a third copy, and because a `conformance:` key naming `CNF` ids is one regex away from being counted
@@ -164,10 +165,11 @@ witness and the theorem share one set of definitions and cannot drift from each 
 - `CONTEXT.md` gains **specification gate**, **witness**, **model**, **assumption** and
   **property**; *oracle* stays on **Rate**'s avoid list, and **reference model** was added on
   2026-09-14 with the claim model, the first lifecycle model.
-- `README.md`'s gates table gains the Lean row and its ADR table this row; `AGENTS.md` names the
-  shell the gates need.
+- The README gained the Lean row in its [gates table](../checks.md#gates) and this decision in
+  its [ADR table](../architecture-decisions.md#the-decisions-this-specification-is-built-on).
+  `AGENTS.md` names the shell the gates need.
 - `tools/check_arithmetic.py` is deleted with its `check-all.sh` row, its `ci.yml` control and its
-  README row.
+  row in the [gates table](../checks.md#gates).
 - `11-open-findings.md`: `F52`'s open sub-decision — whether tenants are told a restore interval is
   running — closes as *no notice*, a dated clause on `STO-54`'s unrepaired list, which carries the
   reasons.

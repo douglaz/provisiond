@@ -53,7 +53,8 @@ remove the condition that made a token necessary: more than one writer process.*
   (`OPS-14`, `OPS-17`), the machine lock and its takeover (`OPS-9`, `STO-2`), the `machine_locks`
   table, `operations.lease_expires_at`, and the `claimant = me` term of `STO-3`'s guard, which the
   epoch term replaces. Withdrawn text that recorded a fact which changed is deleted outright under
-  `README.md`'s convention; the trap the leases were laid against is recorded here instead.
+  [wording retention rule](../requirement-conventions.md#identifiers-are-append-only-text-is-not).
+  The trap the leases were laid against is recorded here.
 
 ## Why this beats the fencing token
 
@@ -108,7 +109,8 @@ the per-write token straight back.
 - The deployment's operational surface gains one item: the engine's liveness alarm and the
   supervisor's restart guarantee are deployment parameters and belong in whichever register the
   2026-09-07 session settles on.
-- `README.md`'s "Language and runtime" paragraph, which says a store "that forbids a second replica"
-  is disallowed, now reads against `api`; the engine was never the thing that paragraph protected.
+- The [language and runtime section](../specification-background.md#language-and-runtime)
+  now specifies that the database must allow a second `api` replica. The paragraph always
+  protected the API process.
 
 For the later startup-generation fence, see `ADR-0047`, `OPS-50` and `STO-59`.
