@@ -49,8 +49,10 @@ with nowhere to carry the value.
   narrowing and it is stated rather than implied: a supervisor guarantees it never *starts* two, and
   it cannot guarantee the first is *dead*, so a node cut off from its control plane while it still
   reaches the provider is a case nothing here defends against.
-- **The epoch is deleted outright**, under `README.md`'s rule for withdrawn wording that recorded a
-  fact which changed: the `engine_epoch` row, `operations.epoch`, `STO-3`'s `epoch = mine` term,
+- **The epoch is deleted outright** under the
+  [wording retention rule](../requirement-conventions.md#identifiers-are-append-only-text-is-not)
+  for withdrawn wording that recorded a fact which changed. This removes the `engine_epoch` row,
+  `operations.epoch`, `STO-3`'s `epoch = mine` term,
   `OPS-47`'s guard-and-exit sentence, and the argument for them. The `machines` guard that had no
   column is not written; the requirement demanding it is.
 - **What was doing the work survives unchanged.** `OPS-15`'s startup pass, `STO-3`'s

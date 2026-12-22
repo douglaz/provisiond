@@ -16,7 +16,7 @@ the transaction that commits funds is the same transaction that authorizes a pur
 > ordinary happy path, one hour into the first machine's life**. Six further defects were
 > downstream of the same mistake. The primitive is now a **commitment that decays as it is
 > consumed**, and the consumption half of the ledger — the meter — is specified rather than
-> assumed. Withdrawn requirements are marked in place, per the README's append-only rule.
+> assumed. Withdrawn requirements are marked in place, per the [wording retention rule](docs/requirement-conventions.md#identifiers-are-append-only-text-is-not).
 
 ## Units and arithmetic
 

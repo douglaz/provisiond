@@ -232,7 +232,7 @@ not optional hardening — they are the only structural defence there is.
       rows that only need covering for exhaustiveness. They belonged in different launch tiers
       under the classification then in force (withdrawn 2026-09-12), and the undivided item was
       consequently listed in two of them; the split stands on the two stakes. Identifier retained rather than
-      reused, per the append-only convention in the README.
+      reused, per the [append-only convention](docs/requirement-conventions.md#identifiers-are-append-only-text-is-not).
 - [ ] **CNF-31a** — The rows of `OPS-11` where a misclassification causes a repeated provider
       mutation. **Amended 2026-10-08 (`ADR-0035`):** a create rejected by a provider 4xx
       before acceptance is `failed`; after acceptance a provider 4xx failure is

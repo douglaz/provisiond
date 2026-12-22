@@ -688,9 +688,9 @@ record, and what follows is the record of the forms its setter took.* *Amended 2
 derivation instant**, and an instant says when provisiond computed rather than which price it used —
 two derivations an interval apart can consume the same observation (`CONTEXT.md`, **Derivation**).
 Added 2026-09-05; it had no mechanism before, and every form it took before the reference is kept
-here because each is re-layable (`README.md`): setting it on **any past date** delayed natural
-expiry; a **past-only** form missed a jump landing just short of the next derivation; a
-**horizon-only** form let one poisoned reading move a date from thirty minutes out to one minute
+here because each is re-layable under the [wording retention rule](docs/requirement-conventions.md#identifiers-are-append-only-text-is-not):
+setting it on **any past date** delayed natural expiry; a **past-only** form missed a jump landing
+just short of the next derivation; a **horizon-only** form let one poisoned reading move a date from thirty minutes out to one minute
 past with the column still null; and the disjunction of those two, with the horizon qualifying the
 set while the clear stayed unqualified, left the horizon half unreachable from 2026-09-05 to
 2026-09-21. Arming on every backward move of a date that stood in the future is what covered all of

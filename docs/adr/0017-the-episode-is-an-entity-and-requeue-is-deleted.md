@@ -60,8 +60,9 @@ in for an entity the model lacked.
   numbers. Every requirement the 2026-09-07 review found still describing an ordering, adopt,
   install, power or reverse-DNS requeue — `API-7`'s two steps, `PRV-13`'s third growth path,
   `LDG-62`, `LDG-39`'s parked-fee clause, `OPS-45`'s marker reset, `PRV-40`'s budget line,
-  `OPS-27`'s "one per attempt" — is deleted rather than patched, under `README.md`'s rule that
-  withdrawn wording recording a fact that changed is deleted outright. `ADR-0014`'s consequence
+  `OPS-27`'s "one per attempt" — is deleted outright. The
+  [wording retention rule](../requirement-conventions.md#identifiers-are-append-only-text-is-not)
+  calls for deletion when withdrawn wording recorded a fact that changed. `ADR-0014`'s consequence
   bullet listing five admissible kinds is annotated, not rewritten.
 - **`STO-14` is unchanged.** Settled operations age out; the episode is what outlives them, and it
   is the only thing that needed to.

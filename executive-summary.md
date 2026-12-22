@@ -352,8 +352,14 @@ Four areas deserve real thought:
 
 ## 7. What is established, and what is not
 
-**Nothing here has been validated against a running implementation.** No real provider transaction,
-no paying customer. The code it came from never ran.
+**When this specification was first published on 2026-08-09, nothing in it had been validated
+against a running implementation**: no real provider transaction, no paying customer, and the code
+it came from never ran. The separate [Rust prototype](https://github.com/douglaz/provisiond-rust)
+has since exercised selected requirements against provider and payment simulators and real
+PostgreSQL, and its
+[conformance map](https://github.com/douglaz/provisiond-rust/blob/master/docs/conformance-map.md)
+records which. That covers a subset of the target system. Real provider measurements recorded
+since are in `08-provider-notes.md` and `11-open-findings.md`. There is still no paying customer.
 
 What it *has* had is sustained adversarial review: four audits and sixteen multi-reviewer rounds,
 which found and repaired the non-decaying hold, a missing money-in path, a setup-fee double count,
@@ -362,7 +368,8 @@ suspended tenant that could still be handed a funded machine. Reversals are reco
 identifiers are append-only, and withdrawn requirements keep their rejected reasoning — which is why
 the documents read as arguments rather than statements, and is where much of the value is.
 
-The README's own calibration is the right one, and it cuts against the set: recorded corrections
+The [specification background](docs/specification-background.md#how-much-to-trust-this) gives the
+right calibration, and it cuts against the set: recorded corrections
 mark where a review happened to collide with the text, and are not evidence that errors get caught.
 The honest inference is a base rate applying to the unmarked text too. A skeptical audit named the
 mechanism precisely — duplicated normative text drifting apart is not merely bloat, it is what
@@ -398,7 +405,8 @@ Read **`CONTEXT.md` first**. The vocabulary is enforced, and misreading *commitm
 *deposit*, *deficiency* or *correlator* will cost you a document's worth of confusion.
 
 The shortest route to understanding the design is **`00` → `01` → `03` → `12`**: the overview, the
-domain model, the operation lifecycle, and the ledger. `03` is the heart — the README calls its
+domain model, the operation lifecycle, and the ledger. `03` is the heart — the
+[reading guide](docs/specification-background.md#how-to-read-this) calls its
 treatment of uncertainty "the part that distinguishes this from a thin API proxy, and the part most
 implementations get wrong." Read `ADR-0002` through `ADR-0004` *before* `12`, and `ADR-0011` with
 it, or the money model will look like accounting.

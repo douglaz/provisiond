@@ -1122,8 +1122,9 @@ other requirement in this document stops it.
 *The second bullet offered a choice of three — "a ceiling per interval, a prepaid balance, or an
 operator approval step" — until 2026-09-02. `ADR-0002` made that choice and rejected the other two
 by name, so the paragraph was reading as open while the whole of `12-billing-and-ledger.md` was
-written on the answer. Deleted rather than annotated, per the README's retention rule: no trap sits
-behind a settled option list. `SEC-39`'s per-principal ceilings still exist and are still required —
+written on the answer. Deleted rather than annotated, per the
+[retention rule](docs/requirement-conventions.md#identifiers-are-append-only-text-is-not): no trap
+sits behind a settled option list. `SEC-39`'s per-principal ceilings still exist and are still required —
 they bound what a looping agent can **destroy**, which is a different question from what it may
 **buy**, and conflating the two is what let this sentence survive.*
 
