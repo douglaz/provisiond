@@ -5982,6 +5982,21 @@ private def solvDo (cmd : Solvency.Command) : Solvency.Event := .exec cmd true
 /-- A standby holding exactly the first `n` commits of a history no failover has cut. -/
 private def solvStandby (n : Nat) : WalHistory.Replica := ⟨(List.range n).map (⟨·⟩), n⟩
 
+/-- The first tenant enrols, pays in 100 and opens a create commitment of `amount` for the first
+machine on `acc`, as order 1. Three commits. -/
+private def solvOpened (acc : Solvency.AccountId) (amount : Int) : List Solvency.Event :=
+  [ solvDo (.enrolTenant solvT1), solvDo (.deposit solvT1 100),
+    solvDo (.openCommitment solvT1 solvM1 ⟨1⟩ acc .create amount) ]
+
+/-- That order settles on the first account at `rate` a second. Four commits. -/
+private def solvOrdered (amount : Int) (rate : Rat) : List Solvency.Event :=
+  solvOpened solvA1 amount ++
+    [solvDo (.provisionMachine solvT1 solvM1 solvR1 solvC1 rate 0 0 0 0)]
+
+/-- The first incident: a failover with no outage at instant `at_` onto the first `n` commits. -/
+private def solvIncident (n at_ : Nat) (acked : Bool) : Solvency.Event :=
+  .crashAndFailover ⟨1, none, at_, true⟩ 0 (solvStandby n) acked
+
 /-- A trace runs to a reachable state with the decidable property. -/
 private theorem solvRun {g : Solvency.Guards}
     {creds : List (Solvency.AccountId × Solvency.CredentialId)} {evs : List Solvency.Event}
@@ -6024,6 +6039,38 @@ private theorem solvFlip_sound {g : Solvency.Guards}
       rw [Solvency.Step, h.1] at hx
       cases hx
 
+/-- `g` refuses `ev` after `pre`, and `current` admits it there with the decidable property. -/
+private def solvBlocked (g : Solvency.Guards) (s0 : Solvency.SystemState)
+    (pre : List Solvency.Event) (ev : Solvency.Event)
+    (p : Solvency.SystemState → Solvency.SystemState → Bool) : Bool :=
+  match Solvency.run? Solvency.current s0 pre with
+  | none => false
+  | some s =>
+    (Solvency.step? g s ev).isNone &&
+      match Solvency.step? Solvency.current s ev with
+      | none => false
+      | some s' => p s s'
+
+private theorem solvBlocked_sound {g : Solvency.Guards}
+    {creds : List (Solvency.AccountId × Solvency.CredentialId)} {pre : List Solvency.Event}
+    {ev : Solvency.Event} (P : Solvency.SystemState → Solvency.SystemState → Prop)
+    [∀ s s', Decidable (P s s')]
+    (h : solvBlocked g (solvStart creds) pre ev (fun s s' => decide (P s s')) = true) :
+    ∃ s, Solvency.Reach Solvency.current s ∧ (∀ s', ¬Solvency.Step g s ev s') ∧
+      ∃ s', Solvency.Step Solvency.current s ev s' ∧ P s s' := by
+  unfold solvBlocked at h
+  cases hr : Solvency.run? Solvency.current (solvStart creds) pre with
+  | none => simp [hr] at h
+  | some s =>
+    simp only [hr, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
+    cases hs : Solvency.step? Solvency.current s ev with
+    | none => simp [hs] at h
+    | some s' =>
+      simp only [hs, decide_eq_true_eq] at h
+      refine ⟨s, Solvency.reach_of_run? (.init creds 10 5) hr, fun x hx => ?_, s', hs, h.2⟩
+      rw [Solvency.Step, h.1] at hx
+      cases hx
+
 /-- `current` admits `pre` and then refuses `ev`. -/
 private def solvRefused (s0 : Solvency.SystemState) (pre : List Solvency.Event)
     (ev : Solvency.Event) : Prop :=
@@ -6037,8 +6084,8 @@ private instance (s0 : Solvency.SystemState) (pre : List Solvency.Event) (ev : S
 /-- The resource bills and nothing in the store or an alarm says so: `no_silent_zombie_billing`
 refuted. -/
 private def solvUnseen (s : Solvency.SystemState) (key : Solvency.ResourceKey) : Prop :=
-  (s.env.res key).status = .billing ∧ ¬Solvency.TrackedWithActiveRunway s.db key ∧
-    ¬Solvency.HasOpenEpisodeOrReconciliation s.db key ∧ ¬Solvency.SweepDue s.db key ∧
+  (s.env.res key).status = .billing ∧ ¬Solvency.TrackedWithActiveRunway s key ∧
+    ¬Solvency.HasOpenEpisodeOrReconciliation s.db key ∧ ¬Solvency.SweepDue s key ∧
     ¬Solvency.IncidentAlarmActive s.db
 
 private theorem solvUnseen_of {s : Solvency.SystemState} {key : Solvency.ResourceKey}
@@ -6049,7 +6096,7 @@ private theorem solvUnseen_of {s : Solvency.SystemState} {key : Solvency.Resourc
     simp [Solvency.Db.machines, hm, Solvency.assocGet]
   refine ⟨hb, ?_, ?_, ?_, ?_⟩
   · rintro ⟨m, mr, h, _⟩; rw [hrow] at h; cases h
-  · rintro (⟨m, mr, h, _⟩ | h | h)
+  · rintro (⟨m, mr, h, _⟩ | ⟨r, h, _⟩ | h)
     · rw [hrow] at h; cases h
     · rw [hu] at h; cases h
     · rw [hp] at h; cases h
@@ -6062,11 +6109,12 @@ private def solvDue (s : Solvency.SystemState) (m : MachineId) (key : Solvency.R
     Bool :=
   match s.db.machines m with
   | none => false
-  | some mr => decide (mr.key = key) && !mr.gone && !Solvency.funded s.db.books m mr &&
+  | some mr => decide (mr.key = key) && !mr.gone &&
+      !Solvency.funded Solvency.current s.env.now s.db.books m mr &&
       !Solvency.openEpisodeOn s.db m
 
 private theorem solvDue_sound {s : Solvency.SystemState} {m : MachineId}
-    {key : Solvency.ResourceKey} (h : solvDue s m key = true) : Solvency.SweepDue s.db key := by
+    {key : Solvency.ResourceKey} (h : solvDue s m key = true) : Solvency.SweepDue s key := by
   unfold solvDue at h
   cases hm : s.db.machines m with
   | none => simp [hm] at h
@@ -6095,29 +6143,27 @@ private def solvMetered : List Solvency.Event :=
   [ solvDo (.enrolTenant solvT1), solvDo (.enrolTenant solvT2),
     solvDo (.deposit solvT1 1000), solvDo (.deposit solvT2 500),
     solvDo (.attributeDeposit solvT1 solvT2 100),
-    solvDo (.openCommitment solvT1 solvM1 solvA1 .create 200),
-    solvDo (.openCommitment solvT2 solvM2 solvA3 .create 60),
-    solvDo (.provisionMachine solvT1 solvM1 solvR1 solvC1 (3 / 2) 0 0),
-    solvDo (.provisionMachine solvT2 solvM2 solvR3 solvC2 2 0 0),
-    solvDo (.postFee solvT1 solvM1 .setupFee 7),
-    solvDo (.postFee solvT1 solvM1 .firstUnit 5),
-    solvDo (.postFee solvT1 solvM1 .operationFee 2),
+    solvDo (.openCommitment solvT1 solvM1 ⟨1⟩ solvA1 .create 200),
+    solvDo (.openCommitment solvT2 solvM2 ⟨2⟩ solvA3 .create 60),
+    solvDo (.provisionMachine solvT1 solvM1 solvR1 solvC1 (3 / 2) 0 0 7 5),
+    solvDo (.provisionMachine solvT2 solvM2 solvR3 solvC2 2 0 0 0 0),
+    solvDo (.postFee ⟨1⟩ 2),
     .elapse 3 [solvC1, solvC2],
     solvDo (.meterMachine solvM1 3) ]
 
 /-- The period turns over, the same increment is metered again, and the second machine's account
-ends. Its setup fee arrives after the commitment is released. -/
+ends. A fee from its order arrives after the commitment is released. -/
 private def solvSettled (release : Bool) : List Solvency.Event :=
   solvMetered ++
   [ solvDo (.resetMeterPeriod solvM1), .elapse 3 [solvC1, solvC2],
     solvDo (.meterMachine solvM1 3),
     solvDo (.recordTerminated solvA3), solvDo (.recordGone solvM2),
     solvDo (if release then .releaseCommitment solvT2 solvM2 else .takeSnapshot solvT2),
-    solvDo (.postFee solvT2 solvM2 .setupFee 9) ]
+    solvDo (.postFee ⟨2⟩ 9) ]
 
-/-- The provider refuses the credential two of the accounts share. -/
+/-- A request on the first account is answered with a refusal of the credential two accounts share. -/
 private def solvRefusal (release : Bool) : List Solvency.Event :=
-  solvSettled release ++ [solvDo (.authRefusal solvA1)]
+  solvSettled release ++ [.request solvA1, solvDo (.authRefusal solvA1)]
 
 /-- Both accounts get a new credential, a caught-up standby is promoted after four seconds down,
 and recovery runs. Each argument leaves out one thing the close waits for. -/
@@ -6125,10 +6171,10 @@ private def solvRecovery (release resolved siblingPass : Bool) (marks wait : Nat
     (priced : List Solvency.CurrencyId) : List Solvency.Event :=
   solvRefusal release ++
   [ solvDo (.replaceCredential solvA1 solvK3), solvDo (.replaceCredential solvA2 solvK3),
-    solvDo (.startParent ⟨1⟩),
-    .crashAndFailover ⟨1, none, true⟩ 4 (solvStandby 23) true ] ++
+    solvDo (.startParent ⟨9⟩),
+    .crashAndFailover ⟨1, none, 10, true⟩ 4 (solvStandby 21) true ] ++
   List.replicate marks (solvDo .markStep) ++
-  (if resolved then [solvDo (.resolveParent ⟨1⟩)] else []) ++
+  (if resolved then [solvDo (.resolveParent ⟨9⟩)] else []) ++
   [ solvDo (.accountPass solvA1), solvDo (.accountPass solvA2), .elapse wait priced,
     solvDo (.accountPass solvA1) ] ++
   (if siblingPass then [solvDo (.accountPass solvA2)] else []) ++
@@ -6148,8 +6194,8 @@ close records its instant, and the alarm that was up before it is down. -/
 theorem solvency_multi_tenant_positive_witness :
     (∃ s, Solvency.run? Solvency.current (solvStart solvJourneyCreds) solvMetered = some s ∧
       Solvency.Reach Solvency.current s ∧
-      s.db.books.postings.head? = some ⟨solvT1, solvM1, .usage, 5, 5, true⟩ ∧
-      solvCredit s solvM1 = some (1 / 2) ∧ s.db.books.feeComputed solvM1 = 14 ∧
+      s.db.books.postings.head? = some ⟨⟨solvT1, solvM1, ⟨1⟩, solvR1, .usage⟩, 5, 5, true⟩ ∧
+      solvCredit s solvM1 = some (1 / 2) ∧ s.db.books.feeComputed solvR1 = 14 ∧
       solvReserved s solvT1 solvM1 = some 181 ∧
       solvBalances s solvT1 = some (881, 700) ∧ solvBalances s solvT2 = some (600, 540)) ∧
     (∃ s, Solvency.run? Solvency.current (solvStart solvJourneyCreds)
@@ -6157,9 +6203,9 @@ theorem solvency_multi_tenant_positive_witness :
       Solvency.Reach Solvency.current s ∧ solvCredit s solvM1 = some 0) ∧
     (∃ s, Solvency.run? Solvency.current (solvStart solvJourneyCreds) (solvSettled true) = some s ∧
       Solvency.Reach Solvency.current s ∧
-      s.db.books.usageComputed solvM1 = 10 ∧ solvCredit s solvM1 = some (1 / 2) ∧
-      s.db.books.postings.head? = some ⟨solvT2, solvM2, .setupFee, 9, 0, false⟩ ∧
-      s.db.books.operatorDeficiency = 9 ∧ s.db.books.absorbedBy solvM2 = 9 ∧
+      s.db.books.usageComputed solvR1 = 10 ∧ solvCredit s solvM1 = some (1 / 2) ∧
+      s.db.books.postings.head? = some ⟨⟨solvT2, solvM2, ⟨2⟩, solvR3, .operationFee⟩, 9, 0, false⟩ ∧
+      s.db.books.operatorDeficiency = 9 ∧ s.db.books.absorbedOn solvR3 = 9 ∧
       solvBalances s solvT2 = some (600, 600)) ∧
     (∃ s, Solvency.run? Solvency.current (solvStart solvJourneyCreds) (solvRefusal true) = some s ∧
       Solvency.Reach Solvency.current s ∧
@@ -6173,7 +6219,7 @@ theorem solvency_multi_tenant_positive_witness :
         (solvRecovery true true true 3 10 [solvC1] ++ [solvClose]) = some s ∧
       Solvency.Reach Solvency.current s ∧ solvClosedAt s = some (some 20) ∧
       (Solvency.openIncident s.db).isNone = true ∧
-      s.db.books.usageComputed solvM1 = 31 ∧ solvCredit s solvM1 = some (1 / 2) ∧
+      s.db.books.usageComputed solvR1 = 31 ∧ solvCredit s solvM1 = some (1 / 2) ∧
       solvBalances s solvT1 = some (855, 700) ∧ solvReserved s solvT1 solvM1 = some 155 ∧
       solvBalances s solvT2 = some (600, 600) ∧
       s.db.books.customerDebits = 45 ∧ s.db.books.operatorDeficiency = 9 ∧
@@ -6190,8 +6236,8 @@ the commitment on the terminated account. On an empty fleet the grace alone stil
 theorem solvency_recovery_close_waits_for_every_condition :
     let s0 := solvStart solvJourneyCreds
     let empty (wait : Nat) : List Solvency.Event :=
-      [ .crashAndFailover ⟨1, none, true⟩ 0 (solvStandby 0) true, solvDo .markStep,
-        solvDo .markStep, solvDo .markStep, solvDo (.accountPass solvA1), .elapse wait [],
+      [ solvIncident 0 0 true, solvDo .markStep, solvDo .markStep, solvDo .markStep,
+        solvDo (.accountPass solvA1), .elapse wait [],
         solvDo (.accountPass solvA1) ]
     (Solvency.run? Solvency.current s0
       (solvRecovery true true true 3 10 [solvC1] ++ [solvClose])).isSome = true ∧
@@ -6212,10 +6258,7 @@ to the operator. Without it the commitment goes negative, refuting
 `multi_tenant_ledger_conservation`. -/
 @[req "LDG-31"]
 theorem solvency_unclamped_debit_breaks_conservation :
-    let evs := [ solvDo (.enrolTenant solvT1), solvDo (.deposit solvT1 100),
-      solvDo (.openCommitment solvT1 solvM1 solvA1 .create 10),
-      solvDo (.provisionMachine solvT1 solvM1 solvR1 solvC1 5 0 0), .elapse 4 [solvC1],
-      solvDo (.meterMachine solvM1 4) ]
+    let evs := solvOrdered 10 5 ++ [.elapse 4 [solvC1], solvDo (.meterMachine solvM1 4)]
     (∃ s, Solvency.run? Solvency.current solvOne evs = some s ∧
       Solvency.Reach Solvency.current s ∧
       solvReserved s solvT1 solvM1 = some 0 ∧ s.db.books.operatorDeficiency = 10) ∧
@@ -6224,16 +6267,17 @@ theorem solvency_unclamped_debit_breaks_conservation :
       solvReserved s solvT1 solvM1 = some (-10)) := by
   refine ⟨solvRun _ ?_, solvRun _ ?_⟩ <;> decide +kernel
 
-/-- `LDG-39`: the first machine's setup fee arrives after its commitment was released and the whole
-balance has been committed to a second machine. The operator absorbs it. Without the guard it comes
-out of an `available` that is already 0, refuting `multi_tenant_clamping_and_solvency_floor`. -/
+/-- `LDG-39`: the first create's reply is lost, its commitment is released at the negative window and
+the whole balance goes to a second machine. Then the order is observed and its parked setup fee
+settles. The operator absorbs it. Without the guard it comes out of an `available` that is already 0,
+refuting `multi_tenant_clamping_and_solvency_floor`. -/
 @[req "LDG-39"]
 theorem solvency_released_fee_breaks_floor :
-    let evs := [ solvDo (.enrolTenant solvT1), solvDo (.deposit solvT1 100),
-      solvDo (.openCommitment solvT1 solvM1 solvA1 .create 100),
-      solvDo (.ambiguousCreate solvR1 true), solvDo (.releaseCommitment solvT1 solvM1),
-      solvDo (.openCommitment solvT1 solvM2 solvA1 .create 100),
-      solvDo (.postFee solvT1 solvM1 .setupFee 9) ]
+    let evs := solvOpened solvA1 100 ++
+      [ solvDo (.ambiguousCreate solvT1 solvM1 solvR1 5 9 0 true),
+        solvDo (.releaseCommitment solvT1 solvM1),
+        solvDo (.openCommitment solvT1 solvM2 ⟨2⟩ solvA1 .create 100),
+        solvDo (.resolveObserved ⟨1⟩ solvC1 0 0) ]
     (∃ s, Solvency.run? Solvency.current solvOne evs = some s ∧
       Solvency.Reach Solvency.current s ∧
       solvBalances s solvT1 = some (100, 0) ∧ s.db.books.operatorDeficiency = 9) ∧
@@ -6243,34 +6287,70 @@ theorem solvency_released_fee_breaks_floor :
       solvBalances s solvT1 = some (91, -9) ∧ s.db.books.operatorDeficiency = 0) := by
   refine ⟨solvRun _ ?_, solvRun _ ?_⟩ <;> decide +kernel
 
+/-- `LDG-39` and `LDG-67`: the lost create parks a setup fee of 9 and a prepaid unit of 4. Observed
+while its commitment is open, both draw on it: 13 of 50. Released first, with a replacement create of
+40 opened for the same machine, both are the operator's and so is a later fee of 3 from that order;
+the replacement keeps its 40. Where the order landed and the machine is gone, it resolves absent and
+the 13 are the operator's with its commitment untouched. Matching a commitment by purpose and machine alone charges the
+replacement 16, refuting `observed_after_release_is_operator_deficiency` and
+`late_fee_never_draws_on_a_replacement`. -/
+@[req "LDG-67"]
+theorem solvency_replacement_commitment_pays_late_fees :
+    let lost := solvOpened solvA1 50 ++
+      [solvDo (.ambiguousCreate solvT1 solvM1 solvR1 1 9 4 true)]
+    let replaced := lost ++ [ solvDo (.releaseCommitment solvT1 solvM1),
+      solvDo (.openCommitment solvT1 solvM1 ⟨2⟩ solvA1 .create 40),
+      solvDo (.resolveObserved ⟨1⟩ solvC1 0 0), solvDo (.postFee ⟨1⟩ 3) ]
+    let gOff : Solvency.Guards := { Solvency.current with debitsBoundToOrder := false }
+    (∃ s, Solvency.run? Solvency.current solvOne
+        (lost ++ [solvDo (.resolveObserved ⟨1⟩ solvC1 0 0)]) = some s ∧
+      Solvency.Reach Solvency.current s ∧ solvReserved s solvT1 solvM1 = some 37 ∧
+      s.db.books.operatorDeficiency = 0 ∧ s.db.unresolved = []) ∧
+    (∃ s, Solvency.run? Solvency.current solvOne replaced = some s ∧
+      Solvency.Reach Solvency.current s ∧ solvReserved s solvT1 solvM1 = some 40 ∧
+      solvBalances s solvT1 = some (100, 60) ∧ s.db.books.operatorDeficiency = 16 ∧
+      s.db.unresolved = []) ∧
+    (∃ s, Solvency.run? Solvency.current solvOne
+        (lost ++ [.providerStop solvR1, solvDo (.resolveAbsent ⟨1⟩)]) = some s ∧
+      Solvency.Reach Solvency.current s ∧ solvReserved s solvT1 solvM1 = some 50 ∧
+      s.db.books.operatorDeficiency = 13 ∧ s.db.unresolved = []) ∧
+    (∃ s, Solvency.run? gOff solvOne replaced = some s ∧ Solvency.Reach gOff s ∧
+      solvReserved s solvT1 solvM1 = some 24 ∧ solvBalances s solvT1 = some (84, 60) ∧
+      s.db.books.operatorDeficiency = 0) := by
+  refine ⟨solvRun _ ?_, solvRun _ ?_, solvRun _ ?_, solvRun _ ?_⟩ <;> decide +kernel
+
 /-- `LDG-35`: a second open of 80 against 20 left. Authorized against an earlier read it is
 admitted and `available` falls to -60. -/
 @[req "LDG-35"]
 theorem solvency_stale_snapshot_breaks_floor :
     ∃ s, Solvency.Reach Solvency.current s ∧
       (∀ s', ¬Solvency.Step Solvency.current s
-        (solvDo (.openCommitment solvT1 solvM2 solvA1 .create 80)) s') ∧
+        (solvDo (.openCommitment solvT1 solvM2 ⟨2⟩ solvA1 .create 80)) s') ∧
       ∃ s', Solvency.Step { Solvency.current with serializedAuth := false } s
-          (solvDo (.openCommitment solvT1 solvM2 solvA1 .create 80)) s' ∧
+          (solvDo (.openCommitment solvT1 solvM2 ⟨2⟩ solvA1 .create 80)) s' ∧
         solvBalances s' solvT1 = some (100, -60) := by
   exact solvFlip_sound (creds := [(solvA1, solvK1)])
     (pre := [ solvDo (.enrolTenant solvT1), solvDo (.deposit solvT1 100),
-      solvDo (.takeSnapshot solvT1), solvDo (.openCommitment solvT1 solvM1 solvA1 .create 80) ])
+      solvDo (.takeSnapshot solvT1),
+      solvDo (.openCommitment solvT1 solvM1 ⟨1⟩ solvA1 .create 80) ])
     (fun _ s' => solvBalances s' solvT1 = some (100, -60)) (by decide +kernel)
 
-/-- `OPS-27`: a create whose reply was lost and which the provider did apply. With the record it is
-an unresolved create; without it the resource bills and nothing says so. -/
+/-- A funded create whose reply is lost and which the provider applied. -/
+private def solvLostReply : List Solvency.Event :=
+  solvOpened solvA1 50 ++ [solvDo (.ambiguousCreate solvT1 solvM1 solvR1 1 0 0 true)]
+
+/-- `OPS-27`: with the record the resource is an unresolved create; without it the resource bills and
+nothing says so. -/
 @[req "OPS-27"]
 theorem solvency_untracked_order_creates_zombie_billing :
-    let evs := [solvDo (.ambiguousCreate solvR1 true)]
-    (∃ s, Solvency.run? Solvency.current solvOne evs = some s ∧
+    (∃ s, Solvency.run? Solvency.current solvOne solvLostReply = some s ∧
       Solvency.Reach Solvency.current s ∧
-      (s.env.res solvR1).status = .billing ∧ solvR1 ∈ s.db.unresolved) ∧
+      (s.env.res solvR1).status = .billing ∧ s.db.Awaits solvR1) ∧
     (∃ s, Solvency.Reach { Solvency.current with trackProviderOrders := false } s ∧
       solvUnseen s solvR1) := by
   refine ⟨solvRun _ (by decide +kernel), ?_⟩
   obtain ⟨s, _, hr, hp⟩ := solvRun (g := { Solvency.current with trackProviderOrders := false })
-    (creds := [(solvA1, solvK1)]) (evs := [solvDo (.ambiguousCreate solvR1 true)])
+    (creds := [(solvA1, solvK1)]) (evs := solvLostReply)
     (fun s => (s.env.res solvR1).status = .billing ∧ s.db.machineList = [] ∧
       s.db.unresolved = [] ∧ s.db.reports = [] ∧ (Solvency.openIncident s.db).isNone = true)
     (by decide +kernel)
@@ -6278,19 +6358,19 @@ theorem solvency_untracked_order_creates_zombie_billing :
 
 private def solvBeforeCrash : List Solvency.Event :=
   [ solvDo (.enrolTenant solvT1), solvDo (.deposit solvT1 1000),
-    solvDo (.openCommitment solvT1 solvM1 solvA1 .create 500),
-    solvDo (.provisionMachine solvT1 solvM1 solvR1 solvC1 10 0 0), .elapse 5 [solvC1],
+    solvDo (.openCommitment solvT1 solvM1 ⟨1⟩ solvA1 .create 500),
+    solvDo (.provisionMachine solvT1 solvM1 solvR1 solvC1 10 0 0 3 0), .elapse 5 [solvC1],
     solvDo (.meterMachine solvM1 5) ]
 
 /-- The failover after a two-second outage, onto a standby holding the first `n` commits. -/
 private def solvCrash (n outage : Nat) : Solvency.Event :=
-  .crashAndFailover ⟨1, none, true⟩ outage (solvStandby n) true
+  .crashAndFailover ⟨1, none, 5 + outage, true⟩ outage (solvStandby n) true
 
 /-- `STO-7`: the standby is one acknowledged commit, the meter posting, behind. The outage is two
 seconds either way. The caught-up standby is promoted, after two seconds or after two million; the
-lagging one is refused. With the guard off it is promoted: the acknowledged commit is gone, both of
-`bounded_operator_exposure_under_crash_failover`'s duration hypotheses still hold, with an outage of
-2 and a lag of 0, and its bound does not. Only the loss differs. -/
+lagging one is refused. With the guard off it is promoted: the acknowledged commit is gone, all of
+`bounded_operator_exposure_under_crash_failover`'s hypotheses still hold, with an outage of 2, a lag
+of 0 and no unposted fee, and its bound does not. Only the loss differs. -/
 @[req "STO-7"]
 theorem solvency_async_failover_breaks_exposure_bound :
     (Solvency.run? Solvency.current solvOne (solvBeforeCrash ++ [solvCrash 5 2])).isSome = true ∧
@@ -6302,29 +6382,60 @@ theorem solvency_async_failover_breaks_exposure_bound :
           (solvCrash 4 2) s' ∧
         (⟨⟨4⟩, 4, true⟩ : WalHistory.Ack) ∈ s.acks ∧
         s.history[4]? = some ⟨4⟩ ∧ s'.history[4]? = some ⟨5⟩ ∧
-        s.db.books.customerDebits = 50 ∧ s'.db.books.customerDebits = 0 ∧
+        s.db.books.customerDebits = 53 ∧ s'.db.books.customerDebits = 3 ∧
         (s'.db.machines solvM1).map (·.key) = some solvR1 ∧
-        (s'.db.machines solvM1).map (·.providerRate) = some 10 ∧
+        (s'.env.res solvR1).rate = 10 ∧
         (s'.env.res solvR1).outageUnmetered ≤ 2 ∧ (s'.env.res solvR1).runUnmetered ≤ 0 ∧
-        ¬(Solvency.unbilledProviderCost s' solvM1 ≤ 10 * ((2 + 0 : Nat) : Rat) + 1) := by
+        (s'.env.res solvR1).feesUnposted ≤ 0 ∧
+        ¬(Solvency.unbilledProviderCost s' solvR1 ≤
+          10 * ((2 + 0 : Nat) : Rat) + (((0 : Nat) : Int) : Rat) + 1) := by
   refine ⟨by decide +kernel, by decide +kernel, ?_⟩
   exact solvFlip_sound (g := { Solvency.current with syncCommitFailover := false })
     (creds := [(solvA1, solvK1)]) (pre := solvBeforeCrash) (ev := solvCrash 4 2)
     (fun s s' => (⟨⟨4⟩, 4, true⟩ : WalHistory.Ack) ∈ s.acks ∧
         s.history[4]? = some ⟨4⟩ ∧ s'.history[4]? = some ⟨5⟩ ∧
-        s.db.books.customerDebits = 50 ∧ s'.db.books.customerDebits = 0 ∧
+        s.db.books.customerDebits = 53 ∧ s'.db.books.customerDebits = 3 ∧
         (s'.db.machines solvM1).map (·.key) = some solvR1 ∧
-        (s'.db.machines solvM1).map (·.providerRate) = some 10 ∧
+        (s'.env.res solvR1).rate = 10 ∧
         (s'.env.res solvR1).outageUnmetered ≤ 2 ∧ (s'.env.res solvR1).runUnmetered ≤ 0 ∧
-        ¬(Solvency.unbilledProviderCost s' solvM1 ≤ 10 * ((2 + 0 : Nat) : Rat) + 1))
+        (s'.env.res solvR1).feesUnposted ≤ 0 ∧
+        ¬(Solvency.unbilledProviderCost s' solvR1 ≤
+          10 * ((2 + 0 : Nat) : Rat) + (((0 : Nat) : Int) : Rat) + 1))
     (by decide +kernel)
 
-/-- `STO-56`: the establishment is repeated with its own id after two steps and a pass. The record
-keeps them. Without the guard a fresh record replaces it and recovery starts again. -/
+/-- `OPS-48`: what an ordinary failover may lose, and what it costs. The provisioning commit was never
+acknowledged, so the promoted store has no row, no unresolved create and no posting for a resource the
+provider has billed for seven seconds at 10 with a setup fee of 7. The exposure is all 77 of it, not
+0, and the incident's alarm is up. The second pass then reports the resource, at 127 five seconds
+later. A row whose fee posting was lost instead is exposed by exactly that fee. -/
+@[req "OPS-48"]
+theorem solvency_lost_provisioning_commit_is_exposed :
+    let lost := solvOpened solvA1 50 ++
+      [ .exec (.provisionMachine solvT1 solvM1 solvR1 solvC1 10 0 0 7 0) false, .elapse 5 [solvC1],
+        .crashAndFailover ⟨1, none, 7, true⟩ 2 (solvStandby 3) true ]
+    (∃ s, Solvency.run? Solvency.current solvOne lost = some s ∧ Solvency.Reach Solvency.current s ∧
+      s.db.machineList = [] ∧ s.db.unresolved = [] ∧ s.db.reports = [] ∧ s.db.books.postings = [] ∧
+      (s.env.res solvR1).status = .billing ∧ Solvency.operatorExposure s solvR1 = 77 ∧
+      (Solvency.openIncident s.db).isSome = true) ∧
+    (∃ s, Solvency.run? Solvency.current solvOne
+        (lost ++ [solvDo (.accountPass solvA1), .elapse 5 [solvC1], solvDo (.accountPass solvA1)]) =
+          some s ∧ Solvency.Reach Solvency.current s ∧
+      solvR1 ∈ s.db.reports ∧ Solvency.operatorExposure s solvR1 = 127) ∧
+    (∃ s, Solvency.run? Solvency.current solvOne
+        (solvOrdered 50 10 ++ [.exec (.postFee ⟨1⟩ 4) false, solvIncident 4 0 true]) = some s ∧
+      Solvency.Reach Solvency.current s ∧ (s.db.machines solvM1).isSome = true ∧
+      s.db.books.feeComputed solvR1 = 0 ∧ (s.env.res solvR1).feesUnposted = 4 ∧
+      Solvency.operatorExposure s solvR1 = 4) := by
+  refine ⟨solvRun _ ?_, solvRun _ ?_, solvRun _ ?_⟩ <;> decide +kernel
+
+/-- `STO-56`: with a machine running, the establishment is repeated with its own id and instant after
+two steps and a pass. The record keeps them. Without the guard a fresh record replaces it and
+recovery starts again. -/
 @[req "STO-56"]
 theorem solvency_repeated_establishment_resets_progress :
-    let est : Solvency.Event := .crashAndFailover ⟨1, none, true⟩ 0 (solvStandby 0) true
-    let evs := [est, solvDo .markStep, solvDo .markStep, solvDo (.accountPass solvA1), est]
+    let evs := solvOrdered 50 1 ++
+      [ solvIncident 4 0 true, solvDo .markStep, solvDo .markStep, solvDo (.accountPass solvA1),
+        solvIncident 4 0 true ]
     (∃ s, Solvency.run? Solvency.current solvOne evs = some s ∧
       Solvency.Reach Solvency.current s ∧
       s.db.incident.map (fun i => (i.stepsCompleted, i.firstPass)) = some (2, [(solvA1, 0)])) ∧
@@ -6334,20 +6445,82 @@ theorem solvency_repeated_establishment_resets_progress :
       s.db.incident.map (fun i => (i.stepsCompleted, i.firstPass)) = some (0, [])) := by
   refine ⟨solvRun _ ?_, solvRun _ ?_⟩ <;> decide +kernel
 
-/-- `STO-56`: a create on the second account was applied by the provider and its unacknowledged
-commit was lost in the failover. Only that account's second pass can find it. The close is refused
+/-- The first incident is established and acknowledged; three seconds later a second one supersedes
+it, and `acked` says whether that reply arrived. -/
+private def solvSuperseded (acked : Bool) : List Solvency.Event :=
+  solvOrdered 50 1 ++ [ solvIncident 4 0 true, .elapse 3 [solvC1],
+    .crashAndFailover ⟨2, some 1, 3, true⟩ 0 (solvStandby 5) acked ]
+
+/-- `STO-56`: while the second incident is unacknowledged both components are stopped. Its own retry
+starts them; a retry of it with another instant is refused, and so is a replay of the first
+incident's establishment, before the second is acknowledged and after. Matching any record the store
+ever held lets the replay start the components on a store whose latest incident nobody has
+acknowledged, refuting `superseded_incident_retry_is_refused` and
+`components_start_only_on_the_latest_incident`. -/
+@[req "STO-56"]
+theorem solvency_superseded_retry_starts_components :
+    let own (at_ : Nat) : Solvency.Event :=
+      .crashAndFailover ⟨2, some 1, at_, true⟩ 0 (solvStandby 5) true
+    (∃ s, Solvency.run? Solvency.current solvOne (solvSuperseded false ++ [own 3]) = some s ∧
+      Solvency.Reach Solvency.current s ∧ s.running = true) ∧
+    solvRefused solvOne (solvSuperseded false) (own 4) ∧
+    solvRefused solvOne (solvSuperseded true) (solvIncident 4 0 true) ∧
+    ∃ s, Solvency.Reach Solvency.current s ∧
+      (∀ s', ¬Solvency.Step Solvency.current s (solvIncident 4 0 true) s') ∧
+      ∃ s', Solvency.Step { Solvency.current with retryNamesLatestIncident := false } s
+          (solvIncident 4 0 true) s' ∧
+        s.running = false ∧ s'.running = true ∧
+        s'.db.incident.map (fun i => (i.incidentId, i.restoreInstant)) = some (2, 3) := by
+  refine ⟨solvRun _ (by decide +kernel), by decide +kernel, by decide +kernel, ?_⟩
+  exact solvFlip_sound (creds := [(solvA1, solvK1)]) (pre := solvSuperseded false)
+    (fun s s' => s.running = false ∧ s'.running = true ∧
+      s'.db.incident.map (fun i => (i.incidentId, i.restoreInstant)) = some (2, 3))
+    (by decide +kernel)
+
+/-- An unfunded machine on a restored store: all three steps are marked, both passes are done and the
+wall-clock grace has ended, but its currency had no rate for any of it. The sweep has opened its
+episode. -/
+private def solvPaused : List Solvency.Event :=
+  solvOrdered 0 5 ++
+  [ solvIncident 4 0 true, solvDo .markStep, solvDo .markStep, solvDo .markStep,
+    solvDo (.accountPass solvA1), .elapse 10 [], solvDo (.accountPass solvA1),
+    solvDo (.sweepExhausted solvM1 ⟨1⟩) ]
+
+/-- `OPS-41`: the machine's grace is paused, not spent. The worker defers, the close is refused, and
+both go through once ten seconds with a rate have passed. Without the guard the worker fences the
+machine at once, and that fence alone lets the incident close with no rate-present time at all,
+refuting `cancellation_never_discharges_a_currency`. -/
+@[req "OPS-41"]
+theorem solvency_cancellation_bypasses_paused_grace :
+    let cancel := solvDo (.dispatchCancellation ⟨1⟩)
+    let gOff : Solvency.Guards := { Solvency.current with cancelWaitsForRateTime := false }
+    solvRefused solvOne solvPaused cancel ∧ solvRefused solvOne solvPaused solvClose ∧
+    solvRefused solvOne (solvPaused ++ [.elapse 9 [solvC1]]) cancel ∧
+    (∃ s, Solvency.run? Solvency.current solvOne
+        (solvPaused ++ [.elapse 10 [solvC1], cancel, solvClose]) = some s ∧
+      Solvency.Reach Solvency.current s ∧ solvClosedAt s = some (some 20)) ∧
+    (∃ s, Solvency.run? gOff solvOne (solvPaused ++ [cancel, solvClose]) = some s ∧
+      Solvency.Reach gOff s ∧ (s.env.res solvR1).status = .billing ∧
+      Solvency.rateTimeOf s.env.rateTime solvC1 = 0 ∧ solvClosedAt s = some (some 10)) := by
+  refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, solvRun _ ?_, solvRun _ ?_⟩ <;>
+    decide +kernel
+
+/-- A funded create on the second account is applied by the provider and its unacknowledged commit is
+lost in the failover. Recovery runs up to the second account's second pass. -/
+private def solvHalfPassed : List Solvency.Event :=
+  solvOpened solvA2 50 ++
+  [ .exec (.ambiguousCreate solvT1 solvM1 solvR2 1 0 0 true) false, solvIncident 3 0 true,
+    solvDo .markStep, solvDo .markStep, solvDo .markStep,
+    solvDo (.accountPass solvA1), solvDo (.accountPass solvA2), .elapse 10 [],
+    solvDo (.accountPass solvA1) ]
+
+/-- `STO-56`: only the second account's second pass can find the lost create. The close is refused
 until then. Accepting the first account's pass for both closes the incident on a resource nothing
 records, refuting `no_silent_zombie_billing_after_recovery_close`. -/
 @[req "STO-56"]
 theorem solvency_partial_account_close_hides_billing :
-    let pre : List Solvency.Event :=
-      [ .exec (.ambiguousCreate solvR2 true) false,
-        .crashAndFailover ⟨1, none, true⟩ 0 (solvStandby 0) true,
-        solvDo .markStep, solvDo .markStep, solvDo .markStep,
-        solvDo (.accountPass solvA1), solvDo (.accountPass solvA2), .elapse 10 [],
-        solvDo (.accountPass solvA1) ]
     (∃ s, Solvency.run? Solvency.current solvShared
-        (pre ++ [solvDo (.accountPass solvA2), solvClose]) = some s ∧
+        (solvHalfPassed ++ [solvDo (.accountPass solvA2), solvClose]) = some s ∧
       Solvency.Reach Solvency.current s ∧
       solvClosedAt s = some (some 10) ∧ solvR2 ∈ s.db.reports) ∧
     (∃ s, Solvency.Reach Solvency.current s ∧
@@ -6357,16 +6530,17 @@ theorem solvency_partial_account_close_hides_billing :
   refine ⟨solvRun _ (by decide +kernel), ?_⟩
   obtain ⟨s, hr, hn, s', hs, hp⟩ := solvFlip_sound
     (g := { Solvency.current with everyAccountDischarged := false })
-    (creds := [(solvA1, solvK1), (solvA2, solvK1)]) (ev := solvClose)
-    (pre := [ .exec (.ambiguousCreate solvR2 true) false,
-        .crashAndFailover ⟨1, none, true⟩ 0 (solvStandby 0) true,
-        solvDo .markStep, solvDo .markStep, solvDo .markStep,
-        solvDo (.accountPass solvA1), solvDo (.accountPass solvA2), .elapse 10 [],
-        solvDo (.accountPass solvA1) ])
+    (creds := [(solvA1, solvK1), (solvA2, solvK1)]) (ev := solvClose) (pre := solvHalfPassed)
     (fun _ s => (s.env.res solvR2).status = .billing ∧ s.db.machineList = [] ∧
       s.db.unresolved = [] ∧ s.db.reports = [] ∧ (Solvency.openIncident s.db).isNone = true)
     (by decide +kernel)
   exact ⟨s, hr, hn, s', hs, solvUnseen_of hp⟩
+
+/-- The provider ends the account a machine runs on, and the machine is recorded gone and its
+commitment released. Three commits. -/
+private def solvEnded : List Solvency.Event :=
+  [ solvDo (.recordTerminated solvA1), solvDo (.recordGone solvM1),
+    solvDo (.releaseCommitment solvT1 solvM1) ]
 
 /-- `STO-56`: a termination recorded only after establishment is not evidence, so the close is
 refused; without the guard the recorded status is enough. Where the record kept no snapshot, an
@@ -6375,13 +6549,12 @@ that does is accepted and closes the incident. -/
 @[req "STO-56"]
 theorem solvency_unattested_terminated_close_admitted :
     let marks := [solvDo .markStep, solvDo .markStep, solvDo .markStep, .elapse 10 []]
-    let legacy := [ solvDo (.startParent ⟨1⟩), solvDo (.resolveParent ⟨1⟩),
-      solvDo (.recordTerminated solvA1),
-      .crashAndFailover ⟨1, none, false⟩ 0 (solvStandby 3) true ] ++ marks
+    let legacy := solvOrdered 50 1 ++ solvEnded ++
+      [.crashAndFailover ⟨1, none, 0, false⟩ 0 (solvStandby 7) true] ++ marks
     solvRefused solvOne legacy solvClose ∧
-    solvRefused solvOne legacy (solvDo (.recordAttestation ⟨solvA1, ⟨1⟩⟩)) ∧
+    solvRefused solvOne legacy (solvDo (.recordAttestation ⟨solvA1, ⟨3⟩⟩)) ∧
     (Solvency.run? Solvency.current solvOne
-      (legacy ++ [solvDo (.recordAttestation ⟨solvA1, ⟨2⟩⟩), solvClose])).isSome = true ∧
+      (legacy ++ [solvDo (.recordAttestation ⟨solvA1, ⟨4⟩⟩), solvClose])).isSome = true ∧
     ∃ s, Solvency.Reach Solvency.current s ∧
       (∀ s', ¬Solvency.Step Solvency.current s solvClose s') ∧
       ∃ s', Solvency.Step { Solvency.current with requireTerminatedAttestation := false } s
@@ -6391,20 +6564,24 @@ theorem solvency_unattested_terminated_close_admitted :
         solvClosedAt s' = some (some 10) := by
   refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_⟩
   exact solvFlip_sound (creds := [(solvA1, solvK1)])
-    (pre := [ .crashAndFailover ⟨1, none, true⟩ 0 (solvStandby 0) true,
-      solvDo (.recordTerminated solvA1), solvDo .markStep, solvDo .markStep, solvDo .markStep,
-      .elapse 10 [] ])
+    (pre := solvOrdered 50 1 ++ [solvIncident 4 0 true] ++ solvEnded ++
+      [solvDo .markStep, solvDo .markStep, solvDo .markStep, .elapse 10 []])
     (fun s s' => s.db.incident.map (fun i => (i.terminatedAtEstablishment, i.secondPass)) =
         some (some [], []) ∧ solvClosedAt s' = some (some 10)) (by decide +kernel)
+
+/-- A funded order waits while a request on its account is answered with a refusal. Four commits. -/
+private def solvRefusedRequest (acc : Solvency.AccountId) : List Solvency.Event :=
+  solvOpened acc 50 ++ [.request solvA1, solvDo (.authRefusal solvA1)]
 
 /-- `PRV-41`: the process that saw the refusal has gone and only the recorded status is left. An
 order and a recovery pass are both refused on it. With the status ignored, both are sent. -/
 @[req "PRV-41"]
 theorem solvency_ignored_auth_halt_dispatches :
     (∃ s, Solvency.Reach Solvency.current s ∧
-      (∀ s', ¬Solvency.Step Solvency.current s (solvDo (.ambiguousCreate solvR1 true)) s') ∧
+      (∀ s', ¬Solvency.Step Solvency.current s
+        (solvDo (.ambiguousCreate solvT1 solvM1 solvR1 1 0 0 true)) s') ∧
       ∃ s', Solvency.Step { Solvency.current with haltDispatchOnAuthFailure := false } s
-          (solvDo (.ambiguousCreate solvR1 true)) s' ∧
+          (solvDo (.ambiguousCreate solvT1 solvM1 solvR1 1 0 0 true)) s' ∧
         s.db.status solvA1 = .authHalted ∧ solvA1 ∈ s'.lastDispatches) ∧
     (∃ s, Solvency.Reach Solvency.current s ∧
       (∀ s', ¬Solvency.Step Solvency.current s (solvDo (.accountPass solvA1)) s') ∧
@@ -6413,21 +6590,18 @@ theorem solvency_ignored_auth_halt_dispatches :
         s.db.status solvA1 = .authHalted ∧ solvA1 ∈ s'.lastDispatches) := by
   constructor
   · exact solvFlip_sound (creds := [(solvA1, solvK1)])
-      (pre := [solvDo (.authRefusal solvA1), .processRestart])
+      (pre := solvRefusedRequest solvA1 ++ [.processRestart])
       (fun s s' => s.db.status solvA1 = .authHalted ∧ solvA1 ∈ s'.lastDispatches)
       (by decide +kernel)
   · exact solvFlip_sound (creds := [(solvA1, solvK1)])
-      (pre := [ solvDo (.authRefusal solvA1),
-        .crashAndFailover ⟨1, none, true⟩ 0 (solvStandby 1) true ])
+      (pre := solvRefusedRequest solvA1 ++ [solvIncident 4 0 true])
       (fun s s' => s.db.status solvA1 = .authHalted ∧ solvA1 ∈ s'.lastDispatches)
       (by decide +kernel)
 
-private def solvSiblingOrder : List Solvency.Event :=
-  [ solvDo (.enrolTenant solvT1), solvDo (.openCommitment solvT1 solvM1 solvA2 .create 0),
-    solvDo (.authRefusal solvA1) ]
-
+/-- The same refusal during recovery. -/
 private def solvSiblingPass : List Solvency.Event :=
-  [ .crashAndFailover ⟨1, none, true⟩ 0 (solvStandby 0) true, solvDo (.authRefusal solvA1) ]
+  solvOpened solvA2 50 ++
+    [solvIncident 3 0 true, .request solvA1, solvDo (.authRefusal solvA1)]
 
 /-- `PRV-41`: the first account's credential is refused and the second is configured with it. An
 order and a recovery pass on the second are both refused. Where the refusal stops only the account
@@ -6435,11 +6609,12 @@ that saw it, both go out on the refused credential, refuting
 `refusal_stops_every_account_on_the_credential`. -/
 @[req "PRV-41"]
 theorem solvency_unshared_stop_reaches_sibling_account :
-    let order := solvDo (.provisionMachine solvT1 solvM1 solvR2 solvC1 1 0 0)
+    let order := solvDo (.provisionMachine solvT1 solvM1 solvR2 solvC1 1 0 0 0 0)
     let pass := solvDo (.accountPass solvA2)
     let gOff : Solvency.Guards := { Solvency.current with stopSharedCredential := false }
-    solvRefused solvShared solvSiblingOrder order ∧ solvRefused solvShared solvSiblingPass pass ∧
-    (∃ s, Solvency.run? gOff solvShared (solvSiblingOrder ++ [order]) = some s ∧
+    solvRefused solvShared (solvRefusedRequest solvA2) order ∧
+    solvRefused solvShared solvSiblingPass pass ∧
+    (∃ s, Solvency.run? gOff solvShared ((solvRefusedRequest solvA2) ++ [order]) = some s ∧
       Solvency.Reach gOff s ∧ s.env.credentialOf solvA2 = s.env.credentialOf solvA1 ∧
       s.db.status solvA1 = .authHalted ∧ solvK1 ∈ s.env.stoppedCredentials ∧
       s.lastDispatches = [solvA2]) ∧
@@ -6456,18 +6631,15 @@ due for the sweep while they bill. An episode closed as `abandoned` leaves the m
 the closed id is refused and a fresh one opens. -/
 @[req "OPS-48"]
 theorem solvency_abandoned_episode_is_swept_again :
-    let order (amount : Int) := [ solvDo (.enrolTenant solvT1), solvDo (.deposit solvT1 100),
-      solvDo (.openCommitment solvT1 solvM1 solvA1 .create amount),
-      solvDo (.provisionMachine solvT1 solvM1 solvR1 solvC1 5 0 0) ]
-    let abandoned := order 0 ++ [ solvDo (.sweepExhausted solvM1 ⟨1⟩),
+    let abandoned := solvOrdered 0 5 ++ [ solvDo (.sweepExhausted solvM1 ⟨1⟩),
       solvDo (.dispatchCancellation ⟨1⟩),
       solvDo (.episodeEvent ⟨1⟩ (.settled .needsReconciliation)),
       solvDo (.episodeEvent ⟨1⟩ (.resolved .abandoned false)) ]
-    (∃ s, Solvency.run? Solvency.current solvOne (order 0) = some s ∧
+    (∃ s, Solvency.run? Solvency.current solvOne (solvOrdered 0 5) = some s ∧
       Solvency.Reach Solvency.current s ∧
       (s.env.res solvR1).status = .billing ∧ solvDue s solvM1 solvR1 = true) ∧
     (∃ s, Solvency.run? Solvency.current solvOne
-        (order 10 ++ [.elapse 4 [solvC1], solvDo (.meterMachine solvM1 4)]) = some s ∧
+        (solvOrdered 10 5 ++ [.elapse 4 [solvC1], solvDo (.meterMachine solvM1 4)]) = some s ∧
       Solvency.Reach Solvency.current s ∧
       (s.env.res solvR1).status = .billing ∧ solvDue s solvM1 solvR1 = true) ∧
     (∃ s, Solvency.run? Solvency.current solvOne abandoned = some s ∧
@@ -6479,6 +6651,53 @@ theorem solvency_abandoned_episode_is_swept_again :
         (abandoned ++ [solvDo (.sweepExhausted solvM1 ⟨2⟩)]) = some s ∧
       Solvency.Reach Solvency.current s ∧ Solvency.openEpisodeOn s.db solvM1 = true) := by
   refine ⟨solvRun _ ?_, solvRun _ ?_, solvRun _ ?_, ?_, solvRun _ ?_⟩ <;> decide +kernel
+
+/-- `LDG-16` and `LDG-33`: 10 sat at 5 a second is runway to instant 2. At instant 1 the machine is
+covered; at 2, with no meter posting since and the commitment still reading 10, it is due, and the
+sweep takes it. So it is where that commitment was released and one of 60 opened for the same machine
+by another order. A sweep that reads only the amount refuses both, refuting
+`sweep_opens_an_episode`. -/
+@[req "LDG-16"]
+theorem solvency_stale_amount_hides_expired_runway :
+    let sweep := solvDo (.sweepExhausted solvM1 ⟨1⟩)
+    let gOff : Solvency.Guards := { Solvency.current with sweepReadsClock := false }
+    solvRefused solvOne (solvOrdered 10 5 ++ [.elapse 1 [solvC1]]) sweep ∧
+    (∃ s, Solvency.Reach Solvency.current s ∧ (∀ s', ¬Solvency.Step gOff s sweep s') ∧
+      ∃ s', Solvency.Step Solvency.current s sweep s' ∧
+        (s.env.res solvR1).status = .billing ∧ solvReserved s solvT1 solvM1 = some 10 ∧
+        solvDue s solvM1 solvR1 = true ∧ Solvency.openEpisodeOn s'.db solvM1 = true) ∧
+    (∃ s, Solvency.Reach Solvency.current s ∧ (∀ s', ¬Solvency.Step gOff s sweep s') ∧
+      ∃ s', Solvency.Step Solvency.current s sweep s' ∧
+        (s.env.res solvR1).status = .billing ∧ solvReserved s solvT1 solvM1 = some 60 ∧
+        solvDue s solvM1 solvR1 = true ∧ Solvency.openEpisodeOn s'.db solvM1 = true) := by
+  refine ⟨by decide +kernel, ?_, ?_⟩
+  · exact solvBlocked_sound (creds := [(solvA1, solvK1)])
+      (pre := solvOrdered 10 5 ++ [.elapse 2 [solvC1]])
+      (fun s s' => (s.env.res solvR1).status = .billing ∧ solvReserved s solvT1 solvM1 = some 10 ∧
+        solvDue s solvM1 solvR1 = true ∧ Solvency.openEpisodeOn s'.db solvM1 = true)
+      (by decide +kernel)
+  · exact solvBlocked_sound (creds := [(solvA1, solvK1)])
+      (pre := solvOrdered 10 5 ++ [ solvDo (.releaseCommitment solvT1 solvM1),
+        solvDo (.openCommitment solvT1 solvM1 ⟨2⟩ solvA1 .create 60) ])
+      (fun s s' => (s.env.res solvR1).status = .billing ∧ solvReserved s solvT1 solvM1 = some 60 ∧
+        solvDue s solvM1 solvR1 = true ∧ Solvency.openEpisodeOn s'.db solvM1 = true)
+      (by decide +kernel)
+
+/-- `LDG-62`: an extension of the machine's own commitment moves the date, and the attempt then
+settles without a mutation and closes the episode as funded. Before it the same settlement is
+refused. -/
+@[req "LDG-62"]
+theorem solvency_extension_restores_runway :
+    let swept := solvOrdered 10 5 ++ [.elapse 2 [solvC1], solvDo (.sweepExhausted solvM1 ⟨1⟩)]
+    let settle := solvDo (.episodeEvent ⟨1⟩ (.settled .noMutation))
+    solvRefused solvOne swept settle ∧
+    (∃ s, Solvency.run? Solvency.current solvOne
+        (swept ++ [solvDo (.extendCommitment solvT1 solvM1 20), settle]) = some s ∧
+      Solvency.Reach Solvency.current s ∧ solvReserved s solvT1 solvM1 = some 30 ∧
+      solvDue s solvM1 solvR1 = false ∧
+      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .closed .funded⟩)]) := by
+  refine ⟨by decide +kernel, solvRun _ ?_⟩
+  decide +kernel
 
 end Solvency
 
