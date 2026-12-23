@@ -7430,6 +7430,44 @@ theorem solvency_exit_bills_past_the_cancellation_date :
       s.db.books.customerDebits = 14 ∧ solvReserved s solvT1 solvM1 = some 0) := by
   refine ⟨solvRun _ ?_, solvRun _ ?_, solvRun _ ?_, solvRun _ ?_⟩ <;> decide +kernel
 
+/-- `LDG-38`: the machine above, dispatched at 2 with its mark at 2, 10 sat debited and 4 reserved. Two
+priced seconds pass unposted, then two with no rate. A posting of no seconds books those two as an outage,
+so the mark is at 4 when the provider answers with a date of 4. That closes the boundary: with a rate
+back, no meter posting of a second is admitted, one of none changes nothing, and the gone-write debits
+nothing and leaves the mark at 4. Two single guards each turn that into a debit of the customer's last 4
+sat with the mark at 6, from the gone-write and from the meter alike: with `boundaryHoldsMark` off the
+date bounds the priced seconds alone, and with `cancellationDateStopsMeter` off it bounds nothing. Both
+refute `no_posting_past_the_cancellation_date` and `closed_boundary_discards_the_increment`. -/
+@[req "LDG-38"]
+theorem solvency_booked_outage_reopens_a_closed_boundary :
+    let closed := solvOrdered 14 5 ++ [ .elapse 2 [solvC1], solvDo (.meterMachine solvM1 2),
+      solvDo (.sweepExhausted solvM1 ⟨1⟩), solvDo (.decideCancellation ⟨1⟩),
+      .dispatchCancellation ⟨1⟩, .elapse 2 [solvC1], .elapse 2 [], solvDo (.meterMachine solvM1 0),
+      .cancelAnswered ⟨1⟩ (.scheduled 4) ]
+    let gone := closed ++ [.providerStop solvR1, solvDo (.recordGone solvM1)]
+    let priced := closed ++ [.elapse 0 [solvC1]]
+    let markOff : Solvency.Guards := { Solvency.current with boundaryHoldsMark := false }
+    let dateOff : Solvency.Guards := { Solvency.current with cancellationDateStopsMeter := false }
+    let row (s : Solvency.SystemState) : Option (Nat × Nat × Bool) :=
+      (s.db.machines solvM1).map (fun mr => (mr.mark, mr.meteredSecs, mr.gone))
+    let kept (evs : List Solvency.Event) (isGone : Bool) : Prop :=
+      ∃ s, Solvency.run? Solvency.current solvOne evs = some s ∧ Solvency.Reach Solvency.current s ∧
+        row s = some (4, 2, isGone) ∧ s.db.books.usageComputed solvR1 = 10 ∧
+        s.db.books.customerDebits = 10 ∧ solvReserved s solvT1 solvM1 = some 4 ∧
+        s.db.books.outageSecs solvR1 = 2
+    let debited (g : Solvency.Guards) (evs : List Solvency.Event) (isGone : Bool) : Prop :=
+      ∃ s, Solvency.run? g solvOne evs = some s ∧ Solvency.Reach g s ∧
+        row s = some (6, 4, isGone) ∧ s.db.books.usageComputed solvR1 = 20 ∧
+        s.db.books.customerDebits = 14 ∧ solvReserved s solvT1 solvM1 = some 0
+    kept closed false ∧ kept gone true ∧
+    kept (priced ++ [solvDo (.meterMachine solvM1 0)]) false ∧
+    solvRefused solvOne priced (solvDo (.meterMachine solvM1 1)) ∧
+    solvRefused solvOne priced (solvDo (.meterMachine solvM1 2)) ∧
+    debited markOff gone true ∧ debited markOff (priced ++ [solvDo (.meterMachine solvM1 2)]) false ∧
+    debited dateOff gone true ∧ debited dateOff (priced ++ [solvDo (.meterMachine solvM1 2)]) false := by
+  refine ⟨solvRun _ ?_, solvRun _ ?_, solvRun _ ?_, ?_, ?_, solvRun _ ?_, solvRun _ ?_, solvRun _ ?_,
+    solvRun _ ?_⟩ <;> decide +kernel
+
 /-! ### Runway that is not there, and runway that is -/
 
 /-- A row is not runway. A machine metered to zero is due for the sweep while it bills. An episode

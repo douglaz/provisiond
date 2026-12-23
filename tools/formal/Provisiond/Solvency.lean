@@ -89,7 +89,9 @@ The headline results, each over every reachable state or transition:
     that: `machine_exit_posts_its_priced_increment`, `gone_machine_has_no_unposted_priced_time`,
     `no_release_with_unposted_priced_time`. Replayed, it posts nothing: `replayed_exit_posts_nothing`. The
     date of an accepted cancellation stops the meter where it comes before the machine's end, and no
-    failover loses it: `no_posting_past_the_cancellation_date`,
+    failover loses it. It holds the whole mark, booked outages included, and with the mark there every
+    increment is discarded: `no_posting_past_the_cancellation_date`,
+    `closed_boundary_discards_the_increment`,
     `time_past_the_cancellation_date_is_never_chargeable`, `a_heard_date_survives_a_failover`.
 
 Each field of `Guards` is one mechanism (`ADR-0025`); `Provisiond.Witnesses` runs a trace with it
@@ -1128,6 +1130,9 @@ structure Guards where
   /-- `LDG-38`: a scheduled cancellation's date stops the meter where it comes before the machine's
   end. -/
   cancellationDateStopsMeter : Bool
+  /-- `LDG-38`: the stop boundary holds the whole mark, seconds booked as an outage included, and not the
+  priced seconds alone. -/
+  boundaryHoldsMark : Bool
   /-- `LDG-38`: an increment that ends at or before the high-water mark is discarded, not posted. -/
   markDiscardsReplays : Bool
   /-- `STO-56`: every configured account is discharged before the close, not just one. -/
@@ -1171,6 +1176,7 @@ def current : Guards :=
     rateOutageIsOperators := true
     exitPostsIncrement := true
     cancellationDateStopsMeter := true
+    boundaryHoldsMark := true
     markDiscardsReplays := true
     everyAccountDischarged := true
     requireTerminatedAttestation := true
@@ -1634,15 +1640,26 @@ def Resource.late (g : Guards) (res : Resource) (ends : Option Nat) (rated : Boo
     | some d => secsPast d rated res.spans
   else 0
 
+/-- The machine's stop boundary as an instant: the earlier of its cancellation date and the last second
+the provider billed (`LDG-38`). -/
+@[req "LDG-38"]
+def MachineRecord.stopBoundary (g : Guards) (mr : MachineRecord) (res : Resource) : Nat :=
+  mr.billableFrom +
+    (res.billedSecs - res.late g mr.endsAt true - res.late g mr.endsAt false)
+
 /-- The seconds the meter may still charge a customer for: billed with a rate in force (`LDG-64`), up to
-the machine's stop boundary (`LDG-38`), and not posted yet. Without the rate guard, every second up to
-that boundary not posted yet. -/
+the machine's stop boundary (`LDG-38`), and not posted yet; and never more than the mark has left before
+that boundary. An outage booked before the engine heard of the date can hold the mark at the boundary
+with priced seconds before it still unposted. They are discarded then: "an increment whose end instant is
+at or before that mark MUST be discarded, not posted". Without the rate guard, every second between the
+mark and the boundary. -/
 @[req "LDG-64"]
 def MachineRecord.chargeable (g : Guards) (mr : MachineRecord) (res : Resource) : Nat :=
+  let room := mr.stopBoundary g res - mr.mark
   if g.rateOutageIsOperators then
-    res.billedSecs - res.unratedSecs - res.late g mr.endsAt true - mr.meteredSecs
-  else res.billedSecs - res.late g mr.endsAt true - res.late g mr.endsAt false - mr.meteredSecs -
-    mr.absorbedSecs
+    let priced := res.billedSecs - res.unratedSecs - res.late g mr.endsAt true - mr.meteredSecs
+    if g.boundaryHoldsMark then min priced room else priced
+  else room
 
 /-- A lookup of this create has read its machine gone. The provider bills it no more and never will, so no
 earlier answer counts against this one. -/
@@ -1713,12 +1730,12 @@ def MachineRecord.outageOwed (g : Guards) (mr : MachineRecord) (res : Resource) 
   if g.rateOutageIsOperators then res.unratedSecs - res.late g mr.endsAt false - mr.absorbedSecs else 0
 
 /-- One increment through `LDG-38`'s recurrence. It charges for seconds that had a rate and for no
-others, none of them past an accepted cancellation's date, and only while the machine's currency has a
-rate to post them at; the same commit records every no-rate second up to there and since the last one as
-the operator's `rate_outage` deficiency (`LDG-64`). With no rate in force it may still run for that
-record, with no seconds to charge and so no posting. Metering runs whatever the commitment holds; the
-clamp decides who pays. It writes no runway date: `05-persistence.md` names that column's writers and the
-meter is not one. -/
+others, none that takes the mark past an accepted cancellation's date, and only while the machine's
+currency has a rate to post them at; the same commit records every no-rate second up to there and since
+the last one as the operator's `rate_outage` deficiency (`LDG-64`). With no rate in force it may still run
+for that record, with no seconds to charge and so no posting. Metering runs whatever the commitment holds;
+the clamp decides who pays. It writes no runway date: `05-persistence.md` names that column's writers and
+the meter is not one. -/
 @[req "LDG-38"]
 def cmdMeter (g : Guards) (s : SystemState) (acked : Bool) (m : MachineId) (dt : Nat) :
     Option Effect :=
@@ -2362,8 +2379,8 @@ closes its increment (`LDG-38`): every priced second not posted yet is debited l
 clamped at the machine's own commitment, and what is left of its no-rate seconds is the operator's
 `rate_outage` deficiency (`LDG-64`). Both end at an accepted cancellation's date where that came first:
 what the provider bills past it is on no posting and stays the operator's exposure. Where the mark is
-already there, as on a replay, nothing is posted. It needs no rate in force for either, whether or not
-one ever returns: those seconds were priced when they passed. -/
+already there, as on a replay or after an outage booked past that date, nothing is posted. It needs no
+rate in force for either, whether or not one ever returns: those seconds were priced when they passed. -/
 @[req "LDG-64"]
 def cmdGone (g : Guards) (s : SystemState) (acked : Bool) (m : MachineId) : Option Effect :=
   match (s.db.machines m).map (·.dated s.env m) with
@@ -2932,10 +2949,18 @@ structure RunwayOk (now : Nat) (db : Db) : Prop where
     mr.secondsBought (db.books.usable m mr) = 0
   creates : CreatesOk db
 
+/-- Where a row stands against an instant `d`, whichever way its two clocks were booked: the time it charged
+fits in the priced seconds before `d`, or every no-rate second before `d` is on its record. Either way
+booking what is left of an outage before `d` cannot take the mark past `d`. -/
+def Clipped (res : Resource) (metered absorbed d : Nat) : Prop :=
+  metered + secsPast d true res.spans + res.unratedSecs ≤ res.billedSecs ∨
+    res.unratedSecs ≤ absorbed + secsPast d false res.spans
+
 /-- One store against the world outside it: its books, its rows, the meter's running identity, and the
 provider's unmetered and unposted counters covering whatever this store has not posted. `split` keeps
 the time charged at a rate within the seconds that had one, and the outage records equal to what each
-row absorbed; `gone` leaves no second of a machine recorded gone unposted, priced or not, up to its stop
+row absorbed; `clipped` holds at every instant, so whatever date a cancellation is given later, the outage
+still to be booked before it fits before it; `gone` leaves no second of a machine recorded gone that may still be posted, priced or not, up to its stop
 boundary; and `uncarried` lets a resource without a row carry an outage only where its create was settled
 on its machine being gone, and then all of it. -/
 structure SnapOk (e : Env) (db : Db) : Prop where
@@ -2956,6 +2981,8 @@ structure SnapOk (e : Env) (db : Db) : Prop where
   split         : ∀ m mr, db.machines m = some mr →
     mr.meteredSecs + (e.res mr.key).unratedSecs ≤ (e.res mr.key).billedSecs ∧
     mr.absorbedSecs ≤ (e.res mr.key).unratedSecs ∧ mr.absorbedSecs = db.books.outageSecs mr.key
+  clipped       : ∀ m mr, db.machines m = some mr →
+    ∀ d, Clipped (e.res mr.key) mr.meteredSecs mr.absorbedSecs d
   gapNoRow      : ∀ key, Unrecorded db key →
     (e.res key).billedSecs ≤ (e.res key).runUnmetered + (e.res key).outageUnmetered
   fees          : ∀ key, ((e.res key).feesCharged : Int) ≤
@@ -2967,8 +2994,7 @@ structure SnapOk (e : Env) (db : Db) : Prop where
   gone          : ∀ m mr, db.machines m = some mr → mr.gone = true →
     (e.res mr.key).status = .stopped ∧
       (e.res mr.key).unratedSecs ≤ mr.absorbedSecs + (e.res mr.key).late current mr.endsAt false ∧
-      (e.res mr.key).billedSecs ≤ mr.meteredSecs + (e.res mr.key).unratedSecs +
-        (e.res mr.key).late current mr.endsAt true
+      mr.chargeable current (e.res mr.key) = 0
   terminated    : ∀ acc, db.status acc = .terminated → acc ∈ e.terminated
   orders        : ∀ p ∈ db.orders, p.1 ∈ e.issued
   runway        : RunwayOk e.now db
@@ -3843,8 +3869,9 @@ theorem StateWf.live {s : SystemState} (hwf : StateWf s) : SnapOk s.env s.db :=
 /-! ## One store as the world moves on -/
 
 /-- The world moved so that no store's invariant is hurt: what the provider charged, the unmetered
-and unposted counters grew by at least as much, seconds with a rate and seconds without only grew, an
-ordered resource kept its rate, its currency and its start,
+and unposted counters grew by at least as much, seconds with a rate and seconds without only grew, those past
+an instant no faster than all of them, and the no-rate seconds before an instant only where no priced
+second lay past it; an ordered resource kept its rate, its currency and its start,
 nothing stopped came back or ran on, and no ended account or spent id returned. -/
 structure EnvMono (e e' : Env) : Prop where
   now        : e.now ≤ e'.now
@@ -3865,6 +3892,12 @@ structure EnvMono (e e' : Env) : Prop where
     (e'.res key).spans = (e.res key).spans
   terminated : ∀ acc, acc ∈ e.terminated → acc ∈ e'.terminated
   issued     : ∀ o, o ∈ e.issued → o ∈ e'.issued
+  passed     : ∀ key d, secsPast d true (e'.res key).spans + (e.res key).billedSecs +
+      (e'.res key).unratedSecs ≤
+    secsPast d true (e.res key).spans + (e'.res key).billedSecs + (e.res key).unratedSecs ∧
+    ((e'.res key).unratedSecs + secsPast d false (e.res key).spans ≤
+      (e.res key).unratedSecs + secsPast d false (e'.res key).spans ∨
+      secsPast d true (e.res key).spans = 0)
 
 private theorem EnvMono.of_res {e e' : Env} (hn : e.now ≤ e'.now)
     (hr : ∀ key, e'.res key = e.res key)
@@ -3872,11 +3905,74 @@ private theorem EnvMono.of_res {e e' : Env} (hn : e.now ≤ e'.now)
     (hi : ∀ o, o ∈ e.issued → o ∈ e'.issued) : EnvMono e e' :=
   ⟨hn, fun key => by rw [hr key]; omega, fun key => by rw [hr key]; omega,
     fun key h => by rw [hr key]; exact ⟨h, rfl, rfl, rfl⟩, fun key => by rw [hr key]; omega,
-    fun key h => by rw [hr key]; exact ⟨h, rfl, rfl, rfl⟩, ht, hi⟩
+    fun key h => by rw [hr key]; exact ⟨h, rfl, rfl, rfl⟩, ht, hi,
+    fun key d => by rw [hr key]; exact ⟨Nat.le_refl _, .inl (Nat.le_refl _)⟩⟩
 
 private theorem late_eq {res res' : Resource} (h : res'.spans = res.spans) {ends : Option Nat}
     {rated : Bool} : res'.late current ends rated = res.late current ends rated := by
   simp only [Resource.late, h]
+
+private theorem chargeable_eq (mr : MachineRecord) (res : Resource) :
+    mr.chargeable current res =
+      min (res.billedSecs - res.unratedSecs - res.late current mr.endsAt true - mr.meteredSecs)
+        (mr.billableFrom + (res.billedSecs - res.late current mr.endsAt true -
+          res.late current mr.endsAt false) - (mr.billableFrom + mr.meteredSecs + mr.absorbedSecs)) :=
+  rfl
+
+private theorem chargeable_le_priced (mr : MachineRecord) (res : Resource) :
+    mr.chargeable current res ≤
+      res.billedSecs - res.unratedSecs - res.late current mr.endsAt true - mr.meteredSecs :=
+  Nat.min_le_left _ _
+
+private theorem chargeable_congr {mr : MachineRecord} {res res' : Resource}
+    (hb : res'.billedSecs = res.billedSecs) (hu : res'.unratedSecs = res.unratedSecs)
+    (hs : res'.spans = res.spans) : mr.chargeable current res' = mr.chargeable current res := by
+  rw [chargeable_eq, chargeable_eq, late_eq hs, late_eq hs, hb, hu]
+
+/-- An earlier date leaves no more to charge. -/
+private theorem chargeable_anti {mr : MachineRecord} {res : Resource} {ends : Option Nat}
+    (ht : res.late current mr.endsAt true ≤ res.late current ends true)
+    (hf : res.late current mr.endsAt false ≤ res.late current ends false) :
+    ({ mr with endsAt := ends } : MachineRecord).chargeable current res ≤
+      mr.chargeable current res := by
+  rw [chargeable_eq, chargeable_eq]
+  dsimp only
+  omega
+
+/-- What an increment of `dt` seconds leaves to charge. -/
+private theorem chargeable_after {mr mr' : MachineRecord} {res : Resource} {dt : Nat}
+    (hfrom : mr'.billableFrom = mr.billableFrom) (hends : mr'.endsAt = mr.endsAt)
+    (hmet : mr'.meteredSecs = mr.meteredSecs + dt) (habs : mr.absorbedSecs ≤ mr'.absorbedSecs) :
+    mr'.chargeable current res ≤ mr.chargeable current res - dt := by
+  rw [chargeable_eq, chargeable_eq, hfrom, hends, hmet]
+  omega
+
+private theorem secsPast_anti {d d' : Nat} (h : d ≤ d') (rated : Bool) (l : List Span) :
+    secsPast d' rated l ≤ secsPast d rated l := by
+  induction l with
+  | nil => exact Nat.le_refl _
+  | cons p ps ih => simp only [secsPast]; split <;> omega
+
+/-- An increment that books every no-rate second up to the boundary keeps the row behind any instant. -/
+private theorem clipped_step {res : Resource} {metered absorbed dt out : Nat} {ends : Option Nat}
+    (h : ∀ d, Clipped res metered absorbed d)
+    (hdt : dt ≤ res.billedSecs - res.unratedSecs - res.late current ends true - metered)
+    (hout : out = res.unratedSecs - res.late current ends false - absorbed) (d : Nat) :
+    Clipped res (metered + dt) (absorbed + out) d := by
+  have hd := h d
+  unfold Clipped at hd ⊢
+  cases ends with
+  | none =>
+    rw [show res.late current none false = 0 from rfl] at hout
+    omega
+  | some e =>
+    rw [show res.late current (some e) true = secsPast e true res.spans from rfl] at hdt
+    rw [show res.late current (some e) false = secsPast e false res.spans from rfl] at hout
+    rcases Nat.le_total d e with hde | hde
+    · have := secsPast_anti hde false res.spans
+      omega
+    · have := secsPast_anti hde true res.spans
+      omega
 
 private theorem EnvMono.refl (e : Env) : EnvMono e e :=
   .of_res (Nat.le_refl _) (fun _ => rfl) (fun _ h => h) (fun _ h => h)
@@ -3894,6 +3990,12 @@ private theorem SnapOk.mono {e e' : Env} {db : Db} (h : SnapOk e db) (he : EnvMo
   gap := fun m mr hm => by have := h.gap m mr hm; have := he.charged mr.key; omega
   gapNoRow := fun key hk => by have := h.gapNoRow key hk; have := he.charged key; omega
   split := fun m mr hm => by have := h.split m mr hm; have := he.rated mr.key; omega
+  clipped := fun m mr hm d => by
+    have h1 := h.clipped m mr hm d
+    have h2 := h.split m mr hm
+    have h3 := he.passed mr.key d
+    unfold Clipped at h1 ⊢
+    omega
   fees := fun key => by have := h.fees key; have := he.fees key; omega
   unpaid := h.unpaid
   uncarried := fun key hk => (h.uncarried key hk).imp_right (fun ⟨h1, h2, h3⟩ => by
@@ -3902,8 +4004,7 @@ private theorem SnapOk.mono {e e' : Env} {db : Db} (h : SnapOk e db) (he : EnvMo
   gone := fun m mr hm hg => by
     obtain ⟨h1, h2, h3⟩ := h.gone m mr hm hg
     obtain ⟨h4, h5, h6, h7⟩ := he.stopped _ h1
-    rw [late_eq h7, late_eq h7, h5, h6]
-    exact ⟨h4, h2, h3⟩
+    exact ⟨h4, by rw [late_eq h7, h5]; exact h2, (chargeable_congr h6 h5 h7).trans h3⟩
   terminated := fun acc ha => he.terminated acc (h.terminated acc ha)
   orders := fun p hp => he.issued _ (h.orders p hp)
   runway := h.runway.mono he.now
@@ -3932,6 +4033,7 @@ private theorem SnapOk.frame {e : Env} {db db' : Db} {key : ResourceKey} {f : In
     simpa only [Db.machines, hm, this] using h.meter
   gap := by simpa only [Db.machines, hm] using h.gap
   split := by simpa only [Db.machines, hm, hp.outages] using h.split
+  clipped := by simpa only [Db.machines, hm] using h.clipped
   gapNoRow := by simpa only [Unrecorded, Db.machines, hm] using h.gapNoRow
   uncarried := fun k hk' => by
     rw [hp.outages]
@@ -4001,6 +4103,13 @@ private theorem SnapOk.recount {e e' : Env} {db : Db} {key : ResourceKey} {r : R
     rw [hr]; split
     · rename_i he; rw [he] at this ⊢; rw [hsame.2.2.2.2.1, hsame.2.2.2.2.2.1]; exact this
     · exact this
+  clipped := fun m mr hm d => by
+    have := h.clipped m mr hm d
+    rw [hr]; split
+    · rename_i he; rw [he] at this
+      unfold Clipped at this ⊢
+      rw [hsame.2.2.2.2.1, hsame.2.2.2.2.2.1, hsame.2.2.2.2.2.2]; exact this
+    · exact this
   uncarried := fun k hk => (h.uncarried k hk).imp_right (fun ⟨h1, h2, h3⟩ => by
     rw [hr]; split
     · rename_i he; subst he; exact ⟨hsame.1.trans h1, h2.trans hsame.2.2.2.2.2.1.symm, h3⟩
@@ -4013,10 +4122,10 @@ private theorem SnapOk.recount {e e' : Env} {db : Db} {key : ResourceKey} {r : R
   gone := fun m mr hm hg => by
     have := h.gone m mr hm hg
     rw [hr]; split
-    · rename_i he
-      rw [late_eq hsame.2.2.2.2.2.2, late_eq hsame.2.2.2.2.2.2, hsame.1, hsame.2.2.2.2.1,
-        hsame.2.2.2.2.2.1, ← he]
-      exact this
+    · rename_i he; rw [he] at this
+      exact ⟨hsame.1.trans this.1, by
+        rw [late_eq hsame.2.2.2.2.2.2, hsame.2.2.2.2.2.1]; exact this.2.1,
+        (chargeable_congr hsame.2.2.2.2.1 hsame.2.2.2.2.2.1 hsame.2.2.2.2.2.2).trans this.2.2⟩
     · exact this
   terminated := fun acc ha => ht ▸ h.terminated acc ha
   orders := fun p hp => hi ▸ h.orders p hp
@@ -4075,14 +4184,14 @@ private theorem SnapOk.setRow {e : Env} {db db' : Db} {m : MachineId} {mr mr' : 
     (habs : mr.absorbedSecs ≤ mr'.absorbedSecs)
     (hsplit : mr'.meteredSecs + (e.res mr.key).unratedSecs ≤ (e.res mr.key).billedSecs ∧
       mr'.absorbedSecs ≤ (e.res mr.key).unratedSecs)
+    (hclip : ∀ d, Clipped (e.res mr.key) mr'.meteredSecs mr'.absorbedSecs d)
     (hrow : 0 ≤ mr'.providerRate ∧ 0 ≤ mr'.roundingCredit ∧ mr'.roundingCredit < 1 ∧
       mr'.providerRate * (mr'.meteredSecs : Rat) + mr'.roundingCredit ≤
         (b₀.usageComputed mr.key : Rat) + 1)
     (hmet : mr.meteredSecs ≤ mr'.meteredSecs)
     (hgone : mr'.gone = true → (e.res mr.key).status = .stopped ∧
       (e.res mr.key).unratedSecs ≤ mr'.absorbedSecs + (e.res mr.key).late current mr'.endsAt false ∧
-      (e.res mr.key).billedSecs ≤ mr'.meteredSecs + (e.res mr.key).unratedSecs +
-        (e.res mr.key).late current mr'.endsAt true)
+      mr'.chargeable current (e.res mr.key) = 0)
     (hs : db'.statusList = db.statusList) (ho : db'.orders = db.orders)
     (hrun : RunwayOk e.now db') (hu : db'.unresolved = db.unresolved := by rfl) :
     SnapOk e db' where
@@ -4137,6 +4246,14 @@ private theorem SnapOk.setRow {e : Env} {db db' : Db} {m : MachineId} {mr mr' : 
     · simp only [e', ite_false] at hr
       rw [hout, if_neg (fun hk => e' (h.uniqueKey m' m r mr hr hm hk)), Nat.add_zero]
       exact h.split m' r hr
+  clipped := by
+    intro m' r hr
+    rw [machines_set hl] at hr
+    by_cases e' : m' = m
+    · simp only [e', ite_true, Option.some.injEq] at hr
+      subst hr; rw [hkey]; exact hclip
+    · simp only [e', ite_false] at hr
+      exact h.clipped m' r hr
   gapNoRow := fun key hk => h.gapNoRow key (unrecorded_of_set hm hkey hl hk)
   uncarried := fun key hk => by
     have hk' := unrecorded_of_set hm hkey hl hk
@@ -4183,6 +4300,8 @@ private theorem SnapOk.addRow {e : Env} {db db' : Db} {m : MachineId} {mr : Mach
     (hrow : (e.res mr.key).status ≠ .absent ∧ mr.providerRate = (e.res mr.key).rate ∧
       mr.billableFrom = (e.res mr.key).startedAt ∧ mr.currency = (e.res mr.key).currency)
     (hur : (e.res mr.key).unratedSecs ≤ (e.res mr.key).billedSecs)
+    (hpast : ∀ d, secsPast d true (e.res mr.key).spans + (e.res mr.key).unratedSecs ≤
+      (e.res mr.key).billedSecs)
     (hs : db'.statusList = db.statusList) (hz : mr.meteredSecs = 0 ∧ mr.absorbedSecs = 0) (hg : mr.gone = false)
     (hr : 0 ≤ mr.providerRate ∧ 0 ≤ mr.roundingCredit ∧ mr.roundingCredit < 1)
     (hrun : RunwayOk e.now db') (h0 : db.books.outageSecs mr.key = 0)
@@ -4240,6 +4359,16 @@ private theorem SnapOk.addRow {e : Env} {db db' : Db} {m : MachineId} {mr : Mach
       omega
     · simp only [e', ite_false] at hr'
       exact h.split m' r hr'
+  clipped := by
+    intro m' r hr' d
+    rw [machines_set hl] at hr'
+    by_cases e' : m' = m
+    · simp only [e', ite_true, Option.some.injEq] at hr'
+      subst hr'
+      have := hpast d
+      exact .inl (by omega)
+    · simp only [e', ite_false] at hr'
+      exact h.clipped m' r hr' d
   gapNoRow := fun key hk => h.gapNoRow key (unrecorded_of_add hm hl hk)
   uncarried := fun key hk => by
     rw [hb.outages]
@@ -4505,7 +4634,8 @@ private theorem EffectOk.side {s : SystemState} {eff : Effect} {acked : Bool} {e
       exact ⟨hn ▸ this.now, fun k => by rw [hr]; exact this.charged k,
         fun k => by rw [hr]; exact this.fees k, fun k => by rw [hr]; exact this.kept k,
         fun k => by rw [hr]; exact this.rated k, fun k => by rw [hr]; exact this.stopped k,
-        fun k h => ht ▸ this.terminated k h, fun k h => hi ▸ this.issued k h⟩
+        fun k h => ht ▸ this.terminated k h, fun k h => hi ▸ this.issued k h,
+        fun k => by rw [hr]; exact this.passed k⟩
     world := h.world.aside hr ht hn (fun _ h => by simpa only [Env.credentialOf, hc] using h)
     rows := h.rows
     sends := hs.trans h.sends
@@ -4629,7 +4759,8 @@ private theorem snap_rederived {e : Env} {db db' : Db} {m : MachineId} {mr : Mac
   refine h.setRow (mr' := MachineRecord.rederived { mr with fundedBy := o } e.now db'.books m) hm rfl
     ⟨rfl, rfl, rfl⟩ hl (.of_same hw hp _) hw rfl
     (fun k => by simp [Books.outageSecs, (Books.record_eq hp).2, MachineRecord.rederived])
-    (Nat.le_refl _) ⟨hs1.1, hs1.2.1⟩ ⟨h1, h2, h3, ?_⟩ (Nat.le_refl _) (h.gone m mr hm) hs ho
+    (Nat.le_refl _) ⟨hs1.1, hs1.2.1⟩ (h.clipped m mr hm) ⟨h1, h2, h3, ?_⟩ (Nat.le_refl _)
+    (h.gone m mr hm) hs ho
     (h.runway.put h.rate hl hb (h.runway.marked m mr hm)
       (fun _ hd => funding_of_derived (mr := { mr with fundedBy := o }) (h.runway.marked m mr hm) hd)
       (fun hfe => absurd hf hfe) hc) (hu := hu)
@@ -4771,7 +4902,8 @@ private theorem cmdFee_ok {s : SystemState} {eff : Effect} {acked : Bool} {order
             cases acked <;> simp <;> omega
           · subst ha
             refine ⟨Nat.le_refl _, fun k => ?_, fun k => ?_, fun k hk => ?_, fun k => ?_,
-              fun k hk => ?_, fun _ h => h, fun _ h => h⟩ <;> dsimp only <;> rw [res_setRes] <;> split
+              fun k hk => ?_, fun _ h => h, fun _ h => h, fun k d => ?_⟩ <;> dsimp only <;>
+              rw [res_setRes] <;> split
             · rename_i he; rw [he]; simp only [Resource.charge]; omega
             · omega
             · rename_i he; rw [he]; simp [Resource.charge]; omega
@@ -4782,6 +4914,8 @@ private theorem cmdFee_ok {s : SystemState} {eff : Effect} {acked : Bool} {order
             · omega
             · rename_i he; rw [he] at hk ⊢; exact ⟨hk, rfl, rfl, rfl⟩
             · exact ⟨hk, rfl, rfl, rfl⟩
+            · rename_i he; rw [he]; exact ⟨Nat.le_refl _, .inl (Nat.le_refl _)⟩
+            · exact ⟨Nat.le_refl _, .inl (Nat.le_refl _)⟩
       · cases h
 
 private theorem bookOutage_outageSecs (b : Books) (o : Obligation) (n : Nat) (k : ResourceKey) :
@@ -4820,14 +4954,15 @@ private theorem cmdMeter_ok {s : SystemState} {eff : Effect} {acked : Bool} {m :
   · rename_i mr₁ hm₁
     obtain ⟨mr, hm, rfl⟩ := Option.map_eq_some_iff.mp hm₁
     have hlate := late_dated mr s.env m (s.env.res mr.key) true
-    dsimp only [MachineRecord.dated] at h hlate
+    have hlate' := late_dated mr s.env m (s.env.res mr.key) false
+    dsimp only [MachineRecord.dated] at h hlate hlate'
     split at h
     · rename_i hdt
       split at h
       · cases h
       · rename_i b hb
         cases h
-        generalize mr.endsAt.or (s.env.heardDate m) = ends at hdt hb hlate ⊢
+        generalize mr.endsAt.or (s.env.heardDate m) = ends at hdt hb hlate hlate' ⊢
         have hl := hwf.live
         obtain ⟨hr0, hc0, hc1, hbound⟩ := hl.meter m mr hm
         obtain ⟨hsp1, hsp2, _⟩ := hl.split m mr hm
@@ -4841,7 +4976,8 @@ private theorem cmdMeter_ok {s : SystemState} {eff : Effect} {acked : Bool} {m :
             Meter.postedDebit (mr.providerRate * (dt : Rat)) mr.roundingCredit := by
           simpa using hp.usage mr.key
         have hdt1 : dt ≤ (s.env.res mr.key).billedSecs - (s.env.res mr.key).unratedSecs -
-            (s.env.res mr.key).late current ends true - mr.meteredSecs := hdt.1
+            (s.env.res mr.key).late current ends true - mr.meteredSecs :=
+          Nat.le_trans hdt.1 (chargeable_le_priced _ _)
         have hout : MachineRecord.outageOwed current { mr with endsAt := ends } (s.env.res mr.key) =
             (s.env.res mr.key).unratedSecs - (s.env.res mr.key).late current ends false -
               mr.absorbedSecs := rfl
@@ -4863,10 +4999,15 @@ private theorem cmdMeter_ok {s : SystemState} {eff : Effect} {acked : Bool} {m :
             machineList := assocSet s.db.machineList m mr' } := by
           refine hl.setRow (mr' := mr') hm rfl ⟨rfl, rfl, rfl⟩ rfl hp hbw' rfl (fun k => ?_)
             (Nat.le_add_right _ _) ⟨by dsimp only [mr']; omega, by dsimp only [mr']; omega⟩
-            ⟨hr0, Meter.nextCredit_nonneg _ _,
+            (clipped_step (hl.clipped m mr hm) hdt1 hout) ⟨hr0, Meter.nextCredit_nonneg _ _,
             Meter.nextCredit_lt_one _ _, ?_⟩ (Nat.le_add_right _ _)
             (fun hg => ⟨(hl.gone m mr hm hg).1, by
-              have := (hl.gone m mr hm hg).2; dsimp only [mr']; omega⟩) rfl rfl
+              have := (hl.gone m mr hm hg).2.1; dsimp only [mr']; omega, by
+              have h1 : mr'.chargeable current (s.env.res mr.key) ≤ _ :=
+                chargeable_after (mr := { mr with endsAt := ends }) rfl rfl rfl (Nat.le_add_right _ _)
+              have h2 := chargeable_anti hlate hlate'
+              have h3 := (hl.gone m mr hm hg).2.2
+              omega⟩) rfl rfl
             (hl.runway.put (mr' := mr') hl.rate rfl (fun m₁ r₁ _ _ => hsh'.row m₁ r₁) ?_
               (fun hg hd => (hsh'.row m mr).1 hg (hl.runway.backed m mr hm hg hd)) (fun hf => ?_)
               hl.runway.creates)
@@ -4935,8 +5076,7 @@ private theorem row_ok {s : SystemState} {acked : Bool} {m : MachineId} {mr mr' 
     (hgone : mr'.gone = true → (s.env.res mr.key).status = .stopped ∧
       (s.env.res mr.key).unratedSecs ≤
         mr'.absorbedSecs + (s.env.res mr.key).late current mr'.endsAt false ∧
-      (s.env.res mr.key).billedSecs ≤ mr'.meteredSecs + (s.env.res mr.key).unratedSecs +
-        (s.env.res mr.key).late current mr'.endsAt true)
+      mr'.chargeable current (s.env.res mr.key) = 0)
     (hl : db.machineList = assocSet s.db.machineList m mr') (hb : db.books = s.db.books)
     (hs : db.statusList = s.db.statusList) (hu : db.unresolved = s.db.unresolved)
     (hr : db.reports = s.db.reports) (hi : db.incident = s.db.incident)
@@ -4950,6 +5090,7 @@ private theorem row_ok {s : SystemState} {acked : Bool} {m : MachineId} {mr mr' 
   refine .store hwf (hwf.live.setRow hm hkey ⟨hrate, hfrom.1, hfrom.2.1⟩ hl
     (.of_same (hb ▸ hwf.live.books) (by rw [hb]) _) (hb ▸ hwf.live.books) rfl
     (fun k => by rw [hb, hfrom.2.2]; simp) (by omega) (by omega)
+    (by rw [hmet, hfrom.2.2]; exact hwf.live.clipped m mr hm)
     ⟨hrate ▸ h1, hc0, ?_, ?_⟩ (by omega) hgone hs ho
     (hwf.live.runway.put hwf.live.rate hl (fun _ _ _ _ => by rw [hb]; exact .of_eq rfl) ?_
       (by rw [hb]; exact hback) (by rw [hb]; exact hspent)
@@ -4988,7 +5129,9 @@ private theorem onRow_ok {s : SystemState} {eff : Effect} {acked : Bool} {m : Ma
         simp only [Books.usable, ht, ho]
       refine row_ok hwf hm hk hr ⟨hfrom.1, hfrom.2.1, hfrom.2.2.1⟩ hmet ?_ ?_
         (fun h => by
-          rw [hfrom.2.2.1, hfrom.2.2.2, hmet]; exact hwf.live.gone m mr hm (hg ▸ h))
+          obtain ⟨h1, h2, h3⟩ := hwf.live.gone m mr hm (hg ▸ h)
+          refine ⟨h1, by rw [hfrom.2.2.1, hfrom.2.2.2]; exact h2, ?_⟩
+          rw [chargeable_eq, hfrom.1, hfrom.2.2.1, hfrom.2.2.2, hmet]; exact h3)
         rfl rfl rfl rfl rfl rfl rfl rfl (fun h1 h2 => ?_) (fun h1 => ?_)
         (by exact (Keeps.set (db' := { s.db with
             machineList := assocSet s.db.machineList m mr' }) hm hk hfe rfl rfl (fun _ h => h)).held)
@@ -5049,7 +5192,7 @@ private theorem envMono_start {e : Env} {key : ResourceKey} (he : EnvOk e) (orde
     EnvMono e (e.setRes key (.start order cur rate e.now fees false)) := by
   have hz := he.idle key h
   refine ⟨Nat.le_refl _, fun k => ?_, fun k => ?_, fun k hk => ?_, fun k => ?_, fun k hk => ?_,
-      fun _ h => h, fun _ h => h⟩ <;>
+      fun _ h => h, fun _ h => h, fun k d => ?_⟩ <;>
     rw [res_setRes] <;> split
   · rename_i hk; rw [hk, hz]; simp [Resource.start]
   · omega
@@ -5061,6 +5204,8 @@ private theorem envMono_start {e : Env} {key : ResourceKey} (he : EnvOk e) (orde
   · omega
   · rename_i he; rw [he, h] at hk; cases hk
   · exact ⟨hk, rfl, rfl, rfl⟩
+  · rename_i hk; rw [hk, hz]; simp [Resource.start, secsPast]
+  · exact ⟨Nat.le_refl _, .inl (Nat.le_refl _)⟩
 
 private theorem EnvOk.start {e : Env} {key : ResourceKey} (h : EnvOk e) {order : OperationId}
     {cur : CurrencyId} {rate : Rat} {fees : Nat} {posted : Bool} (hr : 0 < rate) (hne : key.1 ∉ e.terminated)
@@ -5192,7 +5337,7 @@ private theorem cmdProvision_ok {s : SystemState} {eff : Effect} {acked : Bool} 
           refine hs0.addRow hm (by simpa only [freshRow, MachineRecord.rederived, hkey] using hno) hl
             (Int.natCast_nonneg r.fees)
             (by subst hdb; simpa only [freshRow, MachineRecord.rederived, hkey] using hp)
-            (by subst hdb; rfl) ?_ ?_ (by subst hdb; rfl) ⟨rfl, rfl⟩ rfl ⟨Rat.le_of_lt hr, hcr⟩
+            (by subst hdb; rfl) ?_ ?_ ?_ (by subst hdb; rfl) ⟨rfl, rfl⟩ rfl ⟨Rat.le_of_lt hr, hcr⟩
             (runway_fresh (seen := (Resource.start order cur rate s.env.now r.fees acked).seen)
               (credit := credit)
               (att := att) hlive.runway hlive.rate (by rw [hbk, hmach]; exact hl)
@@ -5205,6 +5350,8 @@ private theorem cmdProvision_ok {s : SystemState} {eff : Effect} {acked : Bool} 
             (fun x hx => by subst hdb; exact hx)
           · simp [freshRow, MachineRecord.rederived, hkey, res_setRes, Resource.start, Resource.seen]
           · simp [freshRow, MachineRecord.rederived, hkey, res_setRes, Resource.start, Resource.seen]
+          · intro d
+            simp [freshRow, MachineRecord.rederived, hkey, res_setRes, Resource.start, secsPast]
         have hnew : db.machines m = some
             (freshRow s.env.now b r (Resource.start order cur rate s.env.now r.fees acked).seen
               credit att) := by
@@ -5456,7 +5603,8 @@ private theorem cmdObserved_ok {s : SystemState} {eff : Effect} {acked : Bool} {
         have hpast := hwf.world.past _ hst
         have hs1 : SnapOk s.env db :=
           hl.addRow hm hno hml (Int.natCast_nonneg r.fees) (by subst hdb; exact hp)
-            (by subst hdb; rfl) ⟨hst, rfl, rfl, rfl⟩ (hwf.world.unrated _) (by subst hdb; rfl)
+            (by subst hdb; rfl) ⟨hst, rfl, rfl, rfl⟩ (hwf.world.unrated _)
+            (fun d => (hwf.world.dated _ d).2.1) (by subst hdb; rfl)
             ⟨rfl, rfl⟩ rfl
             ⟨Rat.le_of_lt (hwf.world.rated _ hst), hcr⟩
             (runway_fresh hl.runway hl.rate (by rw [hml, hbk])
@@ -5799,8 +5947,8 @@ private theorem cmdEpisode_ok {s : SystemState} {eff : Effect} {acked : Bool} {e
             have h2 := late_dated mr s.env ep.machine (s.env.res mr.key) true
             have h3 := late_dated mr s.env ep.machine (s.env.res mr.key) false
             exact ⟨h1.1, Nat.le_trans h1.2.1 (Nat.add_le_add_left h3 _),
-              Nat.le_trans h1.2.2 (Nat.add_le_add_left h2 _)⟩) rfl rfl rfl rfl rfl rfl
-          rfl rfl (fun hg hd => ?_) (fun hf => ?_)
+              Nat.le_zero.mp (Nat.le_trans (chargeable_anti h2 h3) (Nat.le_of_eq h1.2.2))⟩)
+          rfl rfl rfl rfl rfl rfl rfl rfl (fun hg hd => ?_) (fun hf => ?_)
           (held_set hep (by rfl) hm rfl rfl (fun hs => ?_) (fun e hne hf => ?_))
           (shut_set hep rfl (fun r hr => absurd (by rw [hr]; rfl) hc.2.1)))
           (fun _ => rfl) rfl rfl rfl rfl rfl
@@ -5857,11 +6005,18 @@ private theorem cmdGone_ok {s : SystemState} {eff : Effect} {acked : Bool} {m : 
       have hl := hwf.live
       have hsp := hl.split m mr hm
       obtain ⟨hr0, hc0, hc1, hbound⟩ := hl.meter m mr hm
-      have hdt : MachineRecord.chargeable current { mr with endsAt := ends } (s.env.res mr.key) =
+      have hdt : MachineRecord.chargeable current { mr with endsAt := ends } (s.env.res mr.key) ≤
           (s.env.res mr.key).billedSecs - (s.env.res mr.key).unratedSecs -
-            (s.env.res mr.key).late current ends true - mr.meteredSecs := rfl
+            (s.env.res mr.key).late current ends true - mr.meteredSecs := chargeable_le_priced _ _
+      have hleft : ∀ x : MachineRecord, x.billableFrom = mr.billableFrom → x.endsAt = ends →
+          x.meteredSecs = mr.meteredSecs +
+            MachineRecord.chargeable current { mr with endsAt := ends } (s.env.res mr.key) →
+          mr.absorbedSecs ≤ x.absorbedSecs → x.chargeable current (s.env.res mr.key) = 0 :=
+        fun x h1 h2 h3 h4 => Nat.le_zero.mp (Nat.le_trans
+          (chargeable_after (mr := { mr with endsAt := ends }) h1 h2 h3 h4)
+          (Nat.le_of_eq (Nat.sub_self _)))
       generalize MachineRecord.chargeable current { mr with endsAt := ends }
-        (s.env.res mr.key) = dt at h hdt
+        (s.env.res mr.key) = dt at h hdt hleft
       split at h
       · cases h
       rename_i b hb
@@ -5907,8 +6062,10 @@ private theorem cmdGone_ok {s : SystemState} {eff : Effect} {acked : Bool} {m : 
           episodeList := eps } := by
         refine hl.setRow (mr' := mr') hm rfl ⟨rfl, rfl, rfl⟩ rfl hp hbw rfl (fun k => ?_)
           (Nat.le_add_right _ _) ⟨by dsimp only [mr']; omega, by dsimp only [mr']; omega⟩
+          (clipped_step (hl.clipped m mr hm) hdt hout)
           ⟨hr0, Meter.nextCredit_nonneg _ _, Meter.nextCredit_lt_one _ _, ?_⟩ (Nat.le_add_right _ _)
-          (fun _ => ⟨hst, by dsimp only [mr']; omega, by dsimp only [mr']; omega⟩) rfl rfl
+          (fun _ => ⟨hst, by dsimp only [mr']; omega,
+            hleft mr' rfl rfl rfl (Nat.le_add_right _ _)⟩) rfl rfl
           (hl.runway.put (mr' := mr') hl.rate rfl (fun m₁ r₁ _ _ => hsh'.row m₁ r₁) ?_
             (fun hg => by cases hg) (fun hf => absurd rfl hf) hl.runway.creates)
         · have h1 := hsecs k
@@ -6023,7 +6180,8 @@ private theorem cmdTerminated_ok {s : SystemState} {eff : Effect} {acked : Bool}
     have hmono : EnvMono s.env e' := by
       refine ⟨by subst he; exact Nat.le_refl _, fun key => ?_, fun key => ?_, fun key hk => ?_,
         fun key => ?_, fun key hk => ?_, fun a ha => by
-        rw [hterm]; exact List.mem_cons_of_mem _ ha, fun o ho => by subst he; exact ho⟩
+        rw [hterm]; exact List.mem_cons_of_mem _ ha, fun o ho => by subst he; exact ho,
+        fun key d => ?_⟩
       · rw [hres]; split <;> (try dsimp only) <;> omega
       · rw [hres]; split <;> (try dsimp only) <;> omega
       · rw [hres]; split
@@ -6033,6 +6191,7 @@ private theorem cmdTerminated_ok {s : SystemState} {eff : Effect} {acked : Bool}
       · rw [hres]; split
         · exact ⟨rfl, rfl, rfl, rfl⟩
         · exact ⟨hk, rfl, rfl, rfl⟩
+      · rw [hres]; split <;> exact ⟨Nat.le_refl _, .inl (Nat.le_refl _)⟩
     have hnb : ∀ key, (e'.res key).status = .billing →
         (s.env.res key).status = .billing ∧ e'.res key = s.env.res key ∧ key.1 ≠ acc := by
       intro key hb
@@ -7724,10 +7883,10 @@ private theorem sameLife_elapse (e : Env) (dt : Nat) (outage : Bool) (priced : L
   · unfold Resource.elapse; split <;> rfl
   · unfold Resource.elapse; split <;> rfl
 
-private theorem envMono_elapse (e : Env) (dt : Nat) (outage : Bool) (priced : List CurrencyId) :
-    EnvMono e (e.elapse dt outage priced) := by
+private theorem envMono_elapse {e : Env} (he : EnvOk e) (dt : Nat) (outage : Bool)
+    (priced : List CurrencyId) : EnvMono e (e.elapse dt outage priced) := by
   refine ⟨Nat.le_add_right _ _, fun key => ?_, fun key => ?_, fun key h => ?_, fun key => ?_,
-    fun key h => ?_, fun _ h => h, fun _ h => h⟩ <;> rw [res_elapse]
+    fun key h => ?_, fun _ h => h, fun _ h => h, fun key d => ?_⟩ <;> rw [res_elapse]
   · unfold Resource.elapse
     split
     · cases outage <;> simp <;> omega
@@ -7740,6 +7899,12 @@ private theorem envMono_elapse (e : Env) (dt : Nat) (outage : Bool) (priced : Li
   · rw [elapse_status]
     refine ⟨h, ?_⟩
     unfold Resource.elapse; rw [if_neg (by rw [h]; decide)]; exact ⟨rfl, rfl, rfl⟩
+  · have := he.dated key d
+    unfold Resource.elapse; split
+    · dsimp only
+      by_cases hp : (e.res key).currency ∈ priced <;> simp only [secsPast, hp, decide_true,
+        decide_false, ite_true, ite_false, Bool.true_eq_false, Bool.false_eq_true] <;> omega
+    · exact ⟨Nat.le_refl _, .inl (Nat.le_refl _)⟩
 
 private theorem EnvOk.elapse {e : Env} (h : EnvOk e) (dt : Nat) (outage : Bool)
     (priced : List CurrencyId) : EnvOk (e.elapse dt outage priced) := by
@@ -7874,7 +8039,8 @@ private theorem stopAt_wf {s : SystemState} {d d' : List AccountId} {e : Env} (k
   refine world_wf (s := { s with env := e, lastDispatches := d }) h ⟨⟨by rw [hn]; exact Nat.le_refl _,
       fun k => ?_, fun k => ?_, fun k hk => ?_, fun k => ?_, fun k hk => ⟨hlife.stopped k hk, ?_⟩,
       by rw [hl]; exact fun _ h => h,
-      by rw [hl]; exact fun _ h => h⟩, ⟨fun k hk hs => ?_, fun k hs => ?_, fun k hk => ?_, fun k => ?_,
+      by rw [hl]; exact fun _ h => h, fun k d => ?_⟩,
+      ⟨fun k hk hs => ?_, fun k hs => ?_, fun k hk => ?_, fun k => ?_,
       fun k hs => ?_, fun k => ?_, fun k => ?_, fun k d => ?_⟩,
       ⟨h.calls.same (by rw [hcl]; exact fun _ h => h) hn
       (by rw [hl]) (by rw [hl]; exact fun _ h => List.mem_append_right _ h) (by rw [hl]), fun c hx => ⟨c, by rw [hcl] at hx; exact hx, rfl, rfl⟩⟩,
@@ -7898,6 +8064,9 @@ private theorem stopAt_wf {s : SystemState} {d d' : List AccountId} {e : Env} (k
   · dsimp only; rw [hr]; split
     · rename_i hy; rw [hy.1]; exact ⟨rfl, rfl, rfl⟩
     · exact ⟨rfl, rfl, rfl⟩
+  · dsimp only; rw [hr]; split
+    · rename_i hy; rw [hy.1]; exact ⟨Nat.le_refl _, .inl (Nat.le_refl _)⟩
+    · exact ⟨Nat.le_refl _, .inl (Nat.le_refl _)⟩
   · exact hw.ended k (by rw [hl] at hk; exact hk) (hst k hs).1
   · have := hw.configured k (hst k hs).1
     rw [hl]; exact this
@@ -7947,9 +8116,9 @@ private theorem stepFailover_wf {s s' : SystemState} {req : Establishment} {outa
     {replica : WalHistory.Replica} {acked : Bool} (hwf : StateWf s)
     (h : stepFailover current s req outageSecs replica acked = some s') : StateWf s' := by
   have hmono : EnvMono s.env (outageEnv s.env outageSecs) := by
-    have := envMono_elapse s.env outageSecs true []
+    have := envMono_elapse hwf.world outageSecs true []
     exact ⟨this.now, this.charged, this.fees, this.kept, this.rated, this.stopped, this.terminated,
-      this.issued⟩
+      this.issued, this.passed⟩
   have hlife : SameLife s.env (outageEnv s.env outageSecs) :=
     have := sameLife_elapse s.env outageSecs true []
     ⟨this.absent, this.stopped, this.order, this.seen⟩
@@ -8123,7 +8292,7 @@ private theorem land_wf {s : SystemState} {order : OperationId} {q : CreateCall}
         creates := s.env.creates.filter (fun x => decide (x.order ≠ order)) } := by
     have := envMono_start hwf.world q.order q.currency q.rate q.fees ha
     exact ⟨this.now, this.charged, this.fees, this.kept, this.rated, this.stopped, this.terminated,
-      this.issued⟩
+      this.issued, this.passed⟩
   have hsub : ∀ x ∈ s.env.creates.filter (fun x => decide (x.order ≠ order)),
       x ∈ s.env.creates ∧ x.order ≠ q.order := fun x hx => by
     obtain ⟨h1, h2⟩ := List.mem_filter.mp hx
@@ -8216,7 +8385,7 @@ private theorem step_wf {s s' : SystemState} {ev : Event} (hwf : StateWf s)
   | elapse dt priced =>
     cases h
     have hl := sameLife_elapse s.env dt false priced
-    refine world_wf hwf ⟨envMono_elapse _ _ _ _, hwf.world.elapse _ _ _, hwf.calls.elapse _ _ _,
+    refine world_wf hwf ⟨envMono_elapse hwf.world _ _ _, hwf.world.elapse _ _ _, hwf.calls.elapse _ _ _,
       hwf.facts.quiet hl (fun _ h => h) (fun _ h => h) rfl⟩ (fun key hb => ?_)
       (fun _ h => h.quiet hl (fun _ h => h) (fun _ h => h)) rfl
     rw [res_elapse, elapse_status] at hb; exact hb
@@ -8456,6 +8625,7 @@ theorem reach_wf {s : SystemState} (hr : Reach current s) : StateWf s := by
           meter := fun _ _ h => by cases h
           gap := fun _ _ h => by cases h
           split := fun _ _ h => by cases h
+          clipped := fun _ _ h => by cases h
           gapNoRow := fun _ _ => Nat.le_refl 0
           uncarried := fun _ _ => .inl rfl
           fees := fun _ => Int.le_refl 0
@@ -9723,15 +9893,24 @@ theorem outage_time_is_not_chargeable {s s' : SystemState} {m : MachineId} {mr :
   have hl := (reach_wf hr).live
   have hcur := (hl.row m mr hm).2.2.2
   obtain ⟨h1, h2, _⟩ := hl.split m mr hm
+  have hw := (reach_wf hr).world.dated mr.key
   cases hStep
   dsimp only
   rw [res_elapse]
   rw [hcur] at hout
   by_cases hb : (s.env.res mr.key).status = .billing
   · refine ⟨?_, fun _ hn => ?_⟩
-    · cases he : mr.endsAt <;> simp only [MachineRecord.chargeable, Resource.late, current, ite_true,
-        Resource.elapse, hb, if_neg hout, he, secsPast, decide_eq_false hout, Bool.false_eq_true,
-        ite_false] <;> omega
+    · cases he : mr.endsAt with
+      | none =>
+        rw [chargeable_eq, chargeable_eq]
+        simp only [Resource.late, current, ite_true, Resource.elapse, hb, if_neg hout, he]
+        omega
+      | some d =>
+        have := hw d
+        rw [chargeable_eq, chargeable_eq]
+        simp only [Resource.late, current, ite_true, Resource.elapse, hb, if_neg hout, he, secsPast,
+          decide_eq_false hout, Bool.false_eq_true, ite_false]
+        omega
     · simp only [MachineRecord.outageOwed, Resource.late, current, ite_true, Resource.elapse, hb,
         if_neg hout, hn]
       omega
@@ -9841,9 +10020,10 @@ private theorem nextCredit_zero {rate credit : Rat} (h0 : 0 ≤ credit) (h1 : cr
 posts the priced seconds the provider billed up to the stop boundary and no posting had covered, at the
 machine's rate and with the credit carried over from the last one, and records the no-rate seconds up to
 there as the operator's. The row it leaves has no second of either kind left to account for. Where every
-priced second was posted already there is no increment: "an increment whose end instant is at or before
-that mark MUST be discarded, not posted", so no posting is made and the credit stands. Without a
-cancellation date the boundary is the stop itself, and the row accounts for every billed second. -/
+priced second was posted already, or the mark is at the boundary, there is no increment: "an increment
+whose end instant is at or before that mark MUST be discarded, not posted", so no posting is made and the
+credit stands. Without a cancellation date the boundary is the stop itself, and the row accounts for every
+billed second. -/
 @[req "LDG-38"]
 theorem machine_exit_posts_its_priced_increment {s s' : SystemState} {m : MachineId}
     {mr : MachineRecord} {acked : Bool} {dt : Nat} (hr : Reach current s)
@@ -9867,8 +10047,12 @@ theorem machine_exit_posts_its_priced_increment {s s' : SystemState} {m : Machin
   have hwf := reach_wf hr
   obtain ⟨h1, h2, h3⟩ := hwf.live.split m mr hm
   obtain ⟨hr0, hc0, hc1, _⟩ := hwf.live.meter m mr hm
-  have hch : dt = (s.env.res mr.key).billedSecs - (s.env.res mr.key).unratedSecs -
-      (s.env.res mr.key).late current (mr.dated s.env m).endsAt true - mr.meteredSecs := hdt
+  have hch : dt = min ((s.env.res mr.key).billedSecs - (s.env.res mr.key).unratedSecs -
+        (s.env.res mr.key).late current (mr.dated s.env m).endsAt true - mr.meteredSecs)
+      (mr.billableFrom + ((s.env.res mr.key).billedSecs -
+        (s.env.res mr.key).late current (mr.dated s.env m).endsAt true -
+        (s.env.res mr.key).late current (mr.dated s.env m).endsAt false) -
+        (mr.billableFrom + mr.meteredSecs + mr.absorbedSecs)) := hdt
   have howed : (mr.dated s.env m).outageOwed current (s.env.res mr.key) =
       (s.env.res mr.key).unratedSecs -
         (s.env.res mr.key).late current (mr.dated s.env m).endsAt false - mr.absorbedSecs := rfl
@@ -9894,9 +10078,9 @@ theorem machine_exit_posts_its_priced_increment {s s' : SystemState} {m : Machin
             s.db.books.outageSecs mr.key from rfl, ← h3]
           omega)
         refine ⟨_, assocGet_set_self _ _ _, rfl, rfl, rfl, rfl, ?_, ?_, ?_, hbooked, fun hn => ⟨?_, ?_⟩⟩
-        · show (s.env.res mr.key).billedSecs - (s.env.res mr.key).unratedSecs -
-            (s.env.res mr.key).late current (mr.dated s.env m).endsAt true - (mr.meteredSecs + dt) = 0
-          omega
+        · exact Nat.le_zero.mp (Nat.le_trans
+            (chargeable_after (mr := mr.dated s.env m) (dt := dt) rfl rfl rfl (Nat.le_add_right _ _))
+            (Nat.le_of_eq (by rw [← hdt]; exact Nat.sub_self _)))
         · show (s.env.res mr.key).unratedSecs -
             (s.env.res mr.key).late current (mr.dated s.env m).endsAt false -
             (mr.absorbedSecs + (mr.dated s.env m).outageOwed current (s.env.res mr.key)) = 0
@@ -9907,7 +10091,8 @@ theorem machine_exit_posts_its_priced_increment {s s' : SystemState} {m : Machin
           rw [hl]
           refine hpost.imp (fun ⟨h4, h5⟩ => ⟨h4, show b.postings = _ by rw [h5], ?_⟩) id
           rw [h4]; exact nextCredit_zero hc0 hc1
-        · rw [hn, show (s.env.res mr.key).late current none true = 0 from rfl] at hch
+        · rw [hn, show (s.env.res mr.key).late current none true = 0 from rfl,
+            show (s.env.res mr.key).late current none false = 0 from rfl] at hch
           show mr.meteredSecs + dt + (s.env.res mr.key).unratedSecs = (s.env.res mr.key).billedSecs
           omega
         · refine hbooked.trans ?_
@@ -9916,15 +10101,13 @@ theorem machine_exit_posts_its_priced_increment {s s' : SystemState} {m : Machin
     · cases hStep
   · cases hStep
 
-/-- `LDG-38`, in every reachable state, failovers included: a machine recorded gone has no priced
-second left before its stop boundary that no posting covers. -/
+/-- `LDG-38`, in every reachable state, failovers included: a machine recorded gone has no priced second
+left between its mark and its stop boundary that no posting covers. -/
 @[req "LDG-38"]
 theorem gone_machine_has_no_unposted_priced_time {s : SystemState} {m : MachineId}
     {mr : MachineRecord} (hr : Reach current s) (hm : s.db.machines m = some mr)
-    (hg : mr.gone = true) : mr.chargeable current (s.env.res mr.key) = 0 := by
-  have := ((reach_wf hr).live.gone m mr hm hg).2.2
-  simp only [MachineRecord.chargeable, current, ite_true] at this ⊢
-  omega
+    (hg : mr.gone = true) : mr.chargeable current (s.env.res mr.key) = 0 :=
+  ((reach_wf hr).live.gone m mr hm hg).2.2
 
 /-- `LDG-38`: a gone-write replayed on a machine already recorded gone finds its mark at the last
 increment's end. It posts nothing at all, not even a posting of zero, records no second twice and leaves
@@ -9941,41 +10124,128 @@ theorem replayed_exit_posts_nothing {s s' : SystemState} {m : MachineId} {mr : M
   have h3 := ((reach_wf hr).live.split m mr hm).2.2
   have h4 := late_dated mr s.env m (s.env.res mr.key) true
   have h5 := late_dated mr s.env m (s.env.res mr.key) false
-  have hz : 0 = (mr.dated s.env m).chargeable current (s.env.res mr.key) := by
-    show 0 = (s.env.res mr.key).billedSecs - (s.env.res mr.key).unratedSecs -
-      (s.env.res mr.key).late current (mr.dated s.env m).endsAt true - mr.meteredSecs
-    omega
+  have hz : 0 = (mr.dated s.env m).chargeable current (s.env.res mr.key) :=
+    (Nat.le_zero.mp (Nat.le_trans (chargeable_anti h4 h5) (Nat.le_of_eq h2))).symm
   obtain ⟨mr', k1, k2, _, _, k3, _, _, k4, k5, _⟩ :=
     machine_exit_posts_its_priced_increment hr hm hz hStep
   obtain ⟨_, k6, k7⟩ := k4.resolve_right (fun h => h.1 rfl)
   exact ⟨k6, by rw [k5]; omega, mr', k1, k2, k3, k7⟩
 
+/-- What a meter posting or a gone-write does to its row and its books: `dt` seconds charged, no more than
+may be, and every no-rate second still owed. With neither the books are not touched. -/
+private theorem increment_moves_the_mark {s s' : SystemState} {m : MachineId} {mr : MachineRecord}
+    {cmd : Command} {acked : Bool} (hm : s.db.machines m = some mr)
+    (hcmd : cmd = .recordGone m ∨ ∃ dt, cmd = .meterMachine m dt)
+    (hStep : Step current s (.exec cmd acked) s') :
+    ∃ mr' dt, s'.db.machines m = some mr' ∧
+      dt ≤ (mr.dated s.env m).chargeable current (s.env.res mr.key) ∧
+      mr'.billableFrom = mr.billableFrom ∧ mr'.meteredSecs = mr.meteredSecs + dt ∧
+      mr'.absorbedSecs = mr.absorbedSecs + (mr.dated s.env m).outageOwed current (s.env.res mr.key) ∧
+      (dt = 0 → (mr.dated s.env m).outageOwed current (s.env.res mr.key) = 0 →
+        s'.db.books = s.db.books) := by
+  have hbooks : ∀ {b : Books} {dt : Nat},
+      bookIncrement current s.db.books m (mr.dated s.env m) dt = some b → dt = 0 →
+      (mr.dated s.env m).outageOwed current (s.env.res mr.key) = 0 →
+      bookOutage b ((mr.dated s.env m).usage m)
+        ((mr.dated s.env m).outageOwed current (s.env.res mr.key)) = s.db.books := by
+    intro b dt hb h0 h1
+    subst h0
+    cases (hb : some s.db.books = some b)
+    rw [h1]; rfl
+  unfold Step at hStep
+  rcases hcmd with rfl | ⟨dt, rfl⟩
+  · simp only [step?, applyCommand, cmdGone, hm, Option.map_some] at hStep
+    split at hStep
+    · split at hStep
+      · split at hStep
+        · cases hStep
+        · rename_i b hb
+          cases hStep
+          rw [db_commit]
+          exact ⟨_, _, assocGet_set_self _ _ _, Nat.le_refl _, rfl, rfl, rfl, hbooks hb⟩
+      · cases hStep
+    · cases hStep
+  · simp only [step?, applyCommand, cmdMeter, hm, Option.map_some] at hStep
+    split at hStep
+    · split at hStep
+      · rename_i hc
+        split at hStep
+        · cases hStep
+        · rename_i b hb
+          cases hStep
+          rw [db_commit]
+          exact ⟨_, _, assocGet_set_self _ _ _, hc.1, rfl, rfl, rfl, hbooks hb⟩
+      · cases hStep
+    · cases hStep
+
+/-- Charging what may be charged and booking what is owed never crosses the earlier of the cancellation's
+date and the last second billed. -/
+private theorem increment_within_the_boundary {s : SystemState} {m : MachineId} {mr : MachineRecord}
+    {d dt : Nat} (hr : Reach current s) (hm : s.db.machines m = some mr)
+    (hd : (mr.dated s.env m).endsAt = some d)
+    (hdt : dt ≤ (mr.dated s.env m).chargeable current (s.env.res mr.key)) :
+    mr.mark + dt + (mr.dated s.env m).outageOwed current (s.env.res mr.key) ≤
+      max mr.mark (min d ((s.env.res mr.key).startedAt + (s.env.res mr.key).billedSecs)) := by
+  have hwf := reach_wf hr
+  obtain ⟨h1, h2, h3⟩ := hwf.world.dated mr.key d
+  have h4 := hwf.live.clipped m mr hm d
+  have h5 := (hwf.live.row m mr hm).2.2.1
+  have howed : (mr.dated s.env m).outageOwed current (s.env.res mr.key) =
+      (s.env.res mr.key).unratedSecs - secsPast d false (s.env.res mr.key).spans -
+        mr.absorbedSecs := by
+    show (s.env.res mr.key).unratedSecs -
+      (s.env.res mr.key).late current (mr.dated s.env m).endsAt false - mr.absorbedSecs = _
+    rw [hd]; rfl
+  replace hdt : dt ≤ min ((s.env.res mr.key).billedSecs - (s.env.res mr.key).unratedSecs -
+        secsPast d true (s.env.res mr.key).spans - mr.meteredSecs)
+      (mr.billableFrom + ((s.env.res mr.key).billedSecs -
+        secsPast d true (s.env.res mr.key).spans - secsPast d false (s.env.res mr.key).spans) -
+        (mr.billableFrom + mr.meteredSecs + mr.absorbedSecs)) := by
+    rw [chargeable_eq, hd] at hdt; exact hdt
+  rw [howed]
+  unfold Clipped at h4
+  unfold MachineRecord.mark
+  omega
+
 /-- `LDG-38`: "the stop boundary is the earlier of its `effective_cancellation_date` and any gone
 observation". Once the provider has answered a cancellation with a date, neither the meter nor the
 gone-write takes the machine's mark past the earlier of that date and the last second the provider
-billed. The mark never moves back, so one already past the date when the answer came stays there. -/
+billed. The mark counts every second closed, the ones charged and the ones booked as an outage, so no
+outage makes room for a debit. It never moves back: one already past the date when the answer came stays
+where it is. -/
 @[req "LDG-38"]
 theorem no_posting_past_the_cancellation_date {s s' : SystemState} {m : MachineId}
     {mr : MachineRecord} {d : Nat} {cmd : Command} {acked : Bool} (hr : Reach current s)
     (hm : s.db.machines m = some mr) (hd : (mr.dated s.env m).endsAt = some d)
     (hcmd : cmd = .recordGone m ∨ ∃ dt, cmd = .meterMachine m dt)
     (hStep : Step current s (.exec cmd acked) s') :
-    ∃ mr', s'.db.machines m = some mr' ∧ mr.meteredSecs ≤ mr'.meteredSecs ∧
-      mr'.meteredSecs ≤ max mr.meteredSecs (min d ((s.env.res mr.key).startedAt +
-        (s.env.res mr.key).billedSecs) - (s.env.res mr.key).startedAt) := by
-  have hc : (mr.dated s.env m).chargeable current (s.env.res mr.key) =
-      (s.env.res mr.key).billedSecs - (s.env.res mr.key).unratedSecs -
-        secsPast d true (s.env.res mr.key).spans - mr.meteredSecs := by
-    show (s.env.res mr.key).billedSecs - (s.env.res mr.key).unratedSecs -
-      (s.env.res mr.key).late current (mr.dated s.env m).endsAt true - mr.meteredSecs = _
-    rw [hd]; rfl
-  obtain ⟨h1, _, h3⟩ := (reach_wf hr).world.dated mr.key d
-  rcases hcmd with rfl | ⟨dt, rfl⟩
-  · obtain ⟨mr', k1, _, _, _, k2, _⟩ := machine_exit_posts_its_priced_increment hr hm rfl hStep
-    exact ⟨mr', k1, by omega, by omega⟩
-  · obtain ⟨mr₁, mr', k0, k1, k2, k3, _⟩ := meter_charges_rated_time_alone hr hStep
-    rw [hm] at k0; cases k0
-    exact ⟨mr', k1, by omega, by omega⟩
+    ∃ mr', s'.db.machines m = some mr' ∧ mr.mark ≤ mr'.mark ∧
+      mr'.mark ≤ max mr.mark
+        (min d ((s.env.res mr.key).startedAt + (s.env.res mr.key).billedSecs)) := by
+  obtain ⟨mr', dt, k1, k2, k3, k4, k5, _⟩ := increment_moves_the_mark hm hcmd hStep
+  have h := increment_within_the_boundary hr hm hd k2
+  refine ⟨mr', k1, ?_, ?_⟩ <;> unfold MachineRecord.mark at h ⊢ <;> omega
+
+/-- `LDG-38`: "an increment whose end instant is at or before that mark MUST be discarded, not posted".
+With the mark at or past the earlier of the cancellation's date and the last second billed, nothing is
+chargeable and no outage is owed. A meter posting or a gone-write then leaves every book as it was and
+the mark where it stands, whatever priced seconds before the date were never posted. -/
+@[req "LDG-38"]
+theorem closed_boundary_discards_the_increment {s s' : SystemState} {m : MachineId}
+    {mr : MachineRecord} {d : Nat} {cmd : Command} {acked : Bool} (hr : Reach current s)
+    (hm : s.db.machines m = some mr) (hd : (mr.dated s.env m).endsAt = some d)
+    (hclosed : min d ((s.env.res mr.key).startedAt + (s.env.res mr.key).billedSecs) ≤ mr.mark)
+    (hcmd : cmd = .recordGone m ∨ ∃ dt, cmd = .meterMachine m dt)
+    (hStep : Step current s (.exec cmd acked) s') :
+    (mr.dated s.env m).chargeable current (s.env.res mr.key) = 0 ∧
+    (mr.dated s.env m).outageOwed current (s.env.res mr.key) = 0 ∧
+    s'.db.books = s.db.books ∧
+    ∃ mr', s'.db.machines m = some mr' ∧ mr'.mark = mr.mark ∧ mr'.meteredSecs = mr.meteredSecs := by
+  have h := increment_within_the_boundary hr hm hd (Nat.le_refl _)
+  obtain ⟨mr', dt, k1, k2, k3, k4, k5, k6⟩ := increment_moves_the_mark hm hcmd hStep
+  refine ⟨by omega, by omega, k6 (by omega) (by omega), mr', k1, ?_, by omega⟩
+  unfold MachineRecord.mark at h hclosed ⊢
+  omega
 
 /-- `LDG-38`: what the provider bills past the cancellation's date is the operator's exposure alone. Time
 passing from then on, with a rate or without one, adds nothing to what the meter or the gone-write may
@@ -9990,14 +10260,15 @@ theorem time_past_the_cancellation_date_is_never_chargeable {s s' : SystemState}
     (mr.dated s.env m).outageOwed current (s'.env.res mr.key) =
       (mr.dated s.env m).outageOwed current (s.env.res mr.key) := by
   have hw := (reach_wf hr).world
-  obtain ⟨_, h2, h3⟩ := hw.dated mr.key d
+  obtain ⟨h1, h2, h3⟩ := hw.dated mr.key d
   cases hStep
   dsimp only
   rw [res_elapse]
   by_cases hb : (s.env.res mr.key).status = .billing
   · have hclock := hw.clock mr.key hb
+    rw [chargeable_eq, chargeable_eq]
     by_cases hp : (s.env.res mr.key).currency ∈ priced <;>
-      simp only [MachineRecord.chargeable, MachineRecord.outageOwed, Resource.late, current, ite_true,
+      simp only [MachineRecord.outageOwed, Resource.late, current, ite_true,
         Resource.elapse, hb, hp, hd, secsPast, decide_true, decide_false, Bool.false_eq_true,
         Bool.true_eq_false, ite_false] <;>
       exact ⟨by omega, by omega⟩
@@ -10059,8 +10330,8 @@ theorem a_heard_date_survives_a_failover {s s' : SystemState} {req : Establishme
     · cases hStep; exact ho
     · cases hStep
 
-/-- `LDG-38`: no machine's funding goes back while any priced second of it is unposted. The commitment
-its row spends is released only once it is gone with its last increment posted. -/
+/-- `LDG-38`: no machine's funding goes back while any priced second of it may still be posted. The
+commitment its row spends is released only once it is gone with its last increment posted. -/
 @[req "LDG-38"]
 theorem no_release_with_unposted_priced_time {s s' : SystemState} {m : MachineId}
     {mr : MachineRecord} {acked : Bool} (hm : s.db.machines m = some mr)
@@ -10192,8 +10463,9 @@ theorem outage_ending_in_exit_is_recorded_in_full {s : SystemState} {m : Machine
     simp [Resource.elapse, hlive, ← hcur, hout]
   have hch : mr.chargeable current { (s.env.res mr.key).elapse dt false priced with
       status := .stopped } = mr.chargeable current (s.env.res mr.key) := by
-    rw [hdt]
-    simp only [MachineRecord.chargeable, Resource.late, current, ite_true, hnone]
+    have := ((reach_wf hr).live.split m mr hm).2.1
+    rw [hdt, chargeable_eq, chargeable_eq]
+    simp only [Resource.late, current, ite_true, hnone]
     omega
   obtain ⟨_, _, _, _, _, _, _, _, h2, _, h1⟩ :=
     machine_exit_posts_its_priced_increment (dt := mr.chargeable current (s.env.res mr.key))
@@ -10227,14 +10499,10 @@ theorem rate_outage_is_never_debited_later {s s₁ s₂ s₃ : SystemState} {m :
   rw [hdb, hm] at hm₂; cases hm₂
   have h2 : (s₂.env.res mr.key) = (s₁.env.res mr.key).elapse dt false priced' := by
     cases hReturn; exact res_elapse _ _ _ _ _
-  have h3 := late_dated mr s₂.env m (s₂.env.res mr.key) true
-  replace hle : charged ≤ (s₂.env.res mr.key).billedSecs - (s₂.env.res mr.key).unratedSecs -
-    (s₂.env.res mr.key).late current (mr.dated s₂.env m).endsAt true - mr.meteredSecs := hle
-  rw [← h1]
-  show charged ≤ (s₁.env.res mr.key).billedSecs - (s₁.env.res mr.key).unratedSecs -
-    (s₁.env.res mr.key).late current mr.endsAt true - mr.meteredSecs + dt
-  have h4 : (s₁.env.res mr.key).late current mr.endsAt true ≤
-      (s₂.env.res mr.key).late current mr.endsAt true := by
+  have h3 := late_dated mr s₂.env m (s₂.env.res mr.key)
+  have h4 : ∀ rated, (s₁.env.res mr.key).late current mr.endsAt rated ≤
+      (s₂.env.res mr.key).late current mr.endsAt rated := by
+    intro rated
     rw [h2]
     unfold Resource.elapse
     split
@@ -10242,6 +10510,12 @@ theorem rate_outage_is_never_debited_later {s s₁ s₂ s₃ : SystemState} {m :
       | none => exact Nat.le_refl _
       | some d => exact Nat.le_add_left _ _
     · exact Nat.le_refl _
+  have h6 : (s₂.env.res mr.key).billedSecs ≤ (s₁.env.res mr.key).billedSecs + dt := by
+    rw [h2]
+    unfold Resource.elapse
+    split
+    · exact Nat.le_refl _
+    · exact Nat.le_add_right _ _
   have h5 : (s₂.env.res mr.key).billedSecs - (s₂.env.res mr.key).unratedSecs ≤
       (s₁.env.res mr.key).billedSecs - (s₁.env.res mr.key).unratedSecs + dt := by
     rw [h2]
@@ -10249,6 +10523,11 @@ theorem rate_outage_is_never_debited_later {s s₁ s₂ s₃ : SystemState} {m :
     split
     · dsimp only; split <;> omega
     · omega
+  have h7 := Nat.le_trans hle (chargeable_anti (h3 true) (h3 false))
+  have h8 := h4 true
+  have h9 := h4 false
+  rw [← h1]
+  rw [chargeable_eq] at h7 ⊢
   omega
 
 /-! ## Nothing bills unseen -/
