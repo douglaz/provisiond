@@ -135,7 +135,8 @@ Not modelled:
   which can only bring the date forward;
 * giving back what was posted past a cancellation's date before the engine heard of it. The mark never
   moves back, so those seconds stay debited; no later one is;
-* a `rate_outage` record for no-rate seconds past that date. They are in the operator's exposure with the
+* a new `rate_outage` record for no-rate seconds past that date, once the engine has learned it. Seconds
+  booked before then stay recorded; unrecorded ones past the date are in the operator's exposure with the
   priced ones there, on no posting;
 * abandoning an ambiguous create (`OPS-31`), and giving a reported resource a row. An order matched in
   progress that the provider then drops therefore stays unresolved, with its commitment held;
@@ -1641,7 +1642,8 @@ def Resource.late (g : Guards) (res : Resource) (ends : Option Nat) (rated : Boo
   else 0
 
 /-- The machine's stop boundary as an instant: the earlier of its cancellation date and the last second
-the provider billed (`LDG-38`). -/
+the provider billed (`LDG-38`), and never before `billableFrom`. A date before `billableFrom` puts the
+boundary there; the mark is never below it, so no time is chargeable. -/
 @[req "LDG-38"]
 def MachineRecord.stopBoundary (g : Guards) (mr : MachineRecord) (res : Resource) : Nat :=
   mr.billableFrom +
@@ -10557,25 +10559,25 @@ private theorem floor_natDiv (a b : Nat) : ((((a : Int) : Rat) / (b : Rat)).floo
 
 /-- `LDG-33`: at a whole rate the date every writer stores, and the cancellation worker compares
 with the clock, is `Provisiond.Runway.runwayUntil` at the derivation's own instant and the meter's
-mark, with nothing protected. The clock and the mark are separate arguments on both sides: a mark
-behind the clock never stands in for it. -/
+mark, with nothing protected, under any parameters whose derivation starts at the mark. The clock and the
+mark are separate arguments on both sides: a mark behind the clock never stands in for it. -/
 @[req "LDG-33"]
-theorem runway_until_is_the_ldg33_derivation {mr : MachineRecord} {rate : Nat} (now reserved : Nat)
-    (h : mr.providerRate = (rate : Rat)) :
+theorem runway_until_is_the_ldg33_derivation {p : Runway.Params} (hp : p.startAtMark = true)
+    {mr : MachineRecord} {rate : Nat} (now reserved : Nat) (h : mr.providerRate = (rate : Rat)) :
     mr.deriveRunway now (reserved : Int) =
-      Runway.runwayUntil Runway.current now (some mr.mark) reserved 0 rate := by
+      Runway.runwayUntil p now (some mr.mark) reserved 0 rate := by
   simp only [MachineRecord.deriveRunway, MachineRecord.secondsBought, h, floor_natDiv,
-    Runway.runwayUntil, Runway.runwayStart, Runway.current, ite_true, Option.getD_some,
+    Runway.runwayUntil, Runway.runwayStart, hp, ite_true, Option.getD_some,
     Runway.runwaySeconds, Runway.usableSats, Nat.sub_zero]
 
 /-- `OPS-41`: the worker's comparison is `Provisiond.Runway.abortDate`, "strictly in the future", at
 the instant it reads the clock. -/
 @[req "OPS-41"]
-theorem worker_abort_is_ops41 {mr : MachineRecord} {rate : Nat} (now reserved : Nat)
-    (h : mr.providerRate = (rate : Rat)) :
+theorem worker_abort_is_ops41 {p : Runway.Params} (hp : p.startAtMark = true)
+    {mr : MachineRecord} {rate : Nat} (now reserved : Nat) (h : mr.providerRate = (rate : Rat)) :
     decide (now < mr.deriveRunway now (reserved : Int)) =
-      Runway.abortDate Runway.current now (some mr.mark) reserved 0 rate := by
-  rw [runway_until_is_the_ldg33_derivation now reserved h]; rfl
+      Runway.abortDate p now (some mr.mark) reserved 0 rate := by
+  rw [runway_until_is_the_ldg33_derivation hp now reserved h]; rfl
 
 /-- What a date is worth in money: from the instant it was derived, or from the mark if that is
 later, up to the date, every second is already reserved at the machine's rate. Seconds the meter had
