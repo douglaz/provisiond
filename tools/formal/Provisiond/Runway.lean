@@ -147,4 +147,55 @@ theorem not_routed_inside_the_unit (p : Params) (h : p.startAtMark = true)
   unfold routed
   omega
 
+
+/-- `LDG-33` at rational customer rate `rateNum / rateDen` satoshis per second.
+Both `rateNum` and `rateDen` must be positive for the `LDG-33` interpretation: a zero numerator or
+denominator yields `0` here, which is not a runway, and the caller handles an absent rate.
+When `rateDen = 1` and `rateNum > 0`, this equals `runwaySeconds` (`runwaySecondsRat_unit_den`). -/
+@[req "LDG-33"]
+def runwaySecondsRat (reserved prot rateNum rateDen : Nat) : Nat :=
+  if rateNum = 0 then 0 else (usableSats reserved prot * rateDen) / rateNum
+
+/-- `LDG-33`: `runway_until` at microsecond resolution,
+`max(nowUs, markUs) + runwaySecondsRat(...) * 1_000_000`. The `max(nowUs, markUs)` start assumes
+`p.startAtMark = true`, as in `runwayStart`; without the rule or without a mark the start is `nowUs`.
+Comparisons agree with PostgreSQL `timestamptz` only where instants convert to microseconds exactly
+and the result is representable within PostgreSQL's finite `timestamptz` range; `Nat` is unbounded. -/
+@[req "LDG-33"]
+def runwayUntilRatUs (p : Params) (nowUs : Nat) (markUs : Option Nat)
+    (reserved prot rateNum rateDen : Nat) : Nat :=
+  runwayStart p nowUs markUs + runwaySecondsRat reserved prot rateNum rateDen * 1000000
+
+/-- `LDG-16` date routing predicate at microsecond resolution with rational customer rate. -/
+@[req "LDG-16"]
+def routedRatUs (p : Params) (derivedAtUs nowUs : Nat) (markUs : Option Nat)
+    (reserved prot rateNum rateDen : Nat) : Prop :=
+  runwayUntilRatUs p derivedAtUs markUs reserved prot rateNum rateDen ≤ nowUs
+
+/-- `OPS-41` date abort predicate at microsecond resolution with rational customer rate. -/
+@[req "OPS-41"]
+def abortDateRatUs (p : Params) (nowUs : Nat) (markUs : Option Nat)
+    (reserved prot rateNum rateDen : Nat) : Bool :=
+  runwayUntilRatUs p nowUs markUs reserved prot rateNum rateDen > nowUs
+
+@[req "LDG-33"]
+theorem runwaySecondsRat_unit_den (reserved prot rate : Nat) (hr : 0 < rate) :
+    runwaySecondsRat reserved prot rate 1 = runwaySeconds reserved prot rate := by
+  simp [runwaySecondsRat, runwaySeconds, Nat.ne_of_gt hr]
+
+@[req "OPS-41"]
+theorem abortDateRatUs_never_on_routed (p : Params) (nowUs : Nat) (markUs : Option Nat)
+    (reserved prot rateNum rateDen : Nat)
+    (h : routedRatUs p nowUs nowUs markUs reserved prot rateNum rateDen) :
+    abortDateRatUs p nowUs markUs reserved prot rateNum rateDen = false := by
+  unfold abortDateRatUs routedRatUs at *
+  simp [h]
+
+@[req "LDG-33"]
+theorem runwayRatUs_not_before_the_unit_end (p : Params) (h : p.startAtMark = true)
+    (nowUs unitEndUs reserved prot rateNum rateDen : Nat) :
+    unitEndUs ≤ runwayUntilRatUs p nowUs (some unitEndUs) reserved prot rateNum rateDen := by
+  simp only [runwayUntilRatUs, runwayStart, h, ite_true, Option.getD_some]
+  omega
+
 end Provisiond.Runway
