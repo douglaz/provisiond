@@ -6381,7 +6381,7 @@ theorem solvency_extension_opens_beside_a_replacement :
     let decided := solvDo (.decideCancellation ⟨1⟩)
     let extended := solvReplaced ++ [extend 30, decided]
     (∃ s, Solvency.run? Solvency.current solvOne extended = some s ∧
-      Solvency.Reach Solvency.current s ∧ s.db.episodeList = [(⟨1⟩, ⟨solvM1, .closed .funded⟩)] ∧
+      Solvency.Reach Solvency.current s ∧ s.db.episodeList = [(⟨1⟩, ⟨solvM1, .closed .funded, 0⟩)] ∧
       solvRunway s solvM1 = some (50, none) ∧ solvReserved s solvT1 solvM1 3 = some 30 ∧
       solvReserved s solvT1 solvM1 2 = some 40 ∧ solvBalances s solvT1 = some (100, 30)) ∧
     (∃ s, Solvency.run? Solvency.current solvOne (extended ++
@@ -6446,6 +6446,33 @@ theorem solvency_attaching_a_gone_machine_debits_its_tenant :
     (fun s s' => (s.env.res solvR1).status = .stopped ∧ solvBalances s' solvT1 = some (87, 50) ∧
       (s'.db.machines solvM1).map (·.gone) = some false) (by decide +kernel)
 
+/-- `OPS-27` and `LDG-39`: one lookup found the machine, the provider then stopped it, and a later lookup
+read it gone. The earlier match no longer counts. The attach is refused with both answers on record, and
+the create resolves absent: the parked 13 are the operator's and all of the tenant's 100 are available.
+Without the guard the old match still attaches a machine that is known to be gone and its tenant pays
+the 13, refuting `recorded_gone_never_attaches`. -/
+@[req "OPS-27"]
+theorem solvency_earlier_match_outlives_a_recorded_gone :
+    let evs := solvLost 1 9 4 true ++ [.elapse 5 [solvC1]] ++ solvLookup 5 .found ++
+      [.providerStop solvR1, .elapse 1 [solvC1]] ++ solvLookup 6 .gone
+    (∃ s, Solvency.run? Solvency.current solvOne (evs ++ [solvDo (.resolveAbsent ⟨1⟩)]) = some s ∧
+      Solvency.Reach Solvency.current s ∧ solvBalances s solvT1 = some (100, 100) ∧
+      s.db.books.customerDebits = 0 ∧ s.db.books.operatorDeficiency = 13 ∧
+      s.db.unresolved = [] ∧ s.db.machineList = []) ∧
+    ∃ s, Solvency.Reach Solvency.current s ∧
+      (∀ s', ¬Solvency.Step Solvency.current s solvObserved s') ∧
+      ∃ s', Solvency.Step { Solvency.current with observeConfirmsPresence := false } s
+          solvObserved s' ∧
+        s.env.findings.map (·.result) = [.gone, .found] ∧ solvBalances s' solvT1 = some (87, 50) ∧
+        (s'.db.machines solvM1).map (·.gone) = some false := by
+  refine ⟨solvRun _ (by decide +kernel), ?_⟩
+  exact solvFlip_sound (creds := [(solvA1, solvK1)])
+    (pre := solvLost 1 9 4 true ++ [.elapse 5 [solvC1]] ++ solvLookup 5 .found ++
+      [.providerStop solvR1, .elapse 1 [solvC1]] ++ solvLookup 6 .gone)
+    (fun s s' => s.env.findings.map (·.result) = [.gone, .found] ∧
+      solvBalances s' solvT1 = some (87, 50) ∧
+      (s'.db.machines solvM1).map (·.gone) = some false) (by decide +kernel)
+
 /-- The order's account is refused by the provider, and only then is the resolution due. `landed` says
 whether the order was applied. -/
 private def solvHaltedCreate (landed : Bool) : List Solvency.Event :=
@@ -6493,38 +6520,59 @@ theorem solvency_unasked_provider_resolves_a_create :
         s'.db.reports = [] ∧ (Solvency.openIncident s'.db).isNone = true) (by decide +kernel)
     exact ⟨s, hr, hn, s', hs, h1, h2, solvUnseen_of hp⟩
 
-/-- An order sent at 0 lands at 14, and the engine stops waiting for its reply at 15. -/
+/-- An order is sent at 0 and the engine stops waiting for its reply at 15, with nothing landed. A search
+asked at 20 comes back empty, and the order lands after that. -/
 private def solvSlowCreate : List Solvency.Event :=
   solvSent 1 0 0 false ++
-    [.elapse 14 [solvC1], .createLands ⟨1⟩, .elapse 1 [solvC1], solvDo (.endCreateWait ⟨1⟩)]
+    [.elapse 15 [solvC1], solvDo (.endCreateWait ⟨1⟩), .elapse 5 [solvC1]] ++
+    solvLookup 20 (.empty true) ++ [.createLands ⟨1⟩]
 
-/-- `PRV-36`: the windows run "from the end of the mutating call's wait", here instant 15. The search
-asked at 20 comes back empty, because the order landed six seconds before, and resolves nothing; at 35
-the same search can only find it. Counted from the dispatch, the negative window is over at 20: the
-create is called absent and the machine bills on with nothing to say so, refuting
-`absent_needs_recorded_absence` and `no_silent_zombie_billing`. -/
+/-- `PRV-36`: the windows run "from the end of the mutating call's wait", here instant 15, and ending the
+wait does not stop the order. The search asked at 20 is inside the negative window, so its empty answer
+resolves nothing, and the order lands straight after it. At 35 the same search can only find the machine,
+and it attaches. Counted from the dispatch, the negative window is over at 20: the create is called
+absent and the machine bills on with nothing to say so, refuting `absent_needs_recorded_absence`,
+`no_create_resolves_while_its_order_is_in_flight` and `no_silent_zombie_billing`. -/
 @[req "PRV-36"]
 theorem solvency_window_from_dispatch_misses_a_late_landing :
     let absent := solvDo (.resolveAbsent ⟨1⟩)
     let gOff : Solvency.Guards := { Solvency.current with windowsRunFromWaitEnd := false }
-    solvRefused solvOne (solvSlowCreate ++ [.elapse 4 [solvC1]]) (.lookup ⟨1⟩) ∧
-    solvRefused solvOne (solvSlowCreate ++ [.elapse 20 [solvC1], .lookup ⟨1⟩])
+    solvRefused solvOne (solvSent 1 0 0 false ++ [.elapse 15 [solvC1],
+      solvDo (.endCreateWait ⟨1⟩), .elapse 4 [solvC1]]) (.lookup ⟨1⟩) ∧
+    solvRefused solvOne (solvSlowCreate ++ [.elapse 15 [solvC1], .lookup ⟨1⟩])
       (.lookupReply ⟨1⟩ solvR1 35 (.empty true)) ∧
-    (Solvency.run? Solvency.current solvOne (solvSlowCreate ++ [.elapse 20 [solvC1]] ++
-      solvLookup 35 .found ++ [solvObserved])).isSome = true ∧
+    (∃ s, Solvency.run? Solvency.current solvOne (solvSlowCreate ++ [.elapse 15 [solvC1]] ++
+        solvLookup 35 .found ++ [solvObserved]) = some s ∧ Solvency.Reach Solvency.current s ∧
+      s.env.waitEnd ⟨1⟩ = some 15 ∧ (s.env.res solvR1).startedAt = 20 ∧
+      (s.db.machines solvM1).map (·.billableFrom) = some 20 ∧ s.db.unresolved = []) ∧
     ∃ s, Solvency.Reach Solvency.current s ∧
       (∀ s', ¬Solvency.Step Solvency.current s absent s') ∧
       ∃ s', Solvency.Step gOff s absent s' ∧ solvUnseen s' solvR1 := by
-  refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_⟩
+  refine ⟨by decide +kernel, by decide +kernel, solvRun _ (by decide +kernel), ?_⟩
   obtain ⟨s, hr, hn, s', hs, hp⟩ := solvFlip_sound (b := Solvency.current)
     (g := { Solvency.current with windowsRunFromWaitEnd := false })
-    (creds := [(solvA1, solvK1)])
-    (pre := solvSlowCreate ++ [.elapse 5 [solvC1]] ++ solvLookup 20 (.empty true))
+    (creds := [(solvA1, solvK1)]) (pre := solvSlowCreate)
     (ev := solvDo (.resolveAbsent ⟨1⟩))
     (fun _ s' => (s'.env.res solvR1).status = .billing ∧ s'.db.machineList = [] ∧
       s'.db.unresolved = [] ∧ s'.db.reports = [] ∧
       (Solvency.openIncident s'.db).isNone = true) (by decide +kernel)
   exact ⟨s, hr, hn, s', hs, solvUnseen_of hp⟩
+
+/-- `OPS-27` and `OPS-36`: an order may land even after its commitment went back. The search asked past the
+negative window cannot be made authoritative, so its empty answer releases the 50 and leaves the order
+unresolved. The order lands at 20, a lookup finds it, and it attaches with its cleanup open and its 13
+sat of fees the operator's. An authoritative search asked at the same instant is final: nothing lands
+afterwards. -/
+@[req "OPS-27"]
+theorem solvency_order_lands_after_its_release :
+    let waited := solvLost 1 9 4 false ++ [.elapse 20 [solvC1]]
+    (∃ s, Solvency.run? Solvency.current solvOne (waited ++ solvLookup 20 (.empty false) ++
+        [solvDo (.releaseCommitment solvT1 solvM1 ⟨1⟩), .createLands ⟨1⟩] ++ solvLookup 20 .found ++
+        [solvObserved]) = some s ∧ Solvency.Reach Solvency.current s ∧
+      (s.env.res solvR1).startedAt = 20 ∧ solvBalances s solvT1 = some (100, 100) ∧
+      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .attempting, 0⟩)] ∧ s.db.books.operatorDeficiency = 13) ∧
+    solvRefused solvOne (waited ++ solvLookup 20 (.empty true)) (.createLands ⟨1⟩) := by
+  refine ⟨solvRun _ ?_, ?_⟩ <;> decide +kernel
 
 /-- An order whose commitment went back at the negative window is found after all, at instant 20.
 Its cleanup is episode 1. Seven commits. -/
@@ -6539,7 +6587,7 @@ no episode, refuting `attach_is_funded_or_has_its_cleanup`. -/
 theorem solvency_late_attach_without_cleanup :
     let gOff : Solvency.Guards := { Solvency.current with lateAttachEnqueuesCleanup := false }
     (∃ s, Solvency.run? Solvency.current solvOne solvLateAttach = some s ∧
-      Solvency.Reach Solvency.current s ∧ s.db.episodeList = [(⟨1⟩, ⟨solvM1, .attempting⟩)] ∧
+      Solvency.Reach Solvency.current s ∧ s.db.episodeList = [(⟨1⟩, ⟨solvM1, .attempting, 0⟩)] ∧
       solvRunway s solvM1 = some (20, none) ∧ solvBalances s solvT1 = some (100, 100) ∧
       s.db.books.operatorDeficiency = 13) ∧
     (∃ s, Solvency.run? gOff solvOne solvLateAttach = some s ∧ Solvency.Reach gOff s ∧
@@ -6558,7 +6606,7 @@ theorem solvency_late_attach_survives_by_extension :
     let decided := solvDo (.decideCancellation ⟨1⟩)
     (∃ s, Solvency.run? Solvency.current solvOne
         (solvLateAttach ++ [extend, decided, solvDo (.postFee ⟨1⟩ 3)]) = some s ∧
-      Solvency.Reach Solvency.current s ∧ s.db.episodeList = [(⟨1⟩, ⟨solvM1, .closed .funded⟩)] ∧
+      Solvency.Reach Solvency.current s ∧ s.db.episodeList = [(⟨1⟩, ⟨solvM1, .closed .funded, 0⟩)] ∧
       solvRunway s solvM1 = some (60, none) ∧ solvReserved s solvT1 solvM1 2 = some 40 ∧
       solvBalances s solvT1 = some (100, 60) ∧ s.db.books.customerDebits = 0 ∧
       s.db.books.operatorDeficiency = 16 ∧
@@ -6806,13 +6854,13 @@ theorem solvency_unacknowledged_fence_races_an_extension :
     solvRefused solvOne acked (solvIncident 7 2 true) ∧
     (∃ s, Solvency.run? Solvency.current solvOne (acked ++ [solvIncident 8 2 true, solvRates]) =
         some s ∧ Solvency.Reach Solvency.current s ∧
-      s.env.cancelsSent = [(⟨1⟩, solvM1)] ∧ solvRunway s solvM1 = some (2, some ⟨1⟩)) ∧
+      s.env.cancelsSent = [((⟨1⟩, 0), solvM1)] ∧ solvRunway s solvM1 = some (2, some ⟨1⟩)) ∧
     solvRefused solvOne (acked ++ [solvIncident 8 2 true, solvRates]) extend ∧
     (∃ s, Solvency.run? gOff solvOne
         (solvFenceUnacked ++ [send, solvIncident 6 2 true, solvRates, extend]) = some s ∧
-      Solvency.Reach gOff s ∧ s.env.cancelsSent = [(⟨1⟩, solvM1)] ∧
-      s.env.calls = [⟨⟨1⟩, solvM1, solvR1, .lost 2, none⟩] ∧
-      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .attempting⟩)] ∧ solvRunway s solvM1 = some (6, none) ∧
+      Solvency.Reach gOff s ∧ s.env.cancelsSent = [((⟨1⟩, 0), solvM1)] ∧
+      s.env.calls = [⟨⟨1⟩, 0, solvM1, solvR1, .lost 2, none⟩] ∧
+      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .attempting, 0⟩)] ∧ solvRunway s solvM1 = some (6, none) ∧
       solvReserved s solvT1 solvM1 = some 20) := by
   refine ⟨?_, ?_, ?_, solvRun _ ?_, ?_, solvRun _ ?_⟩ <;> decide +kernel
 
@@ -6842,6 +6890,44 @@ theorem solvency_one_attempt_sends_two_cancellations :
   exact solvFlip_sound (creds := [(solvA1, solvK1)]) (pre := solvCancelling)
     (fun _ s' => s'.env.calls.map (fun c => (c.episode, c.known, c.fate)) =
       [(⟨1⟩, .waiting, none), (⟨1⟩, .waiting, none)]) (by decide +kernel)
+
+/-- That cancellation is refused, the episode stalls in a commit nobody acknowledged, and the failover
+promotes the seven commits before it. The episode is `attempting` again under its old fence, with
+nothing unsettled and every other condition of a dispatch met. -/
+private def solvSettlementLost : List Solvency.Event :=
+  solvCancelling ++ [ .cancelAnswered ⟨1⟩ .refused,
+    .exec (.episodeEvent ⟨1⟩ (.settled .failed)) false, solvIncident 7 2 true,
+    solvDo .markStep, solvDo .markStep, solvDo .markStep, .elapse 10 [solvC1] ]
+
+/-- `OPS-42` and `STO-7`: the settlement was lost, not the cancellation. Attempt 0 is on record as sent,
+so the store that has it `attempting` again sends nothing, before the worker decides again or after. The
+recorded refusal settles it a second time, an operator's `retry` puts the episode on attempt 1, and
+that goes out once its fence is acknowledged on the new attempt. Without the guard the first attempt's
+cancellation is sent twice, refuting `no_attempt_is_ever_sent_twice`. -/
+@[req "OPS-42"]
+theorem solvency_failover_resends_a_settled_attempt :
+    let send : Solvency.Event := .dispatchCancellation ⟨1⟩
+    let decided := solvDo (.decideCancellation ⟨1⟩)
+    let retried := solvSettlementLost ++
+      [solvDo (.episodeEvent ⟨1⟩ (.settled .failed)), solvDo (.episodeEvent ⟨1⟩ .retry)]
+    solvRefused solvOne (solvSettlementLost ++ [decided]) send ∧
+    solvRefused solvOne solvSettlementLost (solvDo (.episodeEvent ⟨1⟩ .retry)) ∧
+    solvRefused solvOne (retried ++ [send]) send ∧
+    (∃ s, Solvency.run? Solvency.current solvOne (retried ++ [decided, send]) = some s ∧
+      Solvency.Reach Solvency.current s ∧
+      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .attempting, 1⟩)] ∧
+      s.env.cancelsSent = [((⟨1⟩, 1), solvM1), ((⟨1⟩, 0), solvM1)] ∧
+      s.env.calls.map (·.attempt) = [1] ∧ s.env.settled.map (·.attempt) = [0]) ∧
+    ∃ s, Solvency.Reach Solvency.current s ∧ (∀ s', ¬Solvency.Step Solvency.current s send s') ∧
+      ∃ s', Solvency.Step { Solvency.current with oneCancelPerAttempt := false } s send s' ∧
+        s.db.episodeList = [(⟨1⟩, ⟨solvM1, .attempting, 0⟩)] ∧ s.env.calls = [] ∧
+        s.env.settled.map (fun c => (c.attempt, c.known)) = [(0, .answered .refused)] ∧
+        s'.env.cancelsSent = [((⟨1⟩, 0), solvM1), ((⟨1⟩, 0), solvM1)] := by
+  refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, solvRun _ (by decide +kernel), ?_⟩
+  exact solvFlip_sound (creds := [(solvA1, solvK1)]) (pre := solvSettlementLost)
+    (fun s s' => s.db.episodeList = [(⟨1⟩, ⟨solvM1, .attempting, 0⟩)] ∧ s.env.calls = [] ∧
+      s.env.settled.map (fun c => (c.attempt, c.known)) = [(0, .answered .refused)] ∧
+      s'.env.cancelsSent = [((⟨1⟩, 0), solvM1), ((⟨1⟩, 0), solvM1)]) (by decide +kernel)
 
 /-- `OPS-48`: `failed` waits for the provider's refusal. It is refused while the cancellation is
 waiting, after its reply was lost, and where the provider accepted a date, and then neither a keep nor
@@ -6875,9 +6961,9 @@ theorem solvency_unanswered_cancellation_gives_up_its_fence :
         .readCancellation ⟨1⟩, .cancellationRead ⟨1⟩,
         solvDo (.episodeEvent ⟨1⟩ (.resolved .notApplied false)) ]) = some s ∧
       Solvency.Reach Solvency.current s ∧ s.env.calls = [] ∧
-      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .stalled⟩)] ∧ solvRunway s solvM1 = some (2, some ⟨1⟩)) ∧
+      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .stalled, 0⟩)] ∧ solvRunway s solvM1 = some (2, some ⟨1⟩)) ∧
     (∃ s, Solvency.run? gOff solvOne (solvCancelling ++ [failed, keep, extend]) = some s ∧
-      Solvency.Reach gOff s ∧ s.env.calls = [⟨⟨1⟩, solvM1, solvR1, .waiting, none⟩] ∧
+      Solvency.Reach gOff s ∧ s.env.calls = [⟨⟨1⟩, 0, solvM1, solvR1, .waiting, none⟩] ∧
       solvRunway s solvM1 = some (6, none) ∧ solvReserved s solvT1 solvM1 = some 20) := by
   refine ⟨?_, ?_, ?_, ?_, ?_, solvRun _ ?_, ?_, ?_, solvRun _ ?_, solvRun _ ?_⟩ <;> decide +kernel
 
@@ -7078,6 +7164,34 @@ theorem solvency_unproven_credential_carries_two_requests :
       Solvency.Reach gOff s ∧ s.env.accepted = [] ∧ (s.env.requestsOn solvK1).length = 2) := by
   refine ⟨?_, ?_, ?_, solvRun _ ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, solvRun _ ?_, solvRun _ ?_⟩ <;> decide +kernel
 
+/-- `LDG-64`, for an outage the machine does not outlive. At 1 a second it runs two seconds, metered, and
+then its currency has no rate again. Three seconds in, the meter runs for the record alone and debits
+nothing; asking it to charge even one second is refused. Four more seconds pass and the provider stops
+the machine. The gone-write books the rest: all seven seconds are the operator's, the customer has paid
+for two, and the exposure is exactly the seven. Without the guard no `rate_outage` is ever recorded
+and the exposure is on no book, refuting `machine_exit_closes_the_rate_outage`. -/
+@[req "LDG-64"]
+theorem solvency_exit_in_an_outage_closes_its_deficiency :
+    let dark := solvOrdered 50 1 ++
+      [.elapse 2 [solvC1], solvDo (.meterMachine solvM1 2), .elapse 3 []]
+    let gone := dark ++ [ solvDo (.meterMachine solvM1 0), .elapse 4 [], .providerStop solvR1,
+      solvDo (.recordGone solvM1) ]
+    let gOff : Solvency.Guards := { Solvency.current with rateOutageIsOperators := false }
+    solvRefused solvOne dark (solvDo (.meterMachine solvM1 1)) ∧
+    (∃ s, Solvency.run? Solvency.current solvOne (dark ++ [solvDo (.meterMachine solvM1 0)]) =
+        some s ∧ Solvency.Reach Solvency.current s ∧ s.env.rated = [] ∧
+      s.db.books.customerDebits = 2 ∧ s.db.books.outageSecs solvR1 = 3) ∧
+    (∃ s, Solvency.run? Solvency.current solvOne gone = some s ∧
+      Solvency.Reach Solvency.current s ∧ s.env.rated = [] ∧
+      (s.db.machines solvM1).map (·.gone) = some true ∧
+      s.db.books.outageSecs solvR1 = 7 ∧ (s.env.res solvR1).unratedSecs = 7 ∧
+      s.db.books.customerDebits = 2 ∧ solvReserved s solvT1 solvM1 = some 48 ∧
+      Solvency.operatorExposure s solvR1 = 7 ∧ Solvency.unbilledProviderCost s solvR1 = 0) ∧
+    (∃ s, Solvency.run? gOff solvOne gone = some s ∧ Solvency.Reach gOff s ∧
+      (s.db.machines solvM1).map (·.gone) = some true ∧ s.db.books.outageSecs solvR1 = 0 ∧
+      Solvency.unbilledProviderCost s solvR1 = 7) := by
+  refine ⟨?_, solvRun _ ?_, solvRun _ ?_, solvRun _ ?_⟩ <;> decide +kernel
+
 /-! ### Runway that is not there, and runway that is -/
 
 /-- A row is not runway. A machine metered to zero is due for the sweep while it bills. An episode
@@ -7097,7 +7211,7 @@ theorem solvency_abandoned_episode_is_swept_again :
       Solvency.Reach Solvency.current s ∧
       (s.env.res solvR1).status = .billing ∧ solvDue s solvM1 solvR1 = true ∧
       solvRunway s solvM1 = some (2, none) ∧
-      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .closed .abandoned⟩)]) ∧
+      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .closed .abandoned, 0⟩)]) ∧
     solvRefused solvOne abandoned (solvDo (.sweepExhausted solvM1 ⟨1⟩)) ∧
     (∃ s, Solvency.run? Solvency.current solvOne
         (abandoned ++ [solvDo (.sweepExhausted solvM1 ⟨2⟩)]) = some s ∧
@@ -7141,7 +7255,7 @@ theorem solvency_lagging_mark_fences_a_funded_machine :
       solvRunway s solvM1 = some (2, none) ∧ solvReserved s solvT1 solvM1 = some 10) ∧
     (∃ s, Solvency.run? Solvency.current solvOne (swept ++ [decided]) = some s ∧
       Solvency.Reach Solvency.current s ∧ solvRunway s solvM1 = some (4, none) ∧
-      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .closed .funded⟩)] ∧ s.env.cancelsSent = []) ∧
+      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .closed .funded, 0⟩)] ∧ s.env.cancelsSent = []) ∧
     solvRefused solvOne (swept ++ [decided]) (.dispatchCancellation ⟨1⟩) ∧
     solvRefused solvOne (swept ++ [decided, .elapse 1 [solvC1]])
       (solvDo (.sweepExhausted solvM1 ⟨2⟩)) ∧
@@ -7167,7 +7281,7 @@ theorem solvency_extension_restores_runway :
     (∃ s, Solvency.run? Solvency.current solvOne (swept ++ [extend, decided]) = some s ∧
       Solvency.Reach Solvency.current s ∧ solvReserved s solvT1 solvM1 = some 20 ∧
       solvRunway s solvM1 = some (6, none) ∧ solvDue s solvM1 solvR1 = false ∧
-      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .closed .funded⟩)]) ∧
+      s.db.episodeList = [(⟨1⟩, ⟨solvM1, .closed .funded, 0⟩)]) ∧
     (∃ s, Solvency.run? Solvency.current solvOne (swept ++ [decided]) = some s ∧
       Solvency.Reach Solvency.current s ∧ solvRunway s solvM1 = some (2, some ⟨1⟩)) ∧
     solvRefused solvOne (swept ++ [decided]) extend := by

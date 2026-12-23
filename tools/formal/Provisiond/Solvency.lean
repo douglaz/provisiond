@@ -13,8 +13,9 @@ import Provisiond.Runway
 
 The state keeps apart what a failover can roll back (`Db`, one per commit in `wal`) and what it
 cannot (`Env`: the provider, time, configuration, the process's memory, the operation ids already
-used, the lookup answers recorded, the cancellations already sent). A failover promotes a prefix of
-the commit history, so a rolled-back row or posting is really gone while the provider's charge stands.
+used, the lookup answers recorded, every cancellation attempt ever sent). A failover promotes a
+prefix of the commit history, so a rolled-back row or posting is really gone while the provider's
+charge stands.
 The headline results, each over every reachable state or transition:
 
 1. `multi_tenant_ledger_conservation`, `multi_tenant_clamping_and_solvency_floor`: usage, setup,
@@ -30,7 +31,10 @@ The headline results, each over every reachable state or transition:
    `early_release_waits_for_the_negative_window`, `lookup_waits_for_the_visibility_window`. One resolved
    *absent* gives its commitment back and never attaches or debits afterwards:
    `absent_releases_the_commitment`, `resolved_order_never_attaches`,
-   `acknowledged_resolution_is_permanent`.
+   `acknowledged_resolution_is_permanent`. A resource a lookup has read gone is never attached, whatever
+   was read before: `recorded_gone_never_attaches`, `recorded_gone_settles_on_the_operator`. The end of
+   the wait does not call an order back: `an_order_can_land_after_its_wait_ends`,
+   `an_order_can_land_after_a_search`, `no_create_resolves_while_its_order_is_in_flight`.
 4. `no_silent_zombie_billing`: what the provider bills has runway left on the clock, an open episode,
    an unresolved create or report, or is what the exhaustion sweep selects next, or an incident's
    alarm is up. Runway is a stored date: `expired_or_unrelated_runway_is_due_for_the_sweep`,
@@ -47,7 +51,11 @@ The headline results, each over every reachable state or transition:
    `cancellation_waits_for_an_acknowledged_fence`, `no_second_cancellation_while_one_is_unsettled`,
    `undecided_cancellation_keeps_its_fence`, `no_extension_races_a_sent_cancellation`,
    `failed_needs_the_providers_refusal`, `keep_needs_every_cancellation_settled`. A create waits for its
-   record in the same way: `create_waits_for_an_acknowledged_record`.
+   record in the same way: `create_waits_for_an_acknowledged_record`. The
+   record of an attempt sent outlives its settlement and every failover, so no attempt is ever sent
+   twice and only an operator's retry opens another:
+   `a_sent_attempt_is_never_forgotten`, `no_attempt_is_ever_sent_twice`, `a_retry_takes_a_new_attempt`,
+   `only_a_retry_moves_the_attempt`.
 8. `bounded_operator_exposure_under_crash_failover`, for every provider resource, with or without a
    row, over an outage, a lag and unposted fees given as hypotheses. Exposure is read from the
    provider: `acknowledged_machine_exposure_after_failover` covers the rows a failover keeps and
@@ -64,7 +72,10 @@ The headline results, each over every reachable state or transition:
     `halted_create_resolves_on_earlier_evidence`.
 12. Seconds with no rate are the operator's and stay so when the rate returns:
     `metered_time_never_includes_an_outage`, `outage_time_is_not_chargeable`,
-    `meter_charges_rated_time_alone`, `rate_outage_is_never_debited_later`.
+    `meter_charges_rated_time_alone`, `rate_outage_is_never_debited_later`. An outage needs no
+    returning rate to reach the books, and one that ends with the machine is booked in full by the
+    gone-write: `meter_in_an_outage_debits_nobody`, `machine_exit_closes_the_rate_outage`,
+    `outage_ending_in_exit_is_recorded_in_full`.
 
 Each field of `Guards` is one mechanism (`ADR-0025`); `Provisiond.Witnesses` runs a trace with it
 off that breaks the matching result.
@@ -75,11 +86,12 @@ Assumed, not proved:
 * The outage, lag and unposted-fee bounds. No transition enforces them;
   `elapsed_time_is_never_refused`.
 * A termination recorded by `SEC-46` means the provider has stopped every resource on the account.
-* An operation id is never generated twice.
-* `PRV-36`'s bounds hold of the provider. An order lands, if at all, before its create's wait ends. A
-  search that can be made authoritative sees every order that landed the negative window or more before
-  it was asked. A cancellation whose reply was lost acts, if at all, within the visibility window. A
-  lookup that names a match is right about it.
+* An operation id is never generated twice, and neither is an operator retry's attempt number.
+* `PRV-36`'s bounds hold of the provider. A search that can be made authoritative, asked the negative
+  window or more after the create's wait ended, is right that the order made nothing, and nothing lands
+  after it. No other answer, and no wait, says that of an order. A cancellation whose reply was lost
+  acts, if at all, within the visibility window. A lookup that names a match is right about it, and so
+  is one that reads a resource gone.
 
 Not modelled:
 * one rate, fixed at the order, stands for both provider cost and customer price, so margin is absent,
@@ -657,10 +669,13 @@ def ParkedCreate.owes (r : ParkedCreate) (kind : DebitKind) : Obligation :=
 
 def ParkedCreate.fees (r : ParkedCreate) : Nat := r.setupFee + r.firstUnit
 
-/-- An exposure-reducing cancellation episode, in `Provisiond.Tables`' states (`OPS-48`). -/
+/-- An exposure-reducing cancellation episode, in `Provisiond.Tables`' states (`OPS-48`). `attempt`
+numbers the attempt it is on: the sweep opens it on attempt 0, and only an operator's `retry` moves it
+to another. -/
 structure EpisodeRecord where
   machine : MachineId
   state   : Tables.Episode
+  attempt : Nat
   deriving DecidableEq, Repr
 
 /-- `STO-56`'s incident-keyed attestation. It names the account and the commit retained as
@@ -795,11 +810,12 @@ inductive CancelKnown
   | lost (since : Nat)
   deriving DecidableEq, Repr
 
-/-- One cancellation sent to the provider and not yet settled by the engine. `fate` is the provider's
-side and is empty while it may still act; no command reads it. `known` is the engine's side. -/
+/-- One cancellation sent to the provider, for one attempt of an episode. `fate` is the provider's side
+and is empty while it may still act; no command reads it. `known` is the engine's side. -/
 @[req "OPS-42"]
 structure CancelCall where
   episode : EpisodeId
+  attempt : Nat
   machine : MachineId
   key     : ResourceKey
   known   : CancelKnown
@@ -826,10 +842,13 @@ the process's own memory. `terminated` holds accounts the provider has ended. `i
 operation id ever used: an id is generated once, so a rollback does not make one available again.
 `rated` holds the currencies with a rate in force now (`LDG-59`). `pending` holds requests the
 process has sent and has no reply to, and `accepted` the credentials the provider has accepted in
-this process (`PRV-41`). `creates` holds the orders that may still land and `calls` the cancellations
-not yet settled: neither ends with the process that sent it. `findings` holds the lookup answers
-recorded so far; each is true of the provider whichever store is promoted. `cancelsSent` holds every
-cancellation request ever sent, by episode and machine: a rollback does not call one back. -/
+this process (`PRV-41`). `creates` holds the orders that may still land, whether or not the engine still
+waits for them, and `waitEnds` when it first stopped waiting for each. `calls` holds the cancellations
+not yet settled and `settled` those an event has settled, with the answer recorded for each. None of
+these ends with the process that sent the request. `findings` holds the lookup answers recorded so far;
+each is true of the provider whichever store is promoted. `cancelsSent` holds the machine of every
+cancellation ever sent, keyed by episode and attempt. Nothing leaves it: neither a settlement nor a
+rollback calls a request back. -/
 structure Env where
   now                : Nat
   issued             : List OperationId
@@ -840,9 +859,11 @@ structure Env where
   stoppedCredentials : List CredentialId
   accepted           : List CredentialId
   creates            : List CreateCall
+  waitEnds           : List (OperationId × Nat)
   findings           : List Evidence
   calls              : List CancelCall
-  cancelsSent        : List (EpisodeId × MachineId)
+  settled            : List CancelCall
+  cancelsSent        : List ((EpisodeId × Nat) × MachineId)
   rated              : List CurrencyId
   rateTime           : List (CurrencyId × Nat)
   rederivationSecs   : Nat
@@ -943,6 +964,36 @@ def Env.newProcess (e : Env) : Env :=
 def Env.callFor (e : Env) (eid : EpisodeId) : Option CancelCall :=
   e.calls.find? (fun c => decide (c.episode = eid))
 
+/-- The settled cancellation an episode sent on this attempt, with its recorded answer. -/
+@[req "OPS-48"]
+def Env.settledFor (e : Env) (eid : EpisodeId) (attempt : Nat) : Option CancelCall :=
+  e.settled.find? (fun c => decide (c.episode = eid ∧ c.attempt = attempt))
+
+/-- This attempt of the episode has sent its cancellation, whatever became of it since. -/
+@[req "OPS-42"]
+def Env.attemptSent (e : Env) (eid : EpisodeId) (attempt : Nat) : Prop :=
+  assocGet e.cancelsSent (eid, attempt) ≠ none
+
+/-- A number above `least` and above every attempt this episode has sent a cancellation on. Attempts are
+numbered as operation ids are issued: a rollback does not make a used one available again. -/
+@[req "OPS-42"]
+def Env.freshAttempt (e : Env) (eid : EpisodeId) (least : Nat) : Nat :=
+  e.cancelsSent.foldr (fun p n => if p.1.1 = eid then max n (p.1.2 + 1) else n) (least + 1)
+
+/-- When the engine first stopped waiting for this create. -/
+@[req "PRV-36"]
+def Env.waitEnd (e : Env) (order : OperationId) : Option Nat := assocGet e.waitEnds order
+
+/-- A search asked at `askedAt` falls inside the negative window of this order's create: whatever it
+says, the order may have landed or may still land. -/
+@[req "OPS-27"]
+def Env.withinWindow (e : Env) (order : OperationId) (askedAt : Nat) : Prop :=
+  ∃ w ∈ e.waitEnd order, askedAt < w + e.negativeWindowSecs
+
+instance (e : Env) (order : OperationId) (askedAt : Nat) :
+    Decidable (e.withinWindow order askedAt) := by
+  unfold Env.withinWindow; infer_instance
+
 def Env.onCall (e : Env) (eid : EpisodeId) (f : CancelCall → CancelCall) : Env :=
   { e with calls := e.calls.map (fun c => if c.episode = eid then f c else c) }
 
@@ -971,7 +1022,7 @@ structure Guards where
   -/
   createAwaitsRecordAck : Bool
   /-- `OPS-27`: a create attaches only a machine the direct read finds; one that landed and is gone
-  resolves absent. -/
+  resolves absent, also where an earlier read had found it. -/
   observeConfirmsPresence : Bool
   /-- `OPS-27`, `PRV-41`: a create resolves on recorded lookup answers alone. -/
   resolutionReadsEvidence : Bool
@@ -992,7 +1043,8 @@ structure Guards where
   cancelWaitsForRateTime : Bool
   /-- `OPS-42`, `STO-7`: the provider call waits for the fence to be acknowledged. -/
   dispatchAwaitsFenceAck : Bool
-  /-- `OPS-42`: an attempt whose cancellation is not settled sends no second one. -/
+  /-- `OPS-42`: an attempt sends one cancellation, ever, and none goes out while another of the episode
+  is unsettled. -/
   oneCancelPerAttempt : Bool
   /-- `OPS-48`: an episode settles, and gives its fence up, on the provider's recorded outcome. -/
   episodeAwaitsOutcome : Bool
@@ -1059,7 +1111,8 @@ def SystemState.init (credentials : List (AccountId × CredentialId))
   { env :=
       { now := 0, issued := [], pending := [], resources := [], terminated := [],
         credentials := credentials, stoppedCredentials := [], accepted := [], creates := [],
-        findings := [], calls := [], cancelsSent := [], rated := [], rateTime := [],
+        waitEnds := [], findings := [], calls := [], settled := [], cancelsSent := [], rated := [],
+        rateTime := [],
         rederivationSecs := rederivationSecs,
         visibilitySecs := visibilitySecs,
         negativeWindowSecs := negativeWindowSecs }
@@ -1465,6 +1518,12 @@ def evidenced (g : Guards) (e : Env) (r : ParkedCreate) (secs : Nat) (p : Findin
       decide (f.order = r.order) && decide (f.key = r.key) && decide (w + secs ≤ f.askedAt) &&
         p f.result)
 
+/-- A lookup of this create has read its machine gone. The provider bills it no more and never will, so no
+earlier answer counts against this one. -/
+@[req "OPS-27"]
+def goneRecorded (e : Env) (r : ParkedCreate) : Bool :=
+  e.findings.any (fun f => decide (f.order = r.order ∧ f.key = r.key ∧ f.result = .gone))
+
 /-- When a commitment may close (`LDG-32`, `OPS-33`). A create that may have been sent holds it until a
 search asked after the negative window came back empty, and holds it still once any lookup has found
 the machine. A machine it funds holds it until the machine is recorded gone and its attachments
@@ -1519,9 +1578,10 @@ def MachineRecord.chargeable (g : Guards) (mr : MachineRecord) (res : Resource) 
 def MachineRecord.outageOwed (g : Guards) (mr : MachineRecord) (res : Resource) : Nat :=
   if g.rateOutageIsOperators then res.unratedSecs - mr.absorbedSecs else 0
 
-/-- One increment through `LDG-38`'s recurrence, while the machine's currency has a rate to post it
-at. It charges for seconds that had a rate and for no others; the same commit records every no-rate
-second since the last one as the operator's `rate_outage` deficiency (`LDG-64`). Metering runs whatever
+/-- One increment through `LDG-38`'s recurrence. It charges for seconds that had a rate and for no
+others, and only while the machine's currency has a rate to post them at; the same commit records every
+no-rate second since the last one as the operator's `rate_outage` deficiency (`LDG-64`). With no rate
+in force it may still run for that record, with no seconds to charge and so no debit. Metering runs whatever
 the commitment holds; the clamp decides who pays. It writes no runway date: `05-persistence.md` names
 that column's writers and the meter is not one. -/
 @[req "LDG-38"]
@@ -1531,7 +1591,7 @@ def cmdMeter (g : Guards) (s : SystemState) (acked : Bool) (m : MachineId) (dt :
   | none => none
   | some mr =>
     let out := mr.outageOwed g (s.env.res mr.key)
-    if dt ≤ mr.chargeable g (s.env.res mr.key) ∧ mr.currency ∈ s.env.rated then
+    if dt ≤ mr.chargeable g (s.env.res mr.key) ∧ (mr.currency ∈ s.env.rated ∨ dt = 0) then
       match bookDebit g s.db.books (mr.usage m)
           (Meter.postedDebit (mr.providerRate * (dt : Rat)) mr.roundingCredit) with
       | none => none
@@ -1625,9 +1685,19 @@ instance (g : Guards) (s : SystemState) (m : MachineId) (order : OperationId) (k
     Decidable (createReady g s m order key cur rate c) := by
   unfold createReady; infer_instance
 
-/-- No lookup of this order has been recorded: a new request starts with no evidence. -/
+/-- No lookup of this order has been recorded and no wait for it has ended: a new request starts with
+neither. -/
 def Env.forget (e : Env) (order : OperationId) : Env :=
-  { e with findings := e.findings.filter (fun f => decide (f.order ≠ order)) }
+  { e with
+    findings := e.findings.filter (fun f => decide (f.order ≠ order))
+    waitEnds := e.waitEnds.filter (fun p => decide (p.1 ≠ order)) }
+
+/-- The first end of this order's wait stands: a rollback can make the engine record another, and that
+one is later. -/
+@[req "PRV-36"]
+def Env.endWait (e : Env) (order : OperationId) : Env :=
+  { e with waitEnds :=
+      if (e.waitEnd order).isSome then e.waitEnds else (order, e.now) :: e.waitEnds }
 
 /-- An order that settles: the provider starts billing, and the row and the fee debits land in the
 same commit. The one step stands for the acknowledged commit that records the order, the order, and
@@ -1687,8 +1757,8 @@ def ParkedCreate.endWait (order : OperationId) (now : Nat) (r : ParkedCreate) : 
   if r.order = order then { r with waitEndedAt := some now } else r
 
 /-- `PRV-36`: the engine stops waiting for the create's reply, at the call's deadline or because the
-process that sent it is gone, and records when. An order that has not landed by then never does. A
-lost reply accepts no credential. -/
+process that sent it is gone, and records when. That ends nothing on the provider's side: an order that
+has not landed yet may still land, now or after a search. A lost reply accepts no credential. -/
 @[req "PRV-36"]
 def cmdEndWait (s : SystemState) (order : OperationId) : Option Effect :=
   match parkedFor s.db order with
@@ -1696,9 +1766,8 @@ def cmdEndWait (s : SystemState) (order : OperationId) : Option Effect :=
   | some r =>
     if r.waitEndedAt = none then
       some {
-        env := { s.env with
-          pending := s.env.pending.erase ⟨r.key.1, .create order⟩
-          creates := s.env.creates.filter (fun q => decide (q.order ≠ order)) }
+        env := { s.env.endWait order with
+          pending := s.env.pending.erase ⟨r.key.1, .create order⟩ }
         db := { s.db with unresolved := s.db.unresolved.map (ParkedCreate.endWait order s.env.now) } }
     else none
 
@@ -1708,7 +1777,8 @@ the machine come from what was recorded, which is all a halted account has. `LDG
 obligations settle in the same commit: against the create's own commitment where that is still open,
 and otherwise as the operator's. Where the create's commitment is gone nothing here funds the machine:
 the same commit opens the cleanup cancellation's episode under `cleanup`, and survival takes an
-extension before its fence. A machine the lookup found gone is not attached: it resolves absent. -/
+extension before its fence. Once any lookup has read the machine gone it is not attached, whatever an
+earlier one found: it resolves absent, and no customer is debited for it. -/
 @[req "OPS-36"]
 def cmdObserved (g : Guards) (s : SystemState) (acked : Bool) (order : OperationId)
     (credit : Rat) (attachments : Nat) (cleanup : EpisodeId) : Option Effect :=
@@ -1718,6 +1788,7 @@ def cmdObserved (g : Guards) (s : SystemState) (acked : Bool) (order : Operation
     if s.db.machines r.machine = none ∧ (0 ≤ credit ∧ credit < 1) ∧
         (g.resolutionReadsEvidence = true → evidenced g s.env r 0 (fun f =>
           decide (f = .found) || (!g.observeConfirmsPresence && decide (f = .gone))) = true) ∧
+        (g.observeConfirmsPresence = true → goneRecorded s.env r = false) ∧
         noRowFor s.db r.key = true ∧
         assocGet s.db.episodeList cleanup = none then
       (bookCreateFees g s.db.books r).map (fun b =>
@@ -1729,7 +1800,7 @@ def cmdObserved (g : Guards) (s : SystemState) (acked : Bool) (order : Operation
             episodeList :=
               if (b.commitment r.tenant (r.machine, r.order)).isSome ||
                   !g.lateAttachEnqueuesCleanup then s.db.episodeList
-              else assocSet s.db.episodeList cleanup { machine := r.machine, state := .attempting }
+              else assocSet s.db.episodeList cleanup ⟨r.machine, .attempting, 0⟩
             unresolved := s.db.unresolved.filter (fun x => decide (x ≠ r)) } })
     else none
 
@@ -1773,16 +1844,16 @@ def stepLookup (g : Guards) (s : SystemState) (order : OperationId) : Option Sys
     else none
 
 /-- What the provider may answer a lookup with. A match and the read behind it are true when given. An
-authoritative empty answer is wrong only about an order that landed less than the negative window
-before the question, and is not given while the order may still land. A search that is not
-authoritative may come back empty at any time. -/
+authoritative empty answer may be wrong inside the negative window, about an order that has landed or
+about one that is still to land. Asked after that window it is right: the order has not landed. A
+search that is not authoritative may come back empty at any time. -/
 @[req "OPS-27"]
 def Finding.Truthful (e : Env) (order : OperationId) (key : ResourceKey) (askedAt : Nat) :
     Finding → Prop
   | .found => (e.res key).status = .billing ∧ (e.res key).order = some order
   | .gone => (e.res key).status = .stopped ∧ (e.res key).order = some order
-  | .empty true => (∀ q ∈ e.creates, q.order ≠ order) ∧ ((e.res key).status = .absent ∨
-      (e.res key).order ≠ some order ∨ askedAt < (e.res key).startedAt + e.negativeWindowSecs)
+  | .empty true => e.withinWindow order askedAt ∨ (e.res key).status = .absent ∨
+      (e.res key).order ≠ some order
   | .empty false => True
 
 instance (e : Env) (order : OperationId) (key : ResourceKey) (askedAt : Nat) (f : Finding) :
@@ -1791,7 +1862,18 @@ instance (e : Env) (order : OperationId) (key : ResourceKey) (askedAt : Nat) (f 
   | empty b => cases b <;> (unfold Finding.Truthful; infer_instance)
   | _ => unfold Finding.Truthful; infer_instance
 
-/-- The lookup's answer arrives and is recorded with the instant it was asked. -/
+/-- This answer is final (`PRV-36`): the search can be made authoritative, it was asked past the negative
+window, and it found nothing. The order has not landed and never will. -/
+@[req "PRV-36"]
+def Finding.final (e : Env) (order : OperationId) (askedAt : Nat) (f : Finding) : Prop :=
+  f = .empty true ∧ ¬e.withinWindow order askedAt
+
+instance (e : Env) (order : OperationId) (askedAt : Nat) (f : Finding) :
+    Decidable (f.final e order askedAt) := by
+  unfold Finding.final; infer_instance
+
+/-- The lookup's answer arrives and is recorded with the instant it was asked. Only a final one takes
+the order out of those that may still land. -/
 @[req "OPS-27"]
 def stepLookupReply (s : SystemState) (order : OperationId) (key : ResourceKey) (askedAt : Nat)
     (result : Finding) : Option SystemState :=
@@ -1800,12 +1882,15 @@ def stepLookupReply (s : SystemState) (order : OperationId) (key : ResourceKey) 
     some { s with
       env := Env.accept { s.env with
         pending := s.env.pending.erase ⟨key.1, .lookup order key askedAt⟩
+        creates := s.env.creates.filter (fun q =>
+          decide (q.order ≠ order ∨ ¬result.final s.env order askedAt))
         findings := ⟨order, key, askedAt, result,
           if result = .found then some (s.env.res key).seen else none⟩ :: s.env.findings } key.1
       lastDispatches := [] }
   else none
 
-/-- An order the provider was sent lands: billing starts now, and its fees are due. -/
+/-- An order the provider was sent lands: billing starts now, and its fees are due. It may do so while
+the engine waits for the reply, after `cmdEndWait`, and after a search that did not find it. -/
 @[req "OPS-27"]
 def stepLand (s : SystemState) (order : OperationId) : Option SystemState :=
   match s.env.creates.find? (fun q => decide (q.order = order)) with
@@ -1849,7 +1934,7 @@ def cmdSweep (g : Guards) (s : SystemState) (m : MachineId) (eid : EpisodeId) : 
     if mr.gone = false ∧ datePassed g s.env.now s.db.books m mr = true ∧
         mr.currency ∈ s.env.rated ∧ openEpisodeOn s.db m = false ∧ sweepFrozen s = false then
       some { env := s.env, db := { s.db with
-        episodeList := assocSet s.db.episodeList eid { machine := m, state := .attempting } } }
+        episodeList := assocSet s.db.episodeList eid ⟨m, .attempting, 0⟩ } }
     else none
   | _, _ => none
 
@@ -1900,12 +1985,12 @@ def cmdDecide (g : Guards) (s : SystemState) (eid : EpisodeId) : Option Effect :
         else none
       else none
 
-/-- This store holds the machine fenced under this open episode. -/
+/-- This store holds the machine fenced under this open episode, on this attempt. -/
 @[req "OPS-42"]
-def fencedUnder (db : Db) (eid : EpisodeId) (m : MachineId) : Bool :=
+def fencedUnder (db : Db) (eid : EpisodeId) (attempt : Nat) (m : MachineId) : Bool :=
   (match assocGet db.episodeList eid with
    | none => false
-   | some ep => decide (ep.machine = m) && ep.state.isOpen) &&
+   | some ep => decide (ep.machine = m ∧ ep.attempt = attempt) && ep.state.isOpen) &&
   (match db.machines m with
    | none => false
    | some mr => decide (mr.fencedBy = some eid))
@@ -1913,15 +1998,19 @@ def fencedUnder (db : Db) (eid : EpisodeId) (m : MachineId) : Bool :=
 /-- The fence is durable as far as the worker can know: a commit whose store holds it was
 acknowledged. That is the fence's own commit, a repeat of it after a lost reply, or a later one,
 which the standby cannot hold without holding the fence. `05-persistence.md`: "PostgreSQL
-acknowledges these commits only once the designated standby has flushed them to durable storage". -/
+acknowledges these commits only once the designated standby has flushed them to durable storage". The
+store has to be on the same attempt, so a retry is durable before it sends anything. -/
 @[req "STO-7"]
-def fenceAcknowledged (s : SystemState) (eid : EpisodeId) (m : MachineId) : Bool :=
-  s.acks.any (fun ack => ack.received && fencedUnder (snapAt s.base s.wal (ack.index + 1)) eid m)
+def fenceAcknowledged (s : SystemState) (eid : EpisodeId) (attempt : Nat) (m : MachineId) : Bool :=
+  s.acks.any (fun ack =>
+    ack.received && fencedUnder (snapAt s.base s.wal (ack.index + 1)) eid attempt m)
 
 /-- The attempt's provider call, after its fence. It is no store write. The restore's grace is read
 again: after a failover the attempt is claimed again, under the incident that opened. The request is
-outstanding until it is answered, and the call until the episode settles it: an attempt with an
-unsettled call sends no other, whichever process sent the first. -/
+outstanding until it is answered, and the call until the episode settles it. An attempt sends one call,
+whichever process sent it and whatever became of it: a failover can put the episode back to
+`attempting`, by losing the commit that settled it, but not the number of an attempt that was used. Only
+an operator's `retry`, which takes a new number, lets the episode send again. -/
 @[req "OPS-42"]
 def stepCancel (g : Guards) (s : SystemState) (eid : EpisodeId) : Option SystemState :=
   match assocGet s.db.episodeList eid with
@@ -1933,14 +2022,15 @@ def stepCancel (g : Guards) (s : SystemState) (eid : EpisodeId) : Option SystemS
       if s.running = true ∧ ep.state = .attempting ∧ mr.gone = false ∧ mr.fencedBy = some eid ∧
           sweepFrozen s = false ∧
           (g.cancelWaitsForRateTime = true → pausedGraceOver s mr.currency = true) ∧
-          (g.dispatchAwaitsFenceAck = true → fenceAcknowledged s eid ep.machine = true) ∧
-          (g.oneCancelPerAttempt = true → s.env.callFor eid = none) ∧
+          (g.dispatchAwaitsFenceAck = true → fenceAcknowledged s eid ep.attempt ep.machine = true) ∧
+          (g.oneCancelPerAttempt = true →
+            s.env.callFor eid = none ∧ assocGet s.env.cancelsSent (eid, ep.attempt) = none) ∧
           mayDispatch g s mr.key.1 = true then
         some { s with
           env := { s.env with
             pending := ⟨mr.key.1, .cancel eid⟩ :: s.env.pending
-            calls := ⟨eid, ep.machine, mr.key, .waiting, none⟩ :: s.env.calls
-            cancelsSent := (eid, ep.machine) :: s.env.cancelsSent }
+            calls := ⟨eid, ep.attempt, ep.machine, mr.key, .waiting, none⟩ :: s.env.calls
+            cancelsSent := ((eid, ep.attempt), ep.machine) :: s.env.cancelsSent }
           lastDispatches := [mr.key.1] }
       else none
 
@@ -2028,22 +2118,28 @@ def saysGone : Tables.Event → Bool
 /-- What an episode event needs of the attempt's cancellation (`OPS-48`), read from what the engine has
 recorded and never from the provider. `failed` and `not_applied` need the provider's refusal,
 `scheduled` its date, and `needs_reconciliation` a wait that ended with no reply. `abandoned` clears
-the fence without knowing the outcome, so it waits until the call can no longer act. `keep` and `retry`
-need every call of the episode settled. -/
+the fence without knowing the outcome, so it waits until the call can no longer act. -/
 @[req "OPS-48"]
-def outcomeAdmits (s : SystemState) (eid : EpisodeId) (ev : Tables.Event) : Bool :=
+def CancelCall.admits (c : CancelCall) (now visibilitySecs : Nat) : Tables.Event → Bool
+  | .settled .failed | .resolved .notApplied _ => decide (c.known = .answered .refused)
+  | .settled .scheduled | .resolved .applied true => decide (c.known = .answered .scheduled)
+  | .settled .needsReconciliation => match c.known with
+    | .lost _ => true
+    | _ => false
+  | .resolved .abandoned _ => c.overdue now visibilitySecs
+  | _ => false
+
+/-- The same, for an episode on this attempt. While a call is unsettled the event needs that call's
+outcome, and the call has to be this attempt's. With none unsettled, `keep` and `retry` are admitted,
+and so is what the answer recorded for this attempt's settled call says: that settles the episode
+again, without a second request, where a failover lost the commit that settled it. -/
+@[req "OPS-48"]
+def outcomeAdmits (s : SystemState) (eid : EpisodeId) (attempt : Nat) (ev : Tables.Event) : Bool :=
   match s.env.callFor eid with
-  | none => match ev with
-    | .retry | .keep | .resolved .abandoned _ => true
-    | _ => false
-  | some c => match ev with
-    | .settled .failed | .resolved .notApplied _ => decide (c.known = .answered .refused)
-    | .settled .scheduled | .resolved .applied true => decide (c.known = .answered .scheduled)
-    | .settled .needsReconciliation => match c.known with
-      | .lost _ => true
-      | _ => false
-    | .resolved .abandoned _ => c.overdue s.env.now s.env.visibilitySecs
-    | _ => false
+  | some c => decide (c.attempt = attempt) && c.admits s.env.now s.env.visibilitySecs ev
+  | none =>
+    decide (ev = .retry ∨ ev = .keep) ||
+      (s.env.settledFor eid attempt).any (fun c => c.admits s.env.now s.env.visibilitySecs ev)
 
 /-- The events that settle the call for good. One the provider scheduled stays listed: it still stands
 against the machine. -/
@@ -2051,11 +2147,15 @@ def settlesCall : Tables.Event → Bool
   | .settled .failed | .resolved .notApplied _ | .resolved .abandoned _ => true
   | _ => false
 
-/-- The calls left once an event has settled this episode's. One the provider may still act on is never
-dropped. -/
+/-- An event that settles this episode's call moves it, with its answer, to the settled ones. It is
+forgotten nowhere, and one the provider may still act on stays unsettled. -/
+@[req "OPS-48"]
 def Env.settleCall (e : Env) (eid : EpisodeId) (ev : Tables.Event) : Env :=
   if settlesCall ev then
-    { e with calls := e.calls.filter (fun c => decide (c.episode ≠ eid) || decide (c.fate = none)) }
+    { e with
+      calls := e.calls.filter (fun c => decide (c.episode ≠ eid) || decide (c.fate = none))
+      settled := e.calls.filter (fun c => decide (c.episode = eid) && decide (c.fate ≠ none)) ++
+        e.settled }
   else e
 
 /-- Every other row of `OPS-48`, taken from `Provisiond.Tables.episodeStep`: `abandoned` and `kept`
@@ -2063,7 +2163,7 @@ closes included, on a resource that may still be billing. It needs the cancellat
 `outcomeAdmits` names. An event the state has no row for is refused, and so is `OPS-41`'s no-mutation
 settlement, which only `cmdDecide` reaches. A close clears
 the fence its own episode holds, and a keep writes the re-derived date (`API-68`), where there is a
-rate to derive it at. -/
+rate to derive it at. A `retry` puts the episode on an attempt number never used before. -/
 @[req "OPS-48"]
 def cmdEpisode (g : Guards) (s : SystemState) (eid : EpisodeId) (ev : Tables.Event) : Option Effect :=
   match assocGet s.db.episodeList eid with
@@ -2074,9 +2174,11 @@ def cmdEpisode (g : Guards) (s : SystemState) (eid : EpisodeId) (ev : Tables.Eve
     | some mr =>
       let next := Tables.episodeStep Tables.currentRows ep.state ev
       if saysGone ev = false ∧ next.1 ≠ ep.state ∧ ev ≠ .settled .noMutation ∧
-          (g.episodeAwaitsOutcome = true → outcomeAdmits s eid ev = true) then
+          (g.episodeAwaitsOutcome = true → outcomeAdmits s eid ep.attempt ev = true) then
         some { env := s.env.settleCall eid ev, db := { s.db with
-          episodeList := assocSet s.db.episodeList eid { ep with state := next.1 }
+          episodeList := assocSet s.db.episodeList eid { ep with
+            state := next.1
+            attempt := if ev = .retry then s.env.freshAttempt eid ep.attempt else ep.attempt }
           machineList := assocSet s.db.machineList ep.machine
             { mr with
               runwayUntil :=
@@ -2087,14 +2189,22 @@ def cmdEpisode (g : Guards) (s : SystemState) (eid : EpisodeId) (ev : Tables.Eve
       else none
 
 /-- The evidenced gone-write: the provider has stopped the resource. It clears the fence and closes
-the machine's open episodes in the same commit. -/
-def cmdGone (s : SystemState) (m : MachineId) : Option Effect :=
+the machine's open episodes in the same commit. The machine's time has stopped, so the commit also
+books what is left of its no-rate seconds as the operator's `rate_outage` deficiency (`LDG-64`). It
+needs no rate for that, whether or not one ever returns. -/
+@[req "LDG-64"]
+def cmdGone (g : Guards) (s : SystemState) (acked : Bool) (m : MachineId) : Option Effect :=
   match s.db.machines m with
   | none => none
   | some mr =>
+    let out := mr.outageOwed g (s.env.res mr.key)
     if (s.env.res mr.key).status = .stopped then
-      some { env := s.env, db := { s.db with
-        machineList := assocSet s.db.machineList m { mr with gone := true, fencedBy := none }
+      some {
+        env := if acked then s.env.setRes mr.key ((s.env.res mr.key).consume out) else s.env
+        db := { s.db with
+        books := bookOutage s.db.books (mr.usage m) out
+        machineList := assocSet s.db.machineList m
+          { mr with gone := true, fencedBy := none, absorbedSecs := mr.absorbedSecs + out }
         episodeList := s.db.episodeList.map (fun p => (p.1,
           if p.2.machine = m then
             { p.2 with state := (Tables.episodeStep Tables.currentRows p.2.state .goneWrite).1 }
@@ -2333,7 +2443,7 @@ def applyCommand (g : Guards) (s : SystemState) (acked : Bool) : Command → Opt
   | .sweepExhausted m eid => cmdSweep g s m eid
   | .decideCancellation eid => cmdDecide g s eid
   | .episodeEvent eid ev => cmdEpisode g s eid ev
-  | .recordGone m => cmdGone s m
+  | .recordGone m => cmdGone g s acked m
   | .releaseAttachment m => onRow s m (fun mr =>
       if mr.unreleasedAttachments = 0 then none
       else some { mr with unreleasedAttachments := mr.unreleasedAttachments - 1 })
@@ -2644,7 +2754,7 @@ structure RunwayOk (now : Nat) (db : Db) : Prop where
 /-- One store against the world outside it: its books, its rows, the meter's running identity, and the
 provider's unmetered and unposted counters covering whatever this store has not posted. `split` keeps
 the time charged at a rate within the seconds that had one, and the outage records equal to what each
-row absorbed. -/
+row absorbed; `gone` leaves no no-rate second of a machine recorded gone unrecorded. -/
 structure SnapOk (e : Env) (db : Db) : Prop where
   books         : BooksWf db.books
   noDupMachines : NoDupKeys db.machineList
@@ -2670,7 +2780,7 @@ structure SnapOk (e : Env) (db : Db) : Prop where
   unpaid        : ∀ key, Unrecorded db key → db.books.customerDebited key = 0
   uncarried     : ∀ key, Unrecorded db key → db.books.outageSecs key = 0
   gone          : ∀ m mr, db.machines m = some mr → mr.gone = true →
-    (e.res mr.key).status = .stopped
+    (e.res mr.key).status = .stopped ∧ mr.absorbedSecs = (e.res mr.key).unratedSecs
   terminated    : ∀ acc, db.status acc = .terminated → acc ∈ e.terminated
   orders        : ∀ p ∈ db.orders, p.1 ∈ e.issued
   runway        : RunwayOk e.now db
@@ -2723,41 +2833,47 @@ def Stands (db : Db) (eid : EpisodeId) (m : MachineId) : Prop :=
     ∃ ep, assocGet db.episodeList eid = some ep ∧ ep.machine = m ∧ ep.state.isOpen = true))
 
 /-- The cancellations sent and not settled: one to an episode, what the engine recorded of each is
-what the provider did, and a lost one past the visibility window can no longer act. -/
+what the provider did, and a lost one past the visibility window can no longer act. Every one is on the
+permanent record of what was sent, and that record has no attempt twice. A settled call keeps the
+answer it was settled on. -/
 structure CallsOk (e : Env) : Prop where
   single : ∀ c ∈ e.calls, ∀ c' ∈ e.calls, c.episode = c'.episode → c = c'
   told   : ∀ c ∈ e.calls, ∀ o, c.known = .answered o → c.fate = some o
   late   : ∀ c ∈ e.calls, ∀ t, c.known = .lost t → t + e.visibilitySecs ≤ e.now → c.fate ≠ none
+  once   : NoDupKeys e.cancelsSent
+  logged : ∀ c ∈ e.calls ++ e.settled, assocGet e.cancelsSent (c.episode, c.attempt) = some c.machine
+  kept   : ∀ c ∈ e.settled, ∀ o, c.known = .answered o → c.fate = some o
 
 /-- What a recorded lookup says about the provider, now and from now on. -/
 def Evidence.Stands (e : Env) (f : Evidence) : Prop :=
   match f.result with
   | .found => (e.res f.key).status ≠ .absent ∧ (e.res f.key).order = some f.order
   | .gone => (e.res f.key).status = .stopped ∧ (e.res f.key).order = some f.order
-  | .empty true => (∀ q ∈ e.creates, q.order ≠ f.order) ∧ ((e.res f.key).status = .absent ∨
-      (e.res f.key).order ≠ some f.order ∨
-      f.askedAt < (e.res f.key).startedAt + e.negativeWindowSecs)
+  | .empty true => e.withinWindow f.order f.askedAt ∨ ((∀ q ∈ e.creates, q.order ≠ f.order) ∧
+      ((e.res f.key).status = .absent ∨ (e.res f.key).order ≠ some f.order))
   | .empty false => True
 
-/-- The orders that may still land have a blank resource to land on, and every recorded lookup still
-says what is true. -/
+/-- The orders that may still land have a blank resource to land on, every recorded lookup still says
+what is true, and no wait ended later than now. -/
 structure FactsOk (e : Env) : Prop where
   waiting : ∀ q ∈ e.creates, (e.res q.key).status = .absent ∧ 0 < q.rate
   facts   : ∀ f ∈ e.findings, f.Stands e
   seen    : ∀ f ∈ e.findings, f.seen = if f.result = .found then some (e.res f.key).seen else none
+  ended   : ∀ o w, e.waitEnd o = some w → w ≤ e.now
 
 /-- One store's orders against the world: every order it names was issued; no two unresolved creates
-share a resource; one that landed did so under its own order and before its wait ended; and an order
-that may still land is unresolved here with its wait still running. -/
+share a resource; one that landed did so under its own order; an order that may still land is
+unresolved here, its wait ended or not; and a wait this store says ended did end by then. -/
 structure ParkedOk (e : Env) (db : Db) : Prop where
   slots    : ∀ tid k c, db.books.commitment tid k = some c → k.2 ∈ e.issued
   funded   : ∀ m mr, db.machines m = some mr → mr.fundedBy ∈ e.issued
   parked   : ∀ r ∈ db.unresolved, r.order ∈ e.issued
   keys     : ∀ r ∈ db.unresolved, ∀ r' ∈ db.unresolved, r.key = r'.key → r = r'
   landed   : ∀ r ∈ db.unresolved, (e.res r.key).status ≠ .absent →
-    (e.res r.key).order = some r.order ∧ ∀ w, r.waitEndedAt = some w → (e.res r.key).startedAt ≤ w
-  inFlight : ∀ q ∈ e.creates, ∃ r ∈ db.unresolved,
-    r.order = q.order ∧ r.key = q.key ∧ r.waitEndedAt = none
+    (e.res r.key).order = some r.order
+  inFlight : ∀ q ∈ e.creates, ∃ r ∈ db.unresolved, r.order = q.order ∧ r.key = q.key
+  ended    : ∀ r ∈ db.unresolved, ∀ w, r.waitEndedAt = some w →
+    ∃ w₀, e.waitEnd r.order = some w₀ ∧ w₀ ≤ w
 
 /-- A prefix length a promotion may keep: nothing acknowledged lies beyond it. -/
 def Retains (s : SystemState) (n : Nat) : Prop :=
@@ -2776,7 +2892,7 @@ structure StateWf (s : SystemState) : Prop where
     Stands (snapAt s.base s.wal n) c.episode c.machine
   rows        : ∀ i j, i ≤ j → j ≤ s.wal.length →
     Keeps (snapAt s.base s.wal i) (snapAt s.base s.wal j)
-  sent        : ∀ p ∈ s.env.cancelsSent, ∀ n, Retains s n → Held (snapAt s.base s.wal n) p.1 p.2
+  sent        : ∀ p ∈ s.env.cancelsSent, ∀ n, Retains s n → Held (snapAt s.base s.wal n) p.1.1 p.2
   covered     : ∀ key, (s.env.res key).status = .billing →
     Covered s.db key ∨ IncidentAlarmActive s.db
   passed      : ∀ inc, s.db.incident = some inc → inc.closedAt = none →
@@ -3491,7 +3607,7 @@ theorem StateWf.live {s : SystemState} (hwf : StateWf s) : SnapOk s.env s.db :=
 /-- The world moved so that no store's invariant is hurt: what the provider charged, the unmetered
 and unposted counters grew by at least as much, seconds with a rate and seconds without only grew, an
 ordered resource kept its rate, its currency and its start,
-nothing stopped came back, and no ended account or spent id returned. -/
+nothing stopped came back or ran on, and no ended account or spent id returned. -/
 structure EnvMono (e e' : Env) : Prop where
   now        : e.now ≤ e'.now
   charged    : ∀ key, (e'.res key).billedSecs + (e.res key).runUnmetered +
@@ -3505,7 +3621,8 @@ structure EnvMono (e e' : Env) : Prop where
   rated      : ∀ key, (e.res key).unratedSecs ≤ (e'.res key).unratedSecs ∧
     (e.res key).billedSecs + (e'.res key).unratedSecs ≤
       (e'.res key).billedSecs + (e.res key).unratedSecs
-  stopped    : ∀ key, (e.res key).status = .stopped → (e'.res key).status = .stopped
+  stopped    : ∀ key, (e.res key).status = .stopped → (e'.res key).status = .stopped ∧
+    (e'.res key).unratedSecs = (e.res key).unratedSecs
   terminated : ∀ acc, acc ∈ e.terminated → acc ∈ e'.terminated
   issued     : ∀ o, o ∈ e.issued → o ∈ e'.issued
 
@@ -3515,7 +3632,7 @@ private theorem EnvMono.of_res {e e' : Env} (hn : e.now ≤ e'.now)
     (hi : ∀ o, o ∈ e.issued → o ∈ e'.issued) : EnvMono e e' :=
   ⟨hn, fun key => by rw [hr key]; omega, fun key => by rw [hr key]; omega,
     fun key h => by rw [hr key]; exact ⟨h, rfl, rfl, rfl⟩, fun key => by rw [hr key]; omega,
-    fun key h => by rw [hr key]; exact h, ht, hi⟩
+    fun key h => by rw [hr key]; exact ⟨h, rfl⟩, ht, hi⟩
 
 private theorem EnvMono.refl (e : Env) : EnvMono e e :=
   .of_res (Nat.le_refl _) (fun _ => rfl) (fun _ h => h) (fun _ h => h)
@@ -3536,7 +3653,10 @@ private theorem SnapOk.mono {e e' : Env} {db : Db} (h : SnapOk e db) (he : EnvMo
   fees := fun key => by have := h.fees key; have := he.fees key; omega
   unpaid := h.unpaid
   uncarried := h.uncarried
-  gone := fun m mr hm hg => he.stopped _ (h.gone m mr hm hg)
+  gone := fun m mr hm hg => by
+    obtain ⟨h1, h2⟩ := h.gone m mr hm hg
+    obtain ⟨h3, h4⟩ := he.stopped _ h1
+    exact ⟨h3, h2.trans h4.symm⟩
   terminated := fun acc ha => he.terminated acc (h.terminated acc ha)
   orders := fun p hp => he.issued _ (h.orders p hp)
   runway := h.runway.mono he.now
@@ -3635,7 +3755,7 @@ private theorem SnapOk.recount {e e' : Env} {db : Db} {key : ResourceKey} {r : R
   gone := fun m mr hm hg => by
     have := h.gone m mr hm hg
     rw [hr]; split
-    · rename_i he; rw [hsame.1, ← he]; exact this
+    · rename_i he; rw [hsame.1, hsame.2.2.2.2.2, ← he]; exact this
     · exact this
   terminated := fun acc ha => ht ▸ h.terminated acc ha
   orders := fun p hp => hi ▸ h.orders p hp
@@ -3698,7 +3818,8 @@ private theorem SnapOk.setRow {e : Env} {db db' : Db} {m : MachineId} {mr mr' : 
       mr'.providerRate * (mr'.meteredSecs : Rat) + mr'.roundingCredit ≤
         (b₀.usageComputed mr.key : Rat) + 1)
     (hmet : mr.meteredSecs ≤ mr'.meteredSecs)
-    (hgone : mr'.gone = true → (e.res mr.key).status = .stopped)
+    (hgone : mr'.gone = true → (e.res mr.key).status = .stopped ∧
+      mr'.absorbedSecs = (e.res mr.key).unratedSecs)
     (hs : db'.statusList = db.statusList) (ho : db'.orders = db.orders)
     (hrun : RunwayOk e.now db') : SnapOk e db' where
   runway := hrun
@@ -3969,7 +4090,7 @@ private theorem commit_wf {s : SystemState} {eff : Effect} {acked : Bool} {runni
     (hacks : ∀ ack ∈ s.acks, WalHistory.CommitAt s.history ack.index ack.commit)
     (hrows : ∀ i j, i ≤ j → j ≤ s.wal.length →
       Keeps (snapAt s.base s.wal i) (snapAt s.base s.wal j))
-    (hsent : ∀ p ∈ s.env.cancelsSent, ∀ n, Retains s n → Held (snapAt s.base s.wal n) p.1 p.2)
+    (hsent : ∀ p ∈ s.env.cancelsSent, ∀ n, Retains s n → Held (snapAt s.base s.wal n) p.1.1 p.2)
     (hpark : acked = false → ∀ n, Retains s n → ParkedOk eff.env (snapAt s.base s.wal n))
     (hstand : ∀ c ∈ eff.env.calls, ∀ n, Retains s n →
       Stands (snapAt s.base s.wal n) c.episode c.machine)
@@ -4388,8 +4509,8 @@ private theorem cmdFee_ok {s : SystemState} {eff : Effect} {acked : Bool} {order
             · exact ⟨hk, rfl, rfl, rfl⟩
             · rename_i he; rw [he]; simp only [Resource.charge]; omega
             · omega
-            · rename_i he; rw [he] at hk; exact hk
-            · exact hk
+            · rename_i he; rw [he] at hk ⊢; exact ⟨hk, rfl⟩
+            · exact ⟨hk, rfl⟩
       · cases h
 
 private theorem bookOutage_outageSecs (b : Books) (o : Obligation) (n : Nat) (k : ResourceKey) :
@@ -4461,7 +4582,9 @@ private theorem cmdMeter_ok {s : SystemState} {eff : Effect} {acked : Bool} {m :
           refine hl.setRow (mr' := mr') hm rfl ⟨rfl, rfl, rfl⟩ rfl hp hbw' rfl (fun k => ?_)
             (Nat.le_add_right _ _) ⟨by dsimp only [mr']; omega, by dsimp only [mr']; omega⟩
             ⟨hr0, Meter.nextCredit_nonneg _ _,
-            Meter.nextCredit_lt_one _ _, ?_⟩ (Nat.le_add_right _ _) (hl.gone m mr hm) rfl rfl
+            Meter.nextCredit_lt_one _ _, ?_⟩ (Nat.le_add_right _ _)
+            (fun hg => ⟨(hl.gone m mr hm hg).1, by
+              have := (hl.gone m mr hm hg).2; dsimp only [mr']; omega⟩) rfl rfl
             (hl.runway.put (mr' := mr') hl.rate rfl (fun m₁ r₁ _ _ => hsh'.row m₁ r₁) ?_
               (fun hg hd => (hsh'.row m mr).1 hg (hl.runway.backed m mr hm hg hd)) (fun hf => ?_)
               hl.runway.creates)
@@ -4527,7 +4650,8 @@ private theorem row_ok {s : SystemState} {acked : Bool} {m : MachineId} {mr mr' 
       mr'.absorbedSecs = mr.absorbedSecs)
     (hmet : mr'.meteredSecs = mr.meteredSecs)
     (hc0 : 0 ≤ mr'.roundingCredit) (hc1 : mr'.roundingCredit ≤ mr.roundingCredit)
-    (hgone : mr'.gone = true → (s.env.res mr.key).status = .stopped)
+    (hgone : mr'.gone = true → (s.env.res mr.key).status = .stopped ∧
+      mr'.absorbedSecs = (s.env.res mr.key).unratedSecs)
     (hl : db.machineList = assocSet s.db.machineList m mr') (hb : db.books = s.db.books)
     (hs : db.statusList = s.db.statusList) (hu : db.unresolved = s.db.unresolved)
     (hr : db.reports = s.db.reports) (hi : db.incident = s.db.incident)
@@ -4576,7 +4700,7 @@ private theorem onRow_ok {s : SystemState} {eff : Effect} {acked : Bool} {m : Ma
       have hrun := hwf.live.runway
       have hus : s.db.books.usable m mr' = s.db.books.usable m mr := by
         simp only [Books.usable, ht, ho]
-      refine row_ok hwf hm hk hr hfrom hmet ?_ ?_ (fun h => hwf.live.gone m mr hm (hg ▸ h))
+      refine row_ok hwf hm hk hr hfrom hmet ?_ ?_ (fun h => hfrom.2.2 ▸ hwf.live.gone m mr hm (hg ▸ h))
         rfl rfl rfl rfl rfl rfl rfl rfl (fun h1 h2 => ?_) (fun h1 => ?_)
         (by exact (Keeps.set (db' := { s.db with
             machineList := assocSet s.db.machineList m mr' }) hm hk hfe rfl rfl (fun _ h => h)).held)
@@ -4648,7 +4772,7 @@ private theorem envMono_start {e : Env} {key : ResourceKey} (he : EnvOk e) (orde
   · rename_i hk; rw [hk, hz]; simp [Resource.start]
   · omega
   · rename_i he; rw [he, h] at hk; cases hk
-  · exact hk
+  · exact ⟨hk, rfl⟩
 
 private theorem EnvOk.start {e : Env} {key : ResourceKey} (h : EnvOk e) {order : OperationId}
     {cur : CurrencyId} {rate : Rat} {fees : Nat} {posted : Bool} (hr : 0 < rate) (hne : key.1 ∉ e.terminated)
@@ -4937,23 +5061,32 @@ private theorem gone_status {e : Env} (h : FactsOk e) {r : ParkedCreate} {secs :
   simpa only [Evidence.Stands, hp, ho, hk] using this
 
 /-- An authoritative search asked past the negative window that came back empty means nothing of the
-order was ever placed. -/
+order was ever placed, and that it is no longer on its way. -/
 private theorem empty_status {e : Env} {db : Db} (h : FactsOk e) (hpk : ParkedOk e db)
     {r : ParkedCreate} (hr : r ∈ db.unresolved)
     (hev : evidenced current e r e.negativeWindowSecs (fun f => decide (f = .empty true)) = true) :
-    (e.res r.key).status = .absent := by
+    (e.res r.key).status = .absent ∧ ∀ q ∈ e.creates, q.order ≠ r.order := by
   obtain ⟨w, f, hw, hf, ho, hk, hask, hp⟩ := evidenced_some hev
   have hst := h.facts f hf
   simp only [decide_eq_true_eq] at hp
   simp only [Evidence.Stands, hp, ho, hk] at hst
+  have hout := hst.resolve_left (fun ⟨w₁, h1, h2⟩ => by
+    obtain ⟨w₀, h3, h4⟩ := hpk.ended r hr w hw
+    rw [h3] at h1; cases h1
+    omega)
+  refine ⟨?_, hout.1⟩
   apply Classical.byContradiction
   intro hne
-  obtain ⟨h1, h2⟩ := hpk.landed r hr hne
-  have := h2 w hw
-  rcases hst.2 with h | h | h
-  · exact hne h
-  · exact h h1
-  · omega
+  exact hout.2.elim hne (fun h => h (hpk.landed r hr hne))
+
+/-- A create that landed is no longer on its way. -/
+private theorem landed_left {e : Env} {db : Db} (h : FactsOk e) (hpk : ParkedOk e db)
+    (hcr : CreatesOk db) {r : ParkedCreate} (hr : r ∈ db.unresolved)
+    (hne : (e.res r.key).status ≠ .absent) : ∀ q ∈ e.creates, q.order ≠ r.order := fun q hq he => by
+  obtain ⟨x, h1, h2, h3⟩ := hpk.inFlight q hq
+  have hx := hcr.2 x h1 r hr (h2.trans he)
+  subst hx
+  exact hne (h3 ▸ (h.waiting q hq).1)
 
 private theorem mem_of_dropped {l : List ParkedCreate} {r x : ParkedCreate}
     (h : x ∈ l.filter (fun y => decide (y ≠ r))) : x ∈ l := (List.mem_filter.mp h).1
@@ -4986,7 +5119,7 @@ private theorem cmdObserved_ok {s : SystemState} {eff : Effect} {acked : Bool} {
     rw [seenFor_eq hwf.facts r] at h
     split at h
     · rename_i hc
-      obtain ⟨hm, hcr, hev, hno, hfresh⟩ := hc
+      obtain ⟨hm, hcr, hev, _, hno, hfresh⟩ := hc
       have hst := (found_status hwf.facts (hev rfl)).1
       cases hb : bookCreateFees current s.db.books r with
       | none => simp [hb] at h
@@ -4997,7 +5130,7 @@ private theorem cmdObserved_ok {s : SystemState} {eff : Effect} {acked : Bool} {
         have hl := hwf.live
         have heps : ∀ (p : Bool) eid ep, assocGet s.db.episodeList eid = some ep →
             assocGet (if p then s.db.episodeList else assocSet s.db.episodeList cleanup
-              { machine := r.machine, state := .attempting }) eid = some ep := by
+              ⟨r.machine, .attempting, 0⟩) eid = some ep := by
           intro p eid ep he
           cases p with
           | true => exact he
@@ -5012,7 +5145,7 @@ private theorem cmdObserved_ok {s : SystemState} {eff : Effect} {acked : Bool} {
             machineList := assocSet s.db.machineList r.machine
               (freshRow s.env.now b r (s.env.res r.key).seen credit att)
             episodeList := if late then s.db.episodeList else assocSet s.db.episodeList cleanup
-              { machine := r.machine, state := .attempting }
+              ⟨r.machine, .attempting, 0⟩
             unresolved := s.db.unresolved.filter (fun x => decide (x ≠ r)) } : Db) = db
         have hbk : db.books = b := by rw [← hdb]
         have hml : db.machineList = assocSet s.db.machineList r.machine
@@ -5130,7 +5263,7 @@ private theorem cmdAbsent_ok {s : SystemState} {eff : Effect} {acked : Bool} {or
           split <;> omega
       · split at h
         · rename_i hev
-          have hst := empty_status hwf.facts hwf.orders (parkedFor_some hr).1 (hev rfl)
+          have hst := (empty_status hwf.facts hwf.orders (parkedFor_some hr).1 (hev rfl)).1
           have hnb : (s.env.res r.key).status ≠ .billing := by rw [hst]; decide
           cases h
           exact .store hwf hs0 hkeep (fun k => hcov hnb k) rfl
@@ -5173,7 +5306,7 @@ private theorem cmdSweep_ok {s : SystemState} {eff : Effect} {acked : Bool} {m :
     split at h
     · cases h
       have hkeep : ∀ e ep, assocGet s.db.episodeList e = some ep →
-          assocGet (assocSet s.db.episodeList eid ⟨m, .attempting⟩) e = some ep := fun e ep h1 => by
+          assocGet (assocSet s.db.episodeList eid ⟨m, .attempting, 0⟩) e = some ep := fun e ep h1 => by
         have hne : e ≠ eid := by rintro rfl; rw [hfresh] at h1; cases h1
         rw [assocGet_set_other _ _ _ _ hne]; exact h1
       exact aside_ok hwf rfl rfl rfl rfl rfl rfl rfl rfl
@@ -5280,11 +5413,15 @@ private theorem cmdDecide_ok {s : SystemState} {eff : Effect} {acked : Bool} {ei
       · cases h
 
 private theorem settleCall_eq (e : Env) (eid : EpisodeId) (ev : Tables.Event) :
-    ∃ l, e.settleCall eid ev = { e with calls := l } ∧ ∀ c ∈ l, c ∈ e.calls := by
+    ∃ l l', e.settleCall eid ev = { e with calls := l, settled := l' } ∧ (∀ c ∈ l, c ∈ e.calls) ∧
+      ∀ c ∈ l', c ∈ e.calls ++ e.settled := by
   unfold Env.settleCall
   split
-  · exact ⟨_, rfl, fun c hc => (List.mem_filter.mp hc).1⟩
-  · exact ⟨e.calls, rfl, fun _ h => h⟩
+  · refine ⟨_, _, rfl, fun c hc => (List.mem_filter.mp hc).1, fun c hc => ?_⟩
+    rcases List.mem_append.mp hc with hc | hc
+    · exact List.mem_append_left _ (List.mem_filter.mp hc).1
+    · exact List.mem_append_right _ hc
+  · exact ⟨e.calls, e.settled, rfl, fun _ h => h, fun _ h => List.mem_append_right _ h⟩
 
 private theorem cmdEpisode_ok {s : SystemState} {eff : Effect} {acked : Bool} {eid : EpisodeId}
     {ev : Tables.Event} (hwf : StateWf s) (h : cmdEpisode current s eid ev = some eff) :
@@ -5301,7 +5438,7 @@ private theorem cmdEpisode_ok {s : SystemState} {eff : Effect} {acked : Bool} {e
       · rename_i hc
         cases h
         have hrun := hwf.live.runway
-        obtain ⟨l, hl, _⟩ := settleCall_eq s.env eid ev
+        obtain ⟨l, l', hl, _⟩ := settleCall_eq s.env eid ev
         rw [hl]
         refine .side (eff := { env := s.env, db := _, dispatched := [] }) (row_ok (mr' := { mr with
             runwayUntil :=
@@ -5352,39 +5489,105 @@ private theorem cmdEpisode_ok {s : SystemState} {eff : Effect} {acked : Bool} {e
       · cases h
 
 private theorem cmdGone_ok {s : SystemState} {eff : Effect} {acked : Bool} {m : MachineId}
-    (hwf : StateWf s) (h : cmdGone s m = some eff) : EffectOk s eff acked := by
+    (hwf : StateWf s) (h : cmdGone current s acked m = some eff) : EffectOk s eff acked := by
   unfold cmdGone at h
   split at h
   · cases h
   · rename_i mr hm
+    dsimp only at h
     split at h
     · rename_i hst
       cases h
+      have hl := hwf.live
+      have hsp := hl.split m mr hm
       have hget := assocGet_map_val (fun (_ : EpisodeId) (x : EpisodeRecord) =>
         if x.machine = m then
           { x with state := (Tables.episodeStep Tables.currentRows x.state .goneWrite).1 } else x)
         s.db.episodeList
-      refine row_ok (mr' := { mr with gone := true, fencedBy := none }) hwf hm rfl rfl
-        ⟨rfl, rfl, rfl⟩ rfl
-        (hwf.live.meter _ _ hm).2.1 Rat.le_refl (fun _ => hst) rfl rfl rfl rfl rfl rfl rfl rfl
-        (fun hg => by cases hg) (fun hf => absurd rfl hf) (fun e m' ⟨ep, h1, h2, h3⟩ => ?_)
-        (fun e ⟨ep, r, h1, h2⟩ => ⟨_, r, by rw [hget e, h1]; rfl, by
-          dsimp only; split
-          · rw [h2]; rfl
-          · exact h2⟩)
-      replace hget := hget e
-      rw [h1] at hget
-      refine ⟨_, hget, ?_, ?_⟩
-      · dsimp only; split <;> exact h2
-      · by_cases hmm : ep.machine = m
-        · simp only [hmm, if_true]
-          left
-          rcases h3 with ⟨r, hr, hne⟩ | ⟨ho, _⟩
-          · exact ⟨r, by rw [hr]; rfl, hne⟩
-          · exact ⟨.resourceGone, by rw [Tables.gone_closes_and_clears _ ho], by decide⟩
-        · simp only [hmm, if_false]
-          refine h3.imp_right (fun ⟨ho, r, hr, hf⟩ => ⟨ho, r, ?_, hf⟩)
-          rw [machines_set rfl, if_neg (fun he => hmm (h2.trans he))]; exact hr
+      have hout : mr.outageOwed current (s.env.res mr.key) =
+          (s.env.res mr.key).unratedSecs - mr.absorbedSecs := rfl
+      generalize mr.outageOwed current (s.env.res mr.key) = out at hout ⊢
+      have hsecs := bookOutage_outageSecs s.db.books (mr.usage m) out
+      have hbw := bookOutage_wf hl.books (mr.usage m) out
+      obtain ⟨l, hl'⟩ := bookOutage_eq s.db.books (mr.usage m) out
+      rw [hl'] at hsecs hbw ⊢
+      generalize s.db.episodeList.map (fun p => (p.1,
+        if p.2.machine = m then
+          { p.2 with state := (Tables.episodeStep Tables.currentRows p.2.state .goneWrite).1 }
+        else p.2)) = eps at hget ⊢
+      let mr' : MachineRecord :=
+        { mr with gone := true, fencedBy := none, absorbedSecs := mr.absorbedSecs + out }
+      have hset : SnapOk s.env { s.db with
+          books := { s.db.books with outages := l }
+          machineList := assocSet s.db.machineList m mr'
+          episodeList := eps } := by
+        refine hl.setRow (mr' := mr') (u := 0) (b₀ := s.db.books) hm rfl ⟨rfl, rfl, rfl⟩ rfl
+          (.of_same hl.books rfl _) hbw rfl (fun k => ?_) (Nat.le_add_right _ _)
+          ⟨hsp.1, by dsimp only [mr']; omega⟩ (hl.meter m mr hm) (Nat.le_refl _)
+          (fun _ => ⟨hst, by dsimp only [mr']; omega⟩) rfl rfl
+          (hl.runway.put (mr' := mr') hl.rate rfl (fun _ _ _ _ => .of_eq rfl) ?_
+            (fun hg => by cases hg) (fun hf => absurd rfl hf) hl.runway.creates)
+        · have h1 := hsecs k
+          have h3 : (mr.usage m).resource = mr.key := rfl
+          dsimp only [mr'] at h1 ⊢
+          rw [h1, h3]; split <;> omega
+        · have h1 := hl.runway.marked m mr hm
+          obtain ⟨h2, _, h3, _⟩ := hl.row m mr hm
+          have h4 := hwf.world.past _ h2
+          simp only [MachineRecord.mark, mr'] at h1 ⊢
+          omega
+      have hrows : Keeps s.db { s.db with
+          books := { s.db.books with outages := l }
+          machineList := assocSet s.db.machineList m mr'
+          episodeList := eps } := by
+        refine .setWith (mr' := mr') hm rfl rfl (fun e m' ⟨ep, h1, h2, h3⟩ => ?_) (fun _ h => h)
+          (fun e ⟨ep, r, h1, h2⟩ => ⟨_, r, by rw [hget e, h1]; rfl, by
+            dsimp only; split
+            · rw [h2]; rfl
+            · exact h2⟩)
+        replace hget := hget e
+        rw [h1] at hget
+        refine ⟨_, hget, ?_, ?_⟩
+        · dsimp only; split <;> exact h2
+        · by_cases hmm : ep.machine = m
+          · simp only [hmm, if_true]
+            left
+            rcases h3 with ⟨r, hr, hne⟩ | ⟨ho, _⟩
+            · exact ⟨r, by rw [hr]; rfl, hne⟩
+            · exact ⟨.resourceGone, by rw [Tables.gone_closes_and_clears _ ho], by decide⟩
+          · simp only [hmm, if_false]
+            refine h3.imp_right (fun ⟨ho, r, hr, hf⟩ => ⟨ho, r, ?_, hf⟩)
+            rw [machines_set (mr' := mr') rfl, if_neg (fun he => hmm (h2.trans he))]; exact hr
+      have hkeep : ∀ key, Covered s.db key → Covered { s.db with
+          books := { s.db.books with outages := l }
+          machineList := assocSet s.db.machineList m mr'
+          episodeList := eps } key :=
+        fun _ hcov => covered_setRow (mr' := mr') hm rfl (by rfl) (by rfl) (by rfl) hcov
+      cases acked with
+      | false => exact .store hwf hset hrows (fun key _ => hkeep key) rfl
+      | true =>
+        refine .of hwf (hset.recount (key := mr.key) (r := (s.env.res mr.key).consume out)
+            (fun k => ?_) rfl rfl rfl ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ (fun m' r hr hk => ?_)
+            (fun hu => ?_) ?_)
+          (fun h => Bool.noConfusion h) ?_ (fun key hb => ?_) hrows rfl (fun key _ => hkeep key)
+          (fun h => h) (fun inc' hi hc => ⟨inc', hi, hc, rfl⟩)
+        · simp only [if_true]; exact res_setRes _ _ _ _
+        · have hmm : m' = m := hset.uniqueKey m' m r mr' hr
+            (by rw [machines_set (mr' := mr') rfl]; exact if_pos rfl) hk
+          subst hmm
+          rw [machines_set (mr' := mr') rfl, if_pos rfl] at hr
+          cases hr
+          have := hl.gap m' mr hm
+          simp only [Resource.consume, mr']
+          omega
+        · exact absurd rfl (hu m mr' (by rw [machines_set (mr' := mr') rfl]; exact if_pos rfl))
+        · exact hset.fees mr.key
+        · simp only [if_true]
+          exact hwf.world.recount (hl.row m mr hm).1 ⟨rfl, rfl, rfl, rfl, rfl⟩
+        · simp only [if_true, res_setRes] at hb
+          split at hb
+          · rename_i he; rw [he]; exact hb
+          · exact hb
     · cases h
 
 private theorem status_cons (db : Db) (acc acc' : AccountId) (st : AccountState) :
@@ -5439,8 +5642,8 @@ private theorem cmdTerminated_ok {s : SystemState} {eff : Effect} {acked : Bool}
         · exact ⟨hk, rfl, rfl, rfl⟩
       · rw [hres]; split <;> (try dsimp only) <;> omega
       · rw [hres]; split
-        · rfl
-        · exact hk
+        · exact ⟨rfl, rfl⟩
+        · exact ⟨hk, rfl⟩
     have hnb : ∀ key, (e'.res key).status = .billing →
         (s.env.res key).status = .billing ∧ e'.res key = s.env.res key ∧ key.1 ≠ acc := by
       intro key hb
@@ -5833,10 +6036,26 @@ private theorem SameLife.setRes {e : Env} {key : ResourceKey} {r : Resource}
   · rename_i he; rw [he, h.2.2]
   · rfl
 
+/-- A recorded end of a wait stands; the only new one is recorded now. -/
+private def WaitsOn (e e' : Env) : Prop :=
+  ∀ o, e'.waitEnd o = e.waitEnd o ∨ (e.waitEnd o = none ∧ e'.waitEnd o = some e'.now)
+
+private theorem WaitsOn.within {e e' : Env} (h : WaitsOn e e')
+    (hn : e'.negativeWindowSecs = e.negativeWindowSecs) {o : OperationId} {t : Nat}
+    (hw : e.withinWindow o t) : e'.withinWindow o t := by
+  obtain ⟨w, h1, h2⟩ := hw
+  rcases h o with h | ⟨h, _⟩
+  · exact ⟨w, by rw [h]; exact h1, by rw [hn]; exact h2⟩
+  · rw [h] at h1; cases h1
+
 private theorem FactsOk.quiet {e e' : Env} (h : FactsOk e) (hl : SameLife e e')
     (hc : ∀ q ∈ e'.creates, q ∈ e.creates) (hf : ∀ f ∈ e'.findings, f ∈ e.findings)
-    (hn : e'.negativeWindowSecs = e.negativeWindowSecs) : FactsOk e' := by
-  refine ⟨fun q hq => ?_, fun f hf' => ?_, fun f hf' => by rw [h.seen f (hf f hf'), hl.seen]⟩
+    (hn : e'.negativeWindowSecs = e.negativeWindowSecs)
+    (hw : WaitsOn e e' := by exact fun _ => .inl rfl)
+    (hle : e.now ≤ e'.now := by first | exact Nat.le_refl _ | exact Nat.le_add_right _ _) :
+    FactsOk e' := by
+  refine ⟨fun q hq => ?_, fun f hf' => ?_, fun f hf' => by rw [h.seen f (hf f hf'), hl.seen],
+    fun o w ho => ?_⟩
   · have := h.waiting q (hc q hq)
     exact ⟨(hl.absent _).mpr this.1, this.2⟩
   · have := h.facts f (hf f hf')
@@ -5844,20 +6063,28 @@ private theorem FactsOk.quiet {e e' : Env} (h : FactsOk e) (hl : SameLife e e')
     split <;> rename_i hr <;> rw [hr] at this <;> dsimp only at this
     · exact ⟨fun ha => this.1 ((hl.absent _).mp ha), (hl.order _).trans this.2⟩
     · exact ⟨hl.stopped _ this.1, (hl.order _).trans this.2⟩
-    · rw [hl.absent, hl.order, hl.start, hn]
-      exact ⟨fun q hq => this.1 q (hc q hq), this.2⟩
+    · rw [hl.absent, hl.order]
+      exact this.imp (hw.within hn) (fun h => ⟨fun q hq => h.1 q (hc q hq), h.2⟩)
     · trivial
+  · rcases hw o with h1 | ⟨_, h1⟩
+    · exact Nat.le_trans (h.ended o w (h1 ▸ ho)) hle
+    · rw [h1] at ho; cases ho; exact Nat.le_refl _
 
 private theorem ParkedOk.quiet {e e' : Env} {db : Db} (h : ParkedOk e db) (hl : SameLife e e')
-    (hc : ∀ q ∈ e'.creates, q ∈ e.creates) (hi : ∀ o ∈ e.issued, o ∈ e'.issued) : ParkedOk e' db where
+    (hc : ∀ q ∈ e'.creates, q ∈ e.creates) (hi : ∀ o ∈ e.issued, o ∈ e'.issued)
+    (hw : WaitsOn e e' := by exact fun _ => .inl rfl) : ParkedOk e' db where
   slots := fun tid k c hk => hi _ (h.slots tid k c hk)
   funded := fun m mr hm => hi _ (h.funded m mr hm)
   parked := fun r hr => hi _ (h.parked r hr)
   keys := h.keys
   landed := fun r hr hne => by
-    rw [hl.order, hl.start]
+    rw [hl.order]
     exact h.landed r hr (fun ha => hne ((hl.absent _).mpr ha))
   inFlight := fun q hq => h.inFlight q (hc q hq)
+  ended := fun r hr w hr' => by
+    obtain ⟨w₀, h1, h2⟩ := h.ended r hr w hr'
+    refine ⟨w₀, (hw r.order).elim (fun h => h.trans h1) (fun h => ?_), h2⟩
+    rw [h.1] at h1; cases h1
 
 /-- The store changed in nothing `ParkedOk` reads, or only gave commitments up. -/
 private theorem ParkedOk.store {e : Env} {db db' : Db} (h : ParkedOk e db)
@@ -5871,6 +6098,7 @@ private theorem ParkedOk.store {e : Env} {db db' : Db} (h : ParkedOk e db)
   keys := hu ▸ h.keys
   landed := hu ▸ h.landed
   inFlight := hu ▸ h.inFlight
+  ended := hu ▸ h.ended
 
 private theorem Shrinks.back {b b' : Books} (h : Shrinks b b') (tid : TenantId) (k : Slot)
     (c : Commitment) (hc : b'.commitment tid k = some c) : ∃ c₀, b.commitment tid k = some c₀ := by
@@ -5879,31 +6107,46 @@ private theorem Shrinks.back {b b' : Books} (h : Shrinks b b') (tid : TenantId) 
   · exact ⟨c₀, h1⟩
 
 private theorem CallsOk.same {e e' : Env} (h : CallsOk e) (hc : ∀ c ∈ e'.calls, c ∈ e.calls)
-    (hn : e'.now = e.now) (hv : e'.visibilitySecs = e.visibilitySecs) : CallsOk e' :=
+    (hn : e'.now = e.now) (hv : e'.visibilitySecs = e.visibilitySecs)
+    (hs : ∀ c ∈ e'.settled, c ∈ e.calls ++ e.settled := by
+      exact fun _ h => List.mem_append_right _ h)
+    (hx : e'.cancelsSent = e.cancelsSent := by rfl) : CallsOk e' :=
   ⟨fun c h1 c' h2 => h.single c (hc c h1) c' (hc c' h2), fun c h1 => h.told c (hc c h1),
-    fun c h1 => by rw [hn, hv]; exact h.late c (hc c h1)⟩
+    fun c h1 => by rw [hn, hv]; exact h.late c (hc c h1), hx ▸ h.once, fun c h1 => by
+      rw [hx]
+      exact h.logged c ((List.mem_append.mp h1).elim
+        (fun h => List.mem_append_left _ (hc c h)) (hs c)),
+    fun c h1 => (List.mem_append.mp (hs c h1)).elim (h.told c) (h.kept c)⟩
 
-/-- Every call was rewritten by one rule that keeps its episode and machine. -/
+/-- Every call was rewritten by one rule that keeps its episode, machine and attempt. -/
 private theorem CallsOk.map {e e' : Env} (h : CallsOk e) (f : CancelCall → CancelCall)
     (hc : e'.calls = e.calls.map f)
-    (hid : ∀ c, (f c).episode = c.episode ∧ (f c).machine = c.machine)
+    (hid : ∀ c, (f c).episode = c.episode ∧ (f c).machine = c.machine ∧ (f c).attempt = c.attempt)
     (hok : ∀ c ∈ e.calls, (∀ o, (f c).known = .answered o → (f c).fate = some o) ∧
-      ∀ t, (f c).known = .lost t → t + e'.visibilitySecs ≤ e'.now → (f c).fate ≠ none) :
+      ∀ t, (f c).known = .lost t → t + e'.visibilitySecs ≤ e'.now → (f c).fate ≠ none)
+    (hs : e'.settled = e.settled := by rfl) (hx : e'.cancelsSent = e.cancelsSent := by rfl) :
     CallsOk e' ∧ ∀ c ∈ e'.calls, ∃ c₀ ∈ e.calls, c₀.episode = c.episode ∧ c₀.machine = c.machine := by
   have hmem : ∀ c ∈ e'.calls, ∃ c₀ ∈ e.calls, f c₀ = c := fun c hx => by
     rw [hc] at hx; exact List.mem_map.mp hx
-  refine ⟨⟨fun c h1 c' h2 he => ?_, fun c h1 => ?_, fun c h1 => ?_⟩, fun c h1 => ?_⟩
+  refine ⟨⟨fun c h1 c' h2 he => ?_, fun c h1 => ?_, fun c h1 => ?_, hx ▸ h.once, fun c h1 => ?_,
+    hs ▸ h.kept⟩, fun c h1 => ?_⟩
   · obtain ⟨c₀, m₀, rfl⟩ := hmem c h1
     obtain ⟨c₁, m₁, rfl⟩ := hmem c' h2
     rw [(hid c₀).1, (hid c₁).1] at he
     rw [h.single c₀ m₀ c₁ m₁ he]
   · obtain ⟨c₀, m₀, rfl⟩ := hmem c h1; exact (hok c₀ m₀).1
   · obtain ⟨c₀, m₀, rfl⟩ := hmem c h1; exact (hok c₀ m₀).2
-  · obtain ⟨c₀, m₀, rfl⟩ := hmem c h1; exact ⟨c₀, m₀, (hid c₀).1.symm, (hid c₀).2.symm⟩
+  · rw [hx]
+    rcases List.mem_append.mp h1 with h1 | h1
+    · obtain ⟨c₀, m₀, rfl⟩ := hmem c h1
+      rw [(hid c₀).1, (hid c₀).2.1, (hid c₀).2.2]
+      exact h.logged c₀ (List.mem_append_left _ m₀)
+    · exact h.logged c (List.mem_append_right _ (hs ▸ h1))
+  · obtain ⟨c₀, m₀, rfl⟩ := hmem c h1; exact ⟨c₀, m₀, (hid c₀).1.symm, (hid c₀).2.1.symm⟩
 
 private theorem expire_id (now vis : Nat) (c : CancelCall) :
     (c.expire now vis).episode = c.episode ∧ (c.expire now vis).machine = c.machine ∧
-      (c.expire now vis).key = c.key ∧ (c.expire now vis).known = c.known := by
+      (c.expire now vis).attempt = c.attempt ∧ (c.expire now vis).known = c.known := by
   unfold CancelCall.expire
   split
   · split <;> exact ⟨rfl, rfl, rfl, rfl⟩
@@ -5923,11 +6166,12 @@ private theorem expire_ok {now vis : Nat} {c : CancelCall}
     · rename_i hn; exact fun hf => hn ⟨hf, hle⟩
 
 private theorem lose_id (now vis : Nat) (c : CancelCall) :
-    (c.lose now vis).episode = c.episode ∧ (c.lose now vis).machine = c.machine := by
+    (c.lose now vis).episode = c.episode ∧ (c.lose now vis).machine = c.machine ∧
+      (c.lose now vis).attempt = c.attempt := by
   unfold CancelCall.lose
   split
-  · exact ⟨(expire_id _ _ _).1, (expire_id _ _ _).2.1⟩
-  · exact ⟨rfl, rfl⟩
+  · exact ⟨(expire_id _ _ _).1, (expire_id _ _ _).2.1, (expire_id _ _ _).2.2.1⟩
+  · exact ⟨rfl, rfl, rfl⟩
 
 private theorem lose_ok {now vis : Nat} {c : CancelCall}
     (h : ∀ o, c.known = .answered o → c.fate = some o)
@@ -5950,22 +6194,23 @@ private theorem CallsOk.elapse {e : Env} (h : CallsOk e) (dt : Nat) (outage : Bo
     CallsOk (e.elapse dt outage priced) ∧ ∀ c ∈ (e.elapse dt outage priced).calls,
       ∃ c₀ ∈ e.calls, c₀.episode = c.episode ∧ c₀.machine = c.machine :=
   h.map (CancelCall.expire (e.now + dt) e.visibilitySecs) rfl
-    (fun c => ⟨(expire_id _ _ c).1, (expire_id _ _ c).2.1⟩) (fun c hc => expire_ok (h.told c hc))
+    (fun c => ⟨(expire_id _ _ c).1, (expire_id _ _ c).2.1, (expire_id _ _ c).2.2.1⟩) (fun c hc => expire_ok (h.told c hc))
 
 /-- One episode's call was rewritten, by the provider's answer or by its silence. -/
 private theorem CallsOk.onCall {e e₀ : Env} (h : CallsOk e) (hc : e₀.calls = e.calls)
     (hn : e₀.now = e.now) (hv : e₀.visibilitySecs = e.visibilitySecs)
     (eid : EpisodeId) (f : CancelCall → CancelCall)
-    (hid : ∀ c, (f c).episode = c.episode ∧ (f c).machine = c.machine)
+    (hid : ∀ c, (f c).episode = c.episode ∧ (f c).machine = c.machine ∧ (f c).attempt = c.attempt)
     (hok : ∀ c ∈ e.calls, (∀ o, (f c).known = .answered o → (f c).fate = some o) ∧
-      ∀ t, (f c).known = .lost t → t + e.visibilitySecs ≤ e.now → (f c).fate ≠ none) :
+      ∀ t, (f c).known = .lost t → t + e.visibilitySecs ≤ e.now → (f c).fate ≠ none)
+    (hs : e₀.settled = e.settled := by rfl) (hx : e₀.cancelsSent = e.cancelsSent := by rfl) :
     CallsOk (e₀.onCall eid f) ∧ ∀ c ∈ (e₀.onCall eid f).calls,
       ∃ c₀ ∈ e.calls, c₀.episode = c.episode ∧ c₀.machine = c.machine := by
   refine h.map (fun c => if c.episode = eid then f c else c)
-    (by simp only [Env.onCall, hc]) (fun c => ?_) (fun c hm => ?_)
+    (by simp only [Env.onCall, hc]) (fun c => ?_) (fun c hm => ?_) hs hx
   · dsimp only; split
     · exact hid c
-    · exact ⟨rfl, rfl⟩
+    · exact ⟨rfl, rfl, rfl⟩
   · dsimp only
     rw [show (e₀.onCall eid f).visibilitySecs = e.visibilitySecs from hv,
       show (e₀.onCall eid f).now = e.now from hn]
@@ -6039,12 +6284,15 @@ private theorem SentOk.of {s : SystemState} {eff : Effect} {acked : Bool} (hwf :
     (hn : eff.env.now = s.env.now ∧ eff.env.visibilitySecs = s.env.visibilitySecs ∧
       eff.env.negativeWindowSecs = s.env.negativeWindowSecs)
     (hp : ParkedOk eff.env s.db → ParkedOk eff.env eff.db)
-    (hst : ∀ c ∈ eff.env.calls, Stands s.db c.episode c.machine → Stands eff.db c.episode c.machine) :
-    SentOk s eff acked where
-  calls := hwf.calls.same hk hn.1 hn.2.1
-  facts := hwf.facts.quiet hl hc hf hn.2.2
-  parked := hp (hwf.orders.quiet hl hc hi)
-  old := fun _ _ h => h.quiet hl hc hi
+    (hst : ∀ c ∈ eff.env.calls, Stands s.db c.episode c.machine → Stands eff.db c.episode c.machine)
+    (hw : WaitsOn s.env eff.env := by exact fun _ => .inl rfl)
+    (hs : ∀ c ∈ eff.env.settled, c ∈ s.env.calls ++ s.env.settled := by
+      exact fun _ h => List.mem_append_right _ h)
+    (hx : eff.env.cancelsSent = s.env.cancelsSent := by rfl) : SentOk s eff acked where
+  calls := hwf.calls.same hk hn.1 hn.2.1 hs hx
+  facts := hwf.facts.quiet hl hc hf hn.2.2 hw (Nat.le_of_eq hn.1.symm)
+  parked := hp (hwf.orders.quiet hl hc hi hw)
+  old := fun _ _ h => h.quiet hl hc hi hw
   from_ := fun c h => ⟨c, hk c h, rfl, rfl⟩
   stands := fun c h => hst c h (hwf.standsLive c (hk c h))
 
@@ -6058,7 +6306,8 @@ private theorem SentOk.store {s : SystemState} {eff : Effect} {acked : Bool} (hw
   refine .of hwf (by rw [he]; exact .of_res (fun _ => rfl)) (by rw [he]; exact fun _ h => h)
     (by rw [he]; exact fun _ h => h) (by rw [he]; exact fun _ h => h)
     (by rw [he]; exact fun _ h => h) (by rw [he]; exact ⟨rfl, rfl, rfl⟩) (fun _ => ?_)
-    (by rw [he]; exact hst)
+    (by rw [he]; exact hst) (by rw [he]; exact fun _ => .inl rfl)
+    (by rw [he]; exact fun _ h => List.mem_append_right _ h) (by rw [he])
   rw [he]
   exact (hp hwf.orders).quiet (.of_res (fun _ => rfl)) (fun _ h => h) (fun _ h => h)
 
@@ -6084,12 +6333,16 @@ private theorem SentOk.row {s : SystemState} {db : Db} {acked : Bool} {d : List 
     (hb : ∀ tid k c, db.books.commitment tid k = some c → ∃ c₀, s.db.books.commitment tid k = some c₀)
     (hlife : SameLife s.env e) (he : e.creates = s.env.creates ∧ e.findings = s.env.findings ∧
       e.calls = s.env.calls ∧ e.issued = s.env.issued ∧ e.now = s.env.now ∧
-      e.visibilitySecs = s.env.visibilitySecs ∧ e.negativeWindowSecs = s.env.negativeWindowSecs) :
+      e.visibilitySecs = s.env.visibilitySecs ∧ e.negativeWindowSecs = s.env.negativeWindowSecs)
+    (hw : WaitsOn s.env e := by exact fun _ => .inl rfl)
+    (hs : ∀ c ∈ e.settled, c ∈ s.env.calls ++ s.env.settled := by
+      exact fun _ h => List.mem_append_right _ h)
+    (hx : e.cancelsSent = s.env.cancelsSent := by rfl) :
     SentOk s { env := e, db := db, dispatched := d } acked := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := he
   refine .of hwf hlife (fun _ h => h1 ▸ h) (fun _ h => h2 ▸ h) (fun _ h => h3 ▸ h)
     (fun _ h => h4 ▸ h) ⟨h5, h6, h7⟩ (fun h => h.store hb (fun m' r hr => ?_) hu)
-    (fun _ _ h => h.set hm hf hg hl hep)
+    (fun _ _ h => h.set hm hf hg hl hep) hw hs hx
   rw [machines_set hl] at hr
   split at hr
   · rename_i he; cases hr; exact ⟨mr, he ▸ hm, hfu⟩
@@ -6247,8 +6500,10 @@ private theorem facts_start {e e' : Env} (h : FactsOk e) {key : ResourceKey} {r 
     (ha : (e.res key).status = .absent) {order : OperationId} (hr : r.order = some order)
     (hres : ∀ k, e'.res k = if k = key then r else e.res k)
     (hc : ∀ q ∈ e'.creates, q ∈ e.creates ∧ q.key ≠ key)
-    (hf : ∀ f ∈ e'.findings, f ∈ e.findings ∧ (f.key = key → f.result = .empty true → f.order ≠ order))
-    (hn : e'.negativeWindowSecs = e.negativeWindowSecs) : FactsOk e' := by
+    (hf : ∀ f ∈ e'.findings, f ∈ e.findings ∧ (f.key = key → f.result = .empty true →
+      (∀ q ∈ e.creates, q.order ≠ f.order) → f.order ≠ order))
+    (hw : ∀ f ∈ e'.findings, ∀ t, e.withinWindow f.order t → e'.withinWindow f.order t)
+    (he : ∀ o w, e'.waitEnd o = some w → w ≤ e'.now) : FactsOk e' := by
   have hseen : ∀ f ∈ e'.findings,
       f.seen = if f.result = .found then some (e'.res f.key).seen else none := fun f hf' => by
     have hin := (hf f hf').1
@@ -6260,7 +6515,7 @@ private theorem facts_start {e e' : Env} (h : FactsOk e) {key : ResourceKey} {r 
       have hk : f.key ≠ key := fun hk => hst.1 (hk ▸ ha)
       rw [hres, if_neg hk]
     · rfl
-  refine ⟨fun q hq => ?_, fun f hf' => ?_, hseen⟩
+  refine ⟨fun q hq => ?_, fun f hf' => ?_, hseen, he⟩
   · obtain ⟨h1, h2⟩ := hc q hq
     rw [hres, if_neg h2]; exact h.waiting q h1
   · obtain ⟨h1, h2⟩ := hf f hf'
@@ -6271,15 +6526,43 @@ private theorem facts_start {e e' : Env} (h : FactsOk e) {key : ResourceKey} {r 
       split <;> rename_i hres' <;> rw [hres'] at this <;> dsimp only at this
       · rw [hk] at this; exact absurd ha this.1
       · rw [hk, ha] at this; cases this.1
-      · refine ⟨fun q hq => this.1 q (hc q hq).1, .inr (.inl ?_)⟩
-        rw [hr]; intro he; exact h2 hk hres' (Option.some.inj he).symm
+      · refine this.imp (hw f hf' _) (fun h => ⟨fun q hq => h.1 q (hc q hq).1, .inr ?_⟩)
+        rw [hr]; intro he; exact h2 hk hres' h.1 (Option.some.inj he).symm
       · trivial
-    · rw [hres, if_neg hk, hn]
+    · rw [hres, if_neg hk]
       split <;> rename_i hres' <;> rw [hres'] at this <;> dsimp only at this
       · exact this
       · exact this
-      · exact ⟨fun q hq => this.1 q (hc q hq).1, this.2⟩
+      · exact this.imp (hw f hf' _) (fun h => ⟨fun q hq => h.1 q (hc q hq).1, h.2⟩)
       · trivial
+
+private theorem forget_waitEnd (e : Env) (order o : OperationId) :
+    (e.forget order).waitEnd o = if o = order then none else e.waitEnd o := by
+  unfold Env.waitEnd Env.forget
+  dsimp only
+  induction e.waitEnds with
+  | nil => simp [assocGet]
+  | cons p rest ih =>
+    rcases p with ⟨k, v⟩
+    by_cases hk : k = order
+    · subst hk
+      rw [List.filter_cons_of_neg (by simp), ih]
+      by_cases ho : o = k <;> simp [assocGet, ho]
+    · rw [List.filter_cons_of_pos (by simpa using hk)]
+      by_cases ho : o = k
+      · subst ho; simp [assocGet, hk]
+      · simp only [assocGet, ho, if_false, ih]
+
+private theorem endWait_waitEnd (e : Env) (order o : OperationId) :
+    (e.endWait order).waitEnd o =
+      if o = order ∧ e.waitEnd order = none then some e.now else e.waitEnd o := by
+  cases h : e.waitEnd order with
+  | some w => simp [Env.endWait, Env.waitEnd, show assocGet e.waitEnds order = some w from h]
+  | none =>
+    by_cases ho : o = order
+    · subst ho
+      simp [Env.endWait, Env.waitEnd, show assocGet e.waitEnds o = none from h, assocGet]
+    · simp [Env.endWait, Env.waitEnd, show assocGet e.waitEnds order = none from h, assocGet, ho]
 
 private theorem cmdProvision_sent {s : SystemState} {eff : Effect} {acked : Bool} {tid : TenantId}
     {m : MachineId} {order : OperationId} {key : ResourceKey} {cur : CurrencyId} {rate credit : Rat}
@@ -6292,7 +6575,7 @@ private theorem cmdProvision_sent {s : SystemState} {eff : Effect} {acked : Bool
   · rename_i c hslot
     split at h
     · rename_i hc
-      obtain ⟨⟨_, _, ha, hm, _, hna, _⟩, _, _, hack⟩ := hc
+      obtain ⟨⟨_, _, ha, hm, _, hna, _, _, hnd, _⟩, _, _, hack⟩ := hc
       dsimp only at h
       obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp h
       have hna := noneAwaits_iff hna
@@ -6322,11 +6605,20 @@ private theorem cmdProvision_sent {s : SystemState} {eff : Effect} {acked : Bool
         calls := hwf.calls.same (fun _ h => h) rfl rfl
         facts := facts_start hwf.facts ha hso hres
           (fun q hq => ⟨hq, fun he => by
-            obtain ⟨r, h1, _, h2, _⟩ := hpk.inFlight q hq
+            obtain ⟨r, h1, _, h2⟩ := hpk.inFlight q hq
             exact hna r h1 (h2.trans he)⟩)
           (fun f hf => by
             obtain ⟨h1, h2⟩ := List.mem_filter.mp hf
-            exact ⟨h1, fun _ _ => by simpa using h2⟩) rfl
+            exact ⟨h1, fun _ _ _ => by simpa using h2⟩)
+          (fun f hf t ⟨w, h1, h2⟩ => by
+            have hne : f.order ≠ order := by simpa using (List.mem_filter.mp hf).2
+            exact ⟨w, ((forget_waitEnd s.env order f.order).trans (if_neg hne)).trans h1, h2⟩)
+          (fun o w h => by
+            have h : (s.env.forget order).waitEnd o = some w := h
+            rw [forget_waitEnd] at h
+            split at h
+            · cases h
+            · exact hwf.facts.ended o w h)
         parked := {
           slots := fun tid' k c' hk => by
             obtain ⟨c₀, h₀⟩ := (bookCreateFees_shrinks hwf.live.books hb).back tid' k c' hk
@@ -6340,7 +6632,11 @@ private theorem cmdProvision_sent {s : SystemState} {eff : Effect} {acked : Bool
           keys := hpk.keys
           landed := fun r hr hne => by
             rw [hres, if_neg (hna r hr)] at hne ⊢; exact hpk.landed r hr hne
-          inFlight := hpk.inFlight }
+          inFlight := hpk.inFlight
+          ended := fun r hr w hw => by
+            obtain ⟨w₀, h1, h2⟩ := hpk.ended r hr w hw
+            have hne : r.order ≠ order := fun he => hnd (he ▸ hwf.live.runway.creates.1 r hr)
+            exact ⟨w₀, ((forget_waitEnd s.env order r.order).trans (if_neg hne)).trans h1, h2⟩ }
         old := fun h => by rw [hack rfl] at h; cases h
         from_ := fun c h => ⟨c, h, rfl, rfl⟩
         stands := fun c h => by
@@ -6360,7 +6656,7 @@ private theorem cmdAmbiguous_sent {s : SystemState} {eff : Effect} {acked : Bool
   · rename_i c hslot
     split at h
     · rename_i hc
-      obtain ⟨⟨hr, _, ha, _, _, hna, _⟩, hack⟩ := hc
+      obtain ⟨⟨hr, _, ha, _, _, hna, _, _, hnd, _⟩, hack⟩ := hc
       simp only [current, ite_true, Option.some.injEq] at h
       subst h
       have hna := noneAwaits_iff hna
@@ -6369,7 +6665,7 @@ private theorem cmdAmbiguous_sent {s : SystemState} {eff : Effect} {acked : Bool
         calls := hwf.calls.same (fun _ h => h) rfl rfl
         facts := by
           refine ⟨fun q hq => ?_, fun f hf => ?_,
-            fun f hf => hwf.facts.seen f (List.mem_filter.mp hf).1⟩
+            fun f hf => hwf.facts.seen f (List.mem_filter.mp hf).1, fun o w h => ?_⟩
           · rcases List.mem_cons.mp hq with rfl | hq
             · exact ⟨ha, hr⟩
             · exact hwf.facts.waiting q hq
@@ -6379,13 +6675,19 @@ private theorem cmdAmbiguous_sent {s : SystemState} {eff : Effect} {acked : Bool
             split <;> rename_i hres <;> rw [hres] at this <;> dsimp only at this
             · exact this
             · exact this
-            · refine ⟨fun q hq => ?_, this.2⟩
+            · have h2 : f.order ≠ order := by simpa using h2
+              refine this.imp (fun ⟨w, h3, h4⟩ =>
+                ⟨w, ((forget_waitEnd s.env order f.order).trans (if_neg h2)).trans h3, h4⟩)
+                (fun h => ⟨fun q hq => ?_, h.2⟩)
               rcases List.mem_cons.mp hq with rfl | hq
-              · exact fun he => by
-                  have h2 : f.order ≠ order := by simpa using h2
-                  exact h2 he.symm
-              · exact this.1 q hq
+              · exact fun he => h2 he.symm
+              · exact h.1 q hq
             · trivial
+          · have h : (s.env.forget order).waitEnd o = some w := h
+            rw [forget_waitEnd] at h
+            split at h
+            · cases h
+            · exact hwf.facts.ended o w h
         parked := {
           slots := hpk.slots
           funded := hpk.funded
@@ -6405,9 +6707,15 @@ private theorem cmdAmbiguous_sent {s : SystemState} {eff : Effect} {acked : Bool
             · exact hpk.landed r hr hne
           inFlight := fun q hq => by
             rcases List.mem_cons.mp hq with rfl | hq
-            · exact ⟨_, List.mem_cons_self, rfl, rfl, rfl⟩
+            · exact ⟨_, List.mem_cons_self, rfl, rfl⟩
             · obtain ⟨r, h1, h2⟩ := hpk.inFlight q hq
-              exact ⟨r, List.mem_cons_of_mem _ h1, h2⟩ }
+              exact ⟨r, List.mem_cons_of_mem _ h1, h2⟩
+          ended := fun r hr w hw => by
+            rcases List.mem_cons.mp hr with rfl | hr
+            · cases hw
+            · obtain ⟨w₀, h1, h2⟩ := hpk.ended r hr w hw
+              have hne : r.order ≠ order := fun he => hnd (he ▸ hwf.live.runway.creates.1 r hr)
+              exact ⟨w₀, ((forget_waitEnd s.env order r.order).trans (if_neg hne)).trans h1, h2⟩ }
         old := fun h => by rw [hack rfl] at h; cases h
         from_ := fun c h => ⟨c, h, rfl, rfl⟩
         stands := fun c h => hwf.standsLive c h }
@@ -6420,8 +6728,15 @@ private theorem cmdEndWait_sent {s : SystemState} {eff : Effect} {acked : Bool} 
   · cases h
   · split at h
     · cases h
-      refine .of hwf (.of_res (fun _ => rfl)) (fun q hq => (List.mem_filter.mp hq).1) (fun _ h => h)
-        (fun _ h => h) (fun _ h => h) ⟨rfl, rfl, rfl⟩ (fun hpk => ?_) (fun _ _ h => h)
+      have hend : ∀ o, (s.env.endWait order).waitEnd o =
+          if o = order ∧ s.env.waitEnd order = none then some s.env.now else s.env.waitEnd o :=
+        endWait_waitEnd s.env order
+      refine .of hwf (.of_res (fun _ => rfl)) (fun _ h => h) (fun _ h => h)
+        (fun _ h => h) (fun _ h => h) ⟨rfl, rfl, rfl⟩ (fun hpk => ?_) (fun _ _ h => h) (fun o => ?_)
+      rotate_left
+      · refine (Classical.em (o = order ∧ s.env.waitEnd order = none)).elim (fun h => .inr ?_)
+          (fun h => .inl ((hend o).trans (if_neg h)))
+        exact ⟨h.1 ▸ h.2, (hend o).trans (if_pos h)⟩
       exact {
         slots := hpk.slots
         funded := hpk.funded
@@ -6436,26 +6751,31 @@ private theorem cmdEndWait_sent {s : SystemState} {eff : Effect} {acked : Bool} 
         landed := fun r hr hne => by
           obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hr
           rw [(endWait_order _ _ _).2] at hne ⊢
-          obtain ⟨h1, h2⟩ := hpk.landed x hx hne
-          refine ⟨by rw [(endWait_order _ _ _).1]; exact h1, fun w hw => ?_⟩
+          rw [(endWait_order _ _ _).1]; exact hpk.landed x hx hne
+        inFlight := fun q hq => by
+          obtain ⟨r, h3, h4, h5⟩ := hwf.orders.inFlight q hq
+          exact ⟨_, List.mem_map.mpr ⟨r, h3, rfl⟩, (endWait_order _ _ _).1.trans h4,
+            (endWait_order _ _ _).2.trans h5⟩
+        ended := fun r hr w hw => by
+          obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hr
+          rw [(endWait_order _ _ _).1]
           unfold ParkedCreate.endWait at hw
           split at hw
-          · cases hw
-            have := hwf.world.past x.key hne
-            exact Nat.le_trans (Nat.le_add_right _ _) this
-          · exact h2 w hw
-        inFlight := fun q hq => by
-          obtain ⟨h1, h2⟩ := List.mem_filter.mp hq
-          obtain ⟨r, h3, h4, h5, h6⟩ := hwf.orders.inFlight q h1
-          refine ⟨r, List.mem_map.mpr ⟨r, h3, ?_⟩, h4, h5, h6⟩
-          unfold ParkedCreate.endWait
-          exact if_neg (fun he => by simp [← h4, he] at h2) }
+          · rename_i he
+            cases hw
+            rw [he]
+            cases hn : s.env.waitEnd order with
+            | none => exact ⟨_, (hend order).trans (if_pos ⟨rfl, hn⟩), Nat.le_refl _⟩
+            | some w₀ =>
+              exact ⟨w₀, ((hend order).trans (if_neg (fun h => by rw [hn] at h; cases h.2))).trans hn,
+                hwf.facts.ended _ _ hn⟩
+          · exact hpk.ended x hx w hw }
     · cases h
 
-/-- Dropping a create whose wait had ended drops none that may still land. -/
+/-- Dropping a create that is no longer on its way drops none that may still land. -/
 private theorem ParkedOk.drop {e : Env} {db db' : Db} {r : ParkedCreate} (h : ParkedOk e db)
     (hu : db'.unresolved = db.unresolved.filter (fun x => decide (x ≠ r)))
-    (hw : r.waitEndedAt ≠ none)
+    (hw : ∀ q ∈ e.creates, q.order ≠ r.order)
     (hb : ∀ tid k c, db'.books.commitment tid k = some c → ∃ c₀, db.books.commitment tid k = some c₀)
     (hm : ∀ m mr, db'.machines m = some mr → mr.fundedBy ∈ e.issued) : ParkedOk e db' where
   slots := fun tid k c hk => by obtain ⟨c₀, h₀⟩ := hb tid k c hk; exact h.slots tid k c₀ h₀
@@ -6464,13 +6784,12 @@ private theorem ParkedOk.drop {e : Env} {db db' : Db} {r : ParkedCreate} (h : Pa
   keys := fun x hx y hy => h.keys x (mem_of_dropped (hu ▸ hx)) y (mem_of_dropped (hu ▸ hy))
   landed := fun x hx => h.landed x (mem_of_dropped (hu ▸ hx))
   inFlight := fun q hq => by
-    obtain ⟨x, h1, h2, h3, h4⟩ := h.inFlight q hq
-    exact ⟨x, by rw [hu]; exact List.mem_filter.mpr ⟨h1, by simp; rintro rfl; exact hw h4⟩, h2, h3, h4⟩
-
-private theorem evidenced_waited {e : Env} {r : ParkedCreate} {secs : Nat} {p : Finding → Bool}
-    (h : evidenced current e r secs p = true) : r.waitEndedAt ≠ none := by
-  obtain ⟨w, _, hw, _⟩ := evidenced_some h
-  rw [hw]; exact Option.some_ne_none w
+    obtain ⟨x, h1, h2, h3⟩ := h.inFlight q hq
+    exact ⟨x, by
+      rw [hu]
+      exact List.mem_filter.mpr ⟨h1, by simp only [decide_eq_true_eq]; rintro rfl; exact hw q hq h2.symm⟩,
+      h2, h3⟩
+  ended := fun x hx => h.ended x (mem_of_dropped (hu ▸ hx))
 
 private theorem cmdObserved_sent {s : SystemState} {eff : Effect} {acked : Bool} {order : OperationId}
     {credit : Rat} {att : Nat} {cleanup : EpisodeId} (hwf : StateWf s)
@@ -6482,11 +6801,13 @@ private theorem cmdObserved_sent {s : SystemState} {eff : Effect} {acked : Bool}
   · rename_i r hr
     split at h
     · rename_i hc
-      obtain ⟨hm, _, hev, _, hfresh⟩ := hc
+      obtain ⟨hm, _, hev, _, _, hfresh⟩ := hc
       obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp h
       have hin := (parkedFor_some hr).1
       refine .of hwf (.setRes ⟨rfl, rfl, rfl⟩) (fun _ h => h) (fun _ h => h) (fun _ h => h)
-        (fun _ h => h) ⟨rfl, rfl, rfl⟩ (fun h => h.drop rfl (evidenced_waited (hev rfl))
+        (fun _ h => h) ⟨rfl, rfl, rfl⟩ (fun h => h.drop rfl
+          (landed_left hwf.facts hwf.orders hwf.live.runway.creates hin
+            (found_status hwf.facts (hev rfl)).1)
           (bookCreateFees_shrinks hwf.live.books hb).back (fun m' x hx => ?_))
         (fun _ _ h => h.keep (fun m' x hx => ?_) (fun e ep he => ?_))
       · rw [machines_set rfl] at hx
@@ -6507,7 +6828,8 @@ private theorem cmdAbsent_sent {s : SystemState} {eff : Effect} {acked : Bool} {
   unfold cmdAbsent at h
   split at h
   · cases h
-  · rename_i r _
+  · rename_i r hr
+    have hin := (parkedFor_some hr).1
     dsimp only at h
     have hback : ∀ tid k c, (bookReleaseOwn s.db.books r).commitment tid k = some c →
         ∃ c₀, s.db.books.commitment tid k = some c₀ := by
@@ -6520,14 +6842,17 @@ private theorem cmdAbsent_sent {s : SystemState} {eff : Effect} {acked : Bool} {
       · rename_i hev
         cases h
         exact .of hwf (.setRes ⟨rfl, rfl, rfl⟩) (fun _ h => h) (fun _ h => h) (fun _ h => h)
-          (fun _ h => h) ⟨rfl, rfl, rfl⟩ (fun h => h.drop rfl (evidenced_waited hev) hback h.funded)
+          (fun _ h => h) ⟨rfl, rfl, rfl⟩ (fun h => h.drop rfl
+            (landed_left hwf.facts hwf.orders hwf.live.runway.creates hin
+              (by rw [(gone_status hwf.facts hev).1]; decide)) hback h.funded)
           (fun _ _ h => h)
       · split at h
         · rename_i hev
           cases h
           exact .of hwf (.of_res (fun _ => rfl)) (fun _ h => h) (fun _ h => h) (fun _ h => h)
             (fun _ h => h) ⟨rfl, rfl, rfl⟩
-            (fun h => h.drop rfl (evidenced_waited (hev rfl)) hback h.funded) (fun _ _ h => h)
+            (fun h => h.drop rfl (empty_status hwf.facts hwf.orders hin (hev rfl)).2
+              hback h.funded) (fun _ _ h => h)
         · cases h
 
 private theorem cmdSweep_sent {s : SystemState} {eff : Effect} {acked : Bool} {m : MachineId}
@@ -6626,7 +6951,7 @@ private theorem cmdEpisode_sent {s : SystemState} {eff : Effect} {acked : Bool} 
         cases h
         obtain ⟨_, hne, _, hadm⟩ := hc
         have hadm := hadm rfl
-        obtain ⟨l, hl, hsub⟩ := settleCall_eq s.env eid ev
+        obtain ⟨l, l', hl, hsub, hsub'⟩ := settleCall_eq s.env eid ev
         have hleft : ∀ c ∈ (s.env.settleCall eid ev).calls, c.episode = eid →
             settlesCall ev = false ∨ c.fate = none := by
           intro c hc he
@@ -6648,8 +6973,11 @@ private theorem cmdEpisode_sent {s : SystemState} {eff : Effect} {acked : Bool} 
           have hopen : (Tables.episodeStep Tables.currentRows ep.state ev).1.isOpen = true := by
             unfold outcomeAdmits at hadm
             split at hadm
+            rotate_left
             · rename_i hnone; exact absurd hself (callFor_none hnone c hin)
             · rename_i c' hc'
+              have hadm := (Bool.and_eq_true _ _ ▸ hadm).2
+              unfold CancelCall.admits at hadm
               obtain ⟨h1, h2⟩ := callFor_some hc'
               have hcc : c = c' := hwf.calls.single c hin c' h1 (hself.trans h2.symm)
               subst hcc
@@ -6685,7 +7013,9 @@ private theorem cmdEpisode_sent {s : SystemState} {eff : Effect} {acked : Bool} 
           ⟨rfl, rfl, rfl⟩ (fun h => h.store (fun _ _ c h => ⟨c, h⟩) (fun m' r hr => ?_) rfl)
           (fun c hcl h => by
             refine h.pair (ep' := { ep with
-                state := (Tables.episodeStep Tables.currentRows ep.state ev).1 }) (mr' := { mr with
+                state := (Tables.episodeStep Tables.currentRows ep.state ev).1
+                attempt := if ev = .retry then s.env.freshAttempt eid ep.attempt else ep.attempt })
+              (mr' := { mr with
                 runwayUntil :=
                   if ev = .keep ∧ mr.currency ∈ s.env.rated then
                     mr.deriveRunway s.env.now (s.db.books.usable ep.machine mr)
@@ -6699,7 +7029,7 @@ private theorem cmdEpisode_sent {s : SystemState} {eff : Effect} {acked : Bool} 
             · dsimp only
               rw [if_neg]
               · exact hf
-              · intro ⟨_, h2⟩; rw [hf] at h2; cases h2; exact hother rfl)
+              · intro ⟨_, h2⟩; rw [hf] at h2; cases h2; exact hother rfl) (fun _ => .inl rfl) hsub'
         · rw [machines_set rfl] at hr
           split at hr
           · rename_i he; cases hr; exact ⟨mr, he ▸ hm, rfl⟩
@@ -6707,25 +7037,45 @@ private theorem cmdEpisode_sent {s : SystemState} {eff : Effect} {acked : Bool} 
       · cases h
 
 private theorem cmdGone_sent {s : SystemState} {eff : Effect} {acked : Bool} {m : MachineId}
-    (hwf : StateWf s) (h : cmdGone s m = some eff) : SentOk s eff acked := by
+    (hwf : StateWf s) (h : cmdGone current s acked m = some eff) : SentOk s eff acked := by
   unfold cmdGone at h
   split at h
   · cases h
   · rename_i mr hm
+    dsimp only at h
     split at h
     · cases h
-      refine .store hwf ⟨s.env.accepted, rfl⟩ (fun h => h.store (fun _ _ c h => ⟨c, h⟩)
+      generalize mr.outageOwed current (s.env.res mr.key) = out
+      obtain ⟨l, hl⟩ := bookOutage_eq s.db.books (mr.usage m) out
+      rw [hl]
+      have hlife : SameLife s.env (if acked = true then
+          s.env.setRes mr.key ((s.env.res mr.key).consume out) else s.env) := by
+        split
+        · exact .setRes ⟨rfl, rfl, rfl⟩
+        · exact .of_res (fun _ => rfl)
+      have hrest : ∃ l, (if acked = true then
+          s.env.setRes mr.key ((s.env.res mr.key).consume out) else s.env) =
+          { s.env with resources := l } := by
+        split <;> exact ⟨_, rfl⟩
+      obtain ⟨res, hrest⟩ := hrest
+      rw [hrest] at hlife ⊢
+      refine .of hwf hlife (fun _ h => h) (fun _ h => h) (fun _ h => h) (fun _ h => h)
+        ⟨rfl, rfl, rfl⟩ (fun h => h.store (fun _ _ c h => ⟨c, h⟩)
         (fun m' r hr => ?_) rfl) (fun c _ ⟨r, h1, h2⟩ => ?_)
-      · rw [machines_set (mr' := { mr with gone := true, fencedBy := none }) rfl] at hr
+      · rw [machines_set (mr' := { mr with
+            gone := true, fencedBy := none, absorbedSecs := mr.absorbedSecs + out }) rfl] at hr
         split at hr
         · rename_i he; cases hr; exact ⟨mr, he ▸ hm, rfl⟩
         · exact ⟨r, hr, rfl⟩
       · by_cases he : c.machine = m
-        · exact ⟨{ mr with gone := true, fencedBy := none }, by
-            rw [machines_set (mr' := { mr with gone := true, fencedBy := none }) rfl, if_pos he],
+        · exact ⟨{ mr with
+            gone := true, fencedBy := none, absorbedSecs := mr.absorbedSecs + out }, by
+            rw [machines_set (mr' := { mr with
+            gone := true, fencedBy := none, absorbedSecs := mr.absorbedSecs + out }) rfl, if_pos he],
             .inl rfl⟩
         · refine ⟨r, by
-            rw [machines_set (mr' := { mr with gone := true, fencedBy := none }) rfl, if_neg he]
+            rw [machines_set (mr' := { mr with
+            gone := true, fencedBy := none, absorbedSecs := mr.absorbedSecs + out }) rfl, if_neg he]
             exact h1, h2.imp_right (fun ⟨h3, ep, h4, h5, h6⟩ => ⟨h3, ep, ?_, h5, h6⟩)⟩
           have hget := assocGet_map_val (fun (_ : EpisodeId) (x : EpisodeRecord) =>
             if x.machine = m then
@@ -6782,7 +7132,7 @@ private theorem cmdRefusal_sent {s : SystemState} {eff : Effect} {acked : Bool} 
         split
         · refine hwf.calls.onCall ?_ ?_ ?_ _
             (fun c => { c with known := .answered .refused, fate := some .refused })
-            (fun _ => ⟨rfl, rfl⟩) (fun c _ => ⟨fun o h => by cases h; rfl, fun t h => by cases h⟩) <;>
+            (fun _ => ⟨rfl, rfl, rfl⟩) (fun c _ => ⟨fun o h => by cases h; rfl, fun t h => by cases h⟩) <;>
             rfl
         · exact ⟨hwf.calls.same (fun _ h => h) rfl rfl, fun c h => ⟨c, h, rfl, rfl⟩⟩
       obtain ⟨l, hl⟩ := refuseCall_eq { s.env with
@@ -6947,7 +7297,9 @@ private theorem envMono_elapse (e : Env) (dt : Nat) (outage : Bool) (priced : Li
   · unfold Resource.elapse; split
     · dsimp only; split <;> omega
     · omega
-  · rw [elapse_status]; exact h
+  · rw [elapse_status]
+    refine ⟨h, ?_⟩
+    unfold Resource.elapse; rw [if_neg (by rw [h]; decide)]
 
 private theorem EnvOk.elapse {e : Env} (h : EnvOk e) (dt : Nat) (outage : Bool)
     (priced : List CurrencyId) : EnvOk (e.elapse dt outage priced) := by
@@ -7014,10 +7366,12 @@ private theorem aside_wf {s : SystemState} {e : Env} {d : List AccountId} (hwf :
     (hc : ∀ q ∈ e.creates, q ∈ s.env.creates)
     (hcalls : CallsOk e ∧
       ∀ c ∈ e.calls, ∃ c₀ ∈ s.env.calls, c₀.episode = c.episode ∧ c₀.machine = c.machine)
-    (hf : FactsOk e) : StateWf { s with env := e, lastDispatches := d } :=
+    (hf : FactsOk e) (hw : e.waitEnds = s.env.waitEnds := by rfl) :
+    StateWf { s with env := e, lastDispatches := d } :=
   world_wf hwf ⟨.of_res (by omega) hr (fun _ h => ht ▸ h) (fun _ h => hi ▸ h),
       hwf.world.aside hr ht hn (fun _ h => by simpa only [Env.credentialOf, hcr] using h), hcalls, hf⟩
-    (fun key hb => hr key ▸ hb) (fun _ h => h.quiet (.of_res hr) hc (fun _ h => hi ▸ h)) hs
+    (fun key hb => hr key ▸ hb) (fun _ h => h.quiet (.of_res hr) hc (fun _ h => hi ▸ h)
+      (fun o => .inl (by simp only [Env.waitEnd, hw]))) hs
 
 /-- The same for the credentials the provider has accepted. -/
 private theorem accept_wf {s : SystemState} {e : Env} {d : List AccountId} (acc : AccountId)
@@ -7069,15 +7423,17 @@ private theorem stopAt_wf {s : SystemState} {d d' : List AccountId} {e : Env} (k
   have hn : (e.stopAt key).now = e.now := by rw [hl]
   have hc : (e.stopAt key).creates = e.creates := by rw [hl]
   have hcl : (e.stopAt key).calls = e.calls := by rw [hl]
+  have hwo : WaitsOn e (e.stopAt key) := fun o => .inl (by simp only [Env.waitEnd, hl])
   refine world_wf (s := { s with env := e, lastDispatches := d }) h ⟨⟨by rw [hn]; exact Nat.le_refl _,
-      fun k => ?_, fun k => ?_, fun k hk => ?_, fun k => ?_, hlife.stopped, by rw [hl]; exact fun _ h => h,
+      fun k => ?_, fun k => ?_, fun k hk => ?_, fun k => ?_, fun k hk => ⟨hlife.stopped k hk, ?_⟩,
+      by rw [hl]; exact fun _ h => h,
       by rw [hl]; exact fun _ h => h⟩, ⟨fun k hk hs => ?_, fun k hs => ?_, fun k hk => ?_, fun k => ?_,
       fun k hs => ?_, fun k => ?_, fun k => ?_⟩, ⟨h.calls.same (by rw [hcl]; exact fun _ h => h) hn
-      (by rw [hl]), fun c hx => ⟨c, by rw [hcl] at hx; exact hx, rfl, rfl⟩⟩,
+      (by rw [hl]) (by rw [hl]; exact fun _ h => List.mem_append_right _ h) (by rw [hl]), fun c hx => ⟨c, by rw [hcl] at hx; exact hx, rfl, rfl⟩⟩,
       h.facts.quiet hlife (by rw [hc]; exact fun _ h => h) (by rw [hl]; exact fun _ h => h)
-        (by rw [hl])⟩
+        (by rw [hl]) hwo (by rw [hn]; exact Nat.le_refl _)⟩
     (fun k hk => (hst k hk).1)
-    (fun _ h => h.quiet hlife (by rw [hc]; exact fun _ h => h) (by rw [hl]; exact fun _ h => h))
+    (fun _ h => h.quiet hlife (by rw [hc]; exact fun _ h => h) (by rw [hl]; exact fun _ h => h) hwo)
     (by rw [hl])
   · dsimp only; rw [hr]; split
     · rename_i hy; rw [hy.1]; dsimp only; omega
@@ -7091,6 +7447,9 @@ private theorem stopAt_wf {s : SystemState} {d d' : List AccountId} {e : Env} (k
   · dsimp only; rw [hr]; split
     · rename_i hy; rw [hy.1]; dsimp only; omega
     · omega
+  · dsimp only; rw [hr]; split
+    · rename_i hy; rw [hy.1]
+    · rfl
   · exact hw.ended k (by rw [hl] at hk; exact hk) (hst k hs).1
   · have := hw.configured k (hst k hs).1
     rw [hl]; exact this
@@ -7108,8 +7467,8 @@ private theorem stopAt_wf {s : SystemState} {d d' : List AccountId} {e : Env} (k
     · exact hw.unrated key
     · exact hw.unrated k
 
-theorem fencedUnder_held {db : Db} {eid : EpisodeId} {m : MachineId}
-    (h : fencedUnder db eid m = true) : Held db eid m := by
+theorem fencedUnder_held {db : Db} {eid : EpisodeId} {n : Nat} {m : MachineId}
+    (h : fencedUnder db eid n m = true) : Held db eid m := by
   simp only [fencedUnder, Bool.and_eq_true] at h
   obtain ⟨h1, h2⟩ := h
   split at h1
@@ -7119,13 +7478,14 @@ theorem fencedUnder_held {db : Db} {eid : EpisodeId} {m : MachineId}
     split at h2
     · cases h2
     · rename_i mr hm
-      exact ⟨ep, hep, h1.1, .inr ⟨h1.2, mr, hm, by simpa using h2⟩⟩
+      exact ⟨ep, hep, h1.1.1, .inr ⟨h1.2, mr, hm, by simpa using h2⟩⟩
 
 /-- An acknowledged fence is in every prefix a promotion may keep, and stands there. -/
-private theorem fenceAcknowledged_held {s : SystemState} {eid : EpisodeId} {m : MachineId} {n : Nat}
+private theorem fenceAcknowledged_held {s : SystemState} {eid : EpisodeId} {m : MachineId}
+    {n k : Nat}
     (hrows : ∀ i j, i ≤ j → j ≤ s.wal.length →
       Keeps (snapAt s.base s.wal i) (snapAt s.base s.wal j))
-    (h : fenceAcknowledged s eid m = true) (hn : Retains s n) :
+    (h : fenceAcknowledged s eid k m = true) (hn : Retains s n) :
     Held (snapAt s.base s.wal n) eid m := by
   obtain ⟨ack, hack, h⟩ := List.any_eq_true.mp h
   simp only [Bool.and_eq_true] at h
@@ -7263,18 +7623,20 @@ private theorem calls_wf {s : SystemState} {e : Env} {d : List AccountId} (hwf :
       e.negativeWindowSecs = s.env.negativeWindowSecs ∧ e.visibilitySecs = s.env.visibilitySecs ∧
       e.rated = s.env.rated)
     (hcalls : CallsOk e ∧
-      ∀ c ∈ e.calls, ∃ c₀ ∈ s.env.calls, c₀.episode = c.episode ∧ c₀.machine = c.machine) :
+      ∀ c ∈ e.calls, ∃ c₀ ∈ s.env.calls, c₀.episode = c.episode ∧ c₀.machine = c.machine)
+    (hw : e.waitEnds = s.env.waitEnds := by rfl) :
     StateWf { s with env := e, lastDispatches := d } := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, _⟩ := he
   have hres : ∀ key, e.res key = s.env.res key := fun key => by simp only [Env.res, hr]
   exact aside_wf hwf hres h1 h2 h3 h4 h5 (fun _ h => h6 ▸ h) hcalls
-    (hwf.facts.quiet (.of_res hres) (fun _ h => h6 ▸ h) (fun _ h => h7 ▸ h) h8)
+    (hwf.facts.quiet (.of_res hres) (fun _ h => h6 ▸ h) (fun _ h => h7 ▸ h) h8
+      (fun o => .inl (by simp only [Env.waitEnd, hw])) (Nat.le_of_eq h1.symm)) hw
 
 /-- One episode's call was rewritten and one request retired. -/
 private theorem call_wf {s : SystemState} {e₀ : Env} {l : List Request} {d : List AccountId}
     (hwf : StateWf s) (he : e₀ = { s.env with pending := l }) (eid : EpisodeId)
     (f : CancelCall → CancelCall)
-    (hid : ∀ c, (f c).episode = c.episode ∧ (f c).machine = c.machine)
+    (hid : ∀ c, (f c).episode = c.episode ∧ (f c).machine = c.machine ∧ (f c).attempt = c.attempt)
     (hok : ∀ c ∈ s.env.calls, (∀ o, (f c).known = .answered o → (f c).fate = some o) ∧
       ∀ t, (f c).known = .lost t → t + s.env.visibilitySecs ≤ s.env.now → (f c).fate ≠ none) :
     StateWf { s with env := e₀.onCall eid f, lastDispatches := d } := by
@@ -7287,8 +7649,8 @@ private theorem pending_wf {s : SystemState} {d : List AccountId} (hwf : StateWf
   calls_wf hwf rfl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     ⟨hwf.calls.same (fun _ h => h) rfl rfl, fun c h => ⟨c, h, rfl, rfl⟩⟩
 
-/-- An order in flight lands. Every store a promotion may keep still has it unresolved, with its wait
-running, so whichever is promoted accounts for it. -/
+/-- An order in flight lands. Every store a promotion may keep still has it unresolved, whether or not
+its wait has ended there, so whichever is promoted accounts for it. -/
 private theorem land_wf {s : SystemState} {order : OperationId} {q : CreateCall} {d : List AccountId}
     (hwf : StateWf s) (hq : s.env.creates.find? (fun q => decide (q.order = order)) = some q)
     (hne : q.key.1 ∉ s.env.terminated) (hc : (s.env.credentialOf q.key.1).isSome = true) :
@@ -7316,8 +7678,8 @@ private theorem land_wf {s : SystemState} {order : OperationId} {q : CreateCall}
     exact ⟨h1, by rw [hqo]; simpa using h2⟩
   have hother : ∀ {db : Db}, ParkedOk s.env db → ∀ x ∈ s.env.creates, x.order ≠ q.order →
       x.key ≠ q.key := fun hp x hx ho he => by
-    obtain ⟨r, h1, h2, h3, _⟩ := hp.inFlight x hx
-    obtain ⟨r', k1, k2, k3, _⟩ := hp.inFlight q hin
+    obtain ⟨r, h1, h2, h3⟩ := hp.inFlight x hx
+    obtain ⟨r', k1, k2, k3⟩ := hp.inFlight q hin
     have := hp.keys r h1 r' k1 (h3.trans (he.trans k3.symm))
     exact ho (h2.symm.trans (this ▸ k2))
   have hcov : ∀ k, (if k = q.key then
@@ -7326,7 +7688,7 @@ private theorem land_wf {s : SystemState} {order : OperationId} {q : CreateCall}
     intro k hk
     split at hk
     · rename_i he
-      obtain ⟨r, h1, _, h2, _⟩ := hwf.orders.inFlight q hin
+      obtain ⟨r, h1, _, h2⟩ := hwf.orders.inFlight q hin
       exact .inr (.inr (.inl ⟨r, h1, h2.trans he.symm⟩))
     · exact .inl hk
   exact {
@@ -7338,10 +7700,7 @@ private theorem land_wf {s : SystemState} {order : OperationId} {q : CreateCall}
     facts := facts_start hwf.facts ha (order := q.order) (r := .start q.order q.currency q.rate
       s.env.now q.fees false) rfl hres
       (fun x hx => ⟨(hsub x hx).1, hother hwf.orders x (hsub x hx).1 (hsub x hx).2⟩)
-      (fun f hf => ⟨hf, fun _ hr => by
-        have := hwf.facts.facts f hf
-        simp only [Evidence.Stands, hr] at this
-        exact (this.1 q hin).symm⟩) rfl
+      (fun f hf => ⟨hf, fun _ _ h => (h q hin).symm⟩) (fun _ _ _ h => h) hwf.facts.ended
     parked := fun n hn => by
       have hp := hwf.parked n hn
       exact {
@@ -7354,12 +7713,13 @@ private theorem land_wf {s : SystemState} {order : OperationId} {q : CreateCall}
           rw [hres] at hne ⊢
           split
           · rename_i he
-            obtain ⟨r', k1, k2, k3, k4⟩ := hp.inFlight q hin
+            obtain ⟨r', k1, k2, k3⟩ := hp.inFlight q hin
             have := hp.keys r hr r' k1 (he.trans k3.symm)
             subst this
-            exact ⟨congrArg some k2.symm, fun w hw => by rw [k4] at hw; cases hw⟩
+            exact congrArg some k2.symm
           · rename_i he; rw [if_neg he] at hne; exact hp.landed r hr hne
-        inFlight := fun x hx => hp.inFlight x (hsub x hx).1 }
+        inFlight := fun x hx => hp.inFlight x (hsub x hx).1
+        ended := hp.ended }
     stands := hwf.stands
     rows := hwf.rows
     sent := hwf.sent
@@ -7440,10 +7800,14 @@ private theorem step_wf {s s' : SystemState} {ev : Event} (hwf : StateWf s)
     split at h
     · rename_i hc
       cases h
-      refine accept_wf _ (aside_wf hwf (fun _ => rfl) rfl rfl rfl rfl rfl (fun _ h => h)
+      have hbase := hwf.facts.quiet (e' := { s.env with creates := s.env.creates.filter (fun q =>
+          decide (q.order ≠ order ∨ ¬result.final s.env order askedAt)) }) (.of_res (fun _ => rfl))
+        (fun _ h => (List.mem_filter.mp h).1) (fun _ h => h) rfl
+      refine accept_wf _ (aside_wf hwf (fun _ => rfl) rfl rfl rfl rfl rfl
+        (fun _ h => (List.mem_filter.mp h).1)
         ⟨hwf.calls.same (fun _ h => h) rfl rfl, fun c h => ⟨c, h, rfl, rfl⟩⟩
-        ⟨hwf.facts.waiting, fun f hf => ?_, fun f hf => (List.mem_cons.mp hf).elim
-          (fun he => by rw [he]; rfl) (hwf.facts.seen f)⟩)
+        ⟨hbase.waiting, fun f hf => ?_, fun f hf => (List.mem_cons.mp hf).elim
+          (fun he => by rw [he]; rfl) (hwf.facts.seen f), hwf.facts.ended⟩)
       rcases List.mem_cons.mp hf with rfl | hf
       · have ht := hc.2
         cases result with
@@ -7452,9 +7816,14 @@ private theorem step_wf {s s' : SystemState} {ev : Event} (hwf : StateWf s)
           exact ⟨h1, ht.2⟩
         | gone => exact ht
         | empty b => cases b with
-          | true => exact ht
+          | true =>
+            by_cases hw : s.env.withinWindow order askedAt
+            · exact .inl hw
+            · refine .inr ⟨fun q hq => ?_, ht.resolve_left hw⟩
+              have := (List.mem_filter.mp hq).2
+              simpa [Finding.final, hw] using this
           | false => trivial
-      · exact hwf.facts.facts f hf
+      · exact hbase.facts f hf
     · cases h
   | dispatchCancellation eid =>
     simp only [step?, stepCancel] at h
@@ -7468,7 +7837,8 @@ private theorem step_wf {s s' : SystemState} {ev : Event} (hwf : StateWf s)
         · rename_i hc
           cases h
           obtain ⟨_, hatt, _, _, _, _, hack, hone, _⟩ := hc
-          have hone := callFor_none (hone rfl)
+          obtain ⟨hone, hnew⟩ := hone rfl
+          have hone := callFor_none hone
           have hheld := fun n (hn : Retains s n) => fenceAcknowledged_held hwf.rows (hack rfl) hn
           exact {
             snaps := fun n hn => (hwf.snaps n hn).mono
@@ -7476,7 +7846,8 @@ private theorem step_wf {s s' : SystemState} {ev : Event} (hwf : StateWf s)
             acksRecord := hwf.acksRecord
             world := hwf.world.aside (fun _ => rfl) rfl rfl (fun _ h => h)
             calls := by
-              refine ⟨fun c h1 c' h2 he => ?_, fun c h1 => ?_, fun c h1 => ?_⟩
+              refine ⟨fun c h1 c' h2 he => ?_, fun c h1 => ?_, fun c h1 => ?_, ⟨hnew, hwf.calls.once⟩,
+                fun c h1 => ?_, hwf.calls.kept⟩
               · rcases List.mem_cons.mp h1 with k1 | k1 <;> rcases List.mem_cons.mp h2 with k2 | k2
                 · rw [k1, k2]
                 · rw [k1] at he; exact absurd he.symm (hone c' k2)
@@ -7488,6 +7859,13 @@ private theorem step_wf {s s' : SystemState} {ev : Event} (hwf : StateWf s)
               · rcases List.mem_cons.mp h1 with rfl | h1
                 · exact fun _ h => by cases h
                 · exact hwf.calls.late c h1
+              · rcases List.mem_cons.mp h1 with rfl | h1
+                · simp [assocGet]
+                · have := hwf.calls.logged c h1
+                  simp only [assocGet]
+                  split
+                  · rename_i he; rw [he, hnew] at this; cases this
+                  · exact this
             facts := hwf.facts.quiet (.of_res (fun _ => rfl)) (fun _ h => h) (fun _ h => h) rfl
             parked := fun n hn => (hwf.parked n hn).quiet (.of_res (fun _ => rfl)) (fun _ h => h)
               (fun _ h => h)
@@ -7518,7 +7896,7 @@ private theorem step_wf {s s' : SystemState} {ev : Event} (hwf : StateWf s)
       split at h
       · cases h
         have hw := call_wf (d := []) (l := s.env.pending.erase ⟨c.key.1, .cancel eid⟩) hwf rfl eid
-          (fun c => { c with known := .answered o, fate := some o }) (fun _ => ⟨rfl, rfl⟩)
+          (fun c => { c with known := .answered o, fate := some o }) (fun _ => ⟨rfl, rfl, rfl⟩)
           (fun c _ => ⟨fun o h => by cases h; rfl, fun t h => by cases h⟩)
         refine accept_wf _ ?_
         split
@@ -7547,7 +7925,7 @@ private theorem step_wf {s s' : SystemState} {ev : Event} (hwf : StateWf s)
         have hw := calls_wf (d := []) hwf (e := s.env.onCall eid (fun c => { c with fate := some o }))
           rfl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
           (hwf.calls.map (fun c => if c.episode = eid then { c with fate := some o } else c) rfl
-            (fun c => by dsimp only; split <;> exact ⟨rfl, rfl⟩) (fun x hx => by
+            (fun c => by dsimp only; split <;> exact ⟨rfl, rfl, rfl⟩) (fun x hx => by
               dsimp only; split
               · rename_i he
                 have hxc : x = c := hwf.calls.single x hx c h1 (he.trans h2.symm)
@@ -7576,7 +7954,8 @@ private theorem step_wf {s s' : SystemState} {ev : Event} (hwf : StateWf s)
       · split at h
         · cases h
           refine accept_wf _ (call_wf hwf (e₀ := { s.env with pending := _ }) (l := _) rfl eid _
-            (fun _ => ⟨?_, ?_⟩) (fun c _ => ⟨fun o h => ?_, fun t h => ?_⟩))
+            (fun _ => ⟨?_, ?_, ?_⟩) (fun c _ => ⟨fun o h => ?_, fun t h => ?_⟩))
+          · rfl
           · rfl
           · rfl
           · cases h; rfl
@@ -7633,12 +8012,15 @@ theorem reach_wf {s : SystemState} (hr : Reach current s) : StateWf s := by
         clock := fun _ h => by cases h
         past := fun _ h => absurd rfl h
         unrated := fun _ => Nat.le_refl 0 }
-      calls := ⟨fun _ h => (by cases h), fun _ h => (by cases h), fun _ h => (by cases h)⟩
-      facts := ⟨fun _ h => (by cases h), fun _ h => (by cases h), fun _ h => (by cases h)⟩
+      calls := ⟨fun _ h => (by cases h), fun _ h => (by cases h), fun _ h => (by cases h), trivial,
+        fun _ h => (by cases h), fun _ h => (by cases h)⟩
+      facts := ⟨fun _ h => (by cases h), fun _ h => (by cases h), fun _ h => (by cases h),
+        fun _ _ h => (by cases h)⟩
       parked := fun n _ => by
         rw [hdb n]
         exact ⟨fun _ _ _ h => (by cases h), fun _ _ h => (by cases h), fun _ h => (by cases h),
-          fun _ h => (by cases h), fun _ h => (by cases h), fun _ h => (by cases h)⟩
+          fun _ h => (by cases h), fun _ h => (by cases h), fun _ h => (by cases h),
+          fun _ h => (by cases h)⟩
       stands := fun _ h => by cases h
       sent := fun _ h => by cases h
       rows := fun i j _ _ => by rw [hdb i, hdb j]; exact .refl _
@@ -7646,6 +8028,152 @@ theorem reach_wf {s : SystemState} (hr : Reach current s) : StateWf s := by
       passed := fun _ h => by cases h
       heldStopped := fun h => by cases h }
   | step _ hstep ih => exact step_wf ih hstep
+
+private theorem accept_keeps (e : Env) (acc : AccountId) :
+    (e.accept acc).findings = e.findings ∧ (e.accept acc).cancelsSent = e.cancelsSent := by
+  obtain ⟨l, hl⟩ := accept_eq e acc; rw [hl]; exact ⟨rfl, rfl⟩
+
+private theorem stopAt_keeps (e : Env) (key : ResourceKey) :
+    (e.stopAt key).findings = e.findings ∧ (e.stopAt key).cancelsSent = e.cancelsSent := by
+  obtain ⟨l, hl⟩ := stopAt_rest e key; rw [hl]; exact ⟨rfl, rfl⟩
+
+/-- No command but the order going out as a new request takes a finding away. -/
+private theorem command_keeps_findings {g : Guards} {s : SystemState} {eff : Effect} {acked : Bool}
+    {cmd : Command} (h : applyCommand g s acked cmd = some eff) {f : Evidence}
+    (hf : f ∈ s.env.findings) (hd : f.order ∈ s.db.dispatched) : f ∈ eff.env.findings := by
+  have books : ∀ {ob : Option Books}, onBooks s ob = some eff → f ∈ eff.env.findings := by
+    intro ob ho
+    cases ob with
+    | none => cases ho
+    | some b => cases ho; exact hf
+  have row : ∀ {m f'}, onRow s m f' = some eff → f ∈ eff.env.findings := by
+    intro m f' ho
+    unfold onRow at ho
+    split at ho
+    · cases ho
+    · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ho; exact hf
+  cases cmd <;> simp only [applyCommand] at h
+  case closeIncident id =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, he⟩ := cmdClose_some h
+    subst he; exact hf
+  case recordAttestation att =>
+    obtain ⟨_, _, _, _, _, he⟩ := onIncident_some h
+    subst he; exact hf
+  case provisionMachine =>
+    unfold cmdProvision at h
+    split at h
+    · cases h
+    · split at h
+      · rename_i hc
+        obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h
+        dsimp only
+        rw [(accept_keeps _ _).1]
+        refine List.mem_filter.mpr ⟨hf, ?_⟩
+        simp only [decide_eq_true_eq]
+        exact fun he => hc.1.2.2.2.2.2.2.2.2.1 (he ▸ hd)
+      · cases h
+  case ambiguousCreate =>
+    unfold cmdAmbiguous at h
+    split at h
+    · cases h
+    · split at h
+      · rename_i hc
+        cases h
+        refine List.mem_filter.mpr ⟨hf, ?_⟩
+        simp only [decide_eq_true_eq]
+        exact fun he => hc.1.2.2.2.2.2.2.2.2.1 (he ▸ hd)
+      · cases h
+  case authRefusal req =>
+    unfold cmdRefusal at h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+        obtain ⟨l, hl⟩ := refuseCall_eq { s.env with
+          pending := s.env.pending.erase req
+          stoppedCredentials := _ :: s.env.stoppedCredentials } req.kind
+        dsimp only at hl ⊢
+        rw [hl]; exact hf
+      · cases h
+  case episodeEvent eid ev =>
+    simp only [cmdEpisode] at h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · split at h
+        · cases h
+          dsimp only
+          unfold Env.settleCall
+          split <;> exact hf
+        · cases h
+  case accountPass acc =>
+    unfold cmdPass at h
+    repeat' split at h
+    all_goals first
+      | (cases h; done)
+      | (cases h; dsimp only; rw [(accept_keeps _ _).1]; exact hf)
+  all_goals first
+    | exact books h
+    | exact row h
+    | (simp only [cmdOpen, cmdExtend, cmdOpenRunway, cmdRelease, cmdFee, cmdMeter, cmdEndWait,
+        cmdObserved, cmdAbsent, cmdDismiss, cmdSweep, cmdDecide, cmdGone, cmdStatus,
+        cmdTerminated, cmdReplace, cmdMarkStep] at h
+       repeat' split at h
+       all_goals first
+         | (cases h; done)
+         | exact books h
+         | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact hf)
+         | (cases h; first | exact hf | (dsimp only; split <;> exact hf)))
+    | (cases h; exact hf)
+
+private theorem step_keeps_findings {s s' : SystemState} {ev : Event}
+    (hStep : Step current s ev s') {f : Evidence} (hf : f ∈ s.env.findings)
+    (hd : f.order ∈ s.db.dispatched) : f ∈ s'.env.findings := by
+  unfold Step at hStep
+  cases ev with
+  | exec cmd acked =>
+    simp only [step?] at hStep
+    split at hStep
+    · obtain ⟨eff, he, rfl⟩ := Option.map_eq_some_iff.mp hStep
+      exact command_keeps_findings he hf hd
+    · cases hStep
+  | elapse dt priced => cases hStep; exact hf
+  | processRestart => cases hStep; exact hf
+  | crashAndFailover req outageSecs replica acked =>
+    simp only [step?, stepFailover] at hStep
+    repeat' split at hStep
+    all_goals first
+      | (cases hStep; done)
+      | (cases hStep; exact hf)
+  | request | createLands | lookup | dispatchCancellation | cancelLost | readCancellation =>
+    simp only [step?, stepLand, stepLookup, stepCancel, stepCancelLost, stepReadCancel] at hStep
+    repeat' split at hStep
+    all_goals first
+      | (cases hStep; done)
+      | (cases hStep; exact hf)
+  | reply req answered =>
+    simp only [step?] at hStep
+    split at hStep
+    · cases hStep; dsimp only; split
+      · rw [(accept_keeps _ _).1]; exact hf
+      · exact hf
+    · cases hStep
+  | lookupReply =>
+    simp only [step?, stepLookupReply] at hStep
+    split at hStep
+    · cases hStep; dsimp only; rw [(accept_keeps _ _).1]; exact List.mem_cons_of_mem _ hf
+    · cases hStep
+  | cancelAnswered | cancelActs | cancellationRead | providerStop =>
+    simp only [step?, stepCancelAnswered, stepCancelActs, stepCancelRead] at hStep
+    repeat' split at hStep
+    all_goals first
+      | (cases hStep; done)
+      | (cases hStep
+         simp only [accept_keeps, stopAt_keeps]
+         first
+           | exact hf
+           | (split <;> (try simp only [stopAt_keeps]) <;> exact hf))
 
 /-! ## Money: every tenant, every debit kind -/
 
@@ -8048,7 +8576,7 @@ theorem attach_is_funded_or_has_its_cleanup {s s' : SystemState} {order : Operat
     (hr : parkedFor s.db order = some r) :
     ∃ mr, s'.db.machines r.machine = some mr ∧ mr.gone = false ∧ mr.fencedBy = none ∧
       (Funding s'.db.books r.machine mr ∨
-        assocGet s'.db.episodeList cleanup = some ⟨r.machine, .attempting⟩) := by
+        assocGet s'.db.episodeList cleanup = some ⟨r.machine, .attempting, 0⟩) := by
   unfold Step at hStep
   simp only [step?, applyCommand, cmdObserved, hr] at hStep
   split at hStep
@@ -8076,12 +8604,12 @@ theorem late_attach_enqueues_its_cleanup {s s' : SystemState} {order : Operation
     (hStep : Step current s (.exec (.resolveObserved order credit att cleanup) acked) s')
     (hr : parkedFor s.db order = some r)
     (hc : s.db.books.commitment r.tenant (r.machine, r.order) = none) (hwf : Reach current s) :
-    assocGet s'.db.episodeList cleanup = some ⟨r.machine, .attempting⟩ ∧
+    assocGet s'.db.episodeList cleanup = some ⟨r.machine, .attempting, 0⟩ ∧
     openEpisodeOn s'.db r.machine = true ∧
     ∃ mr, s'.db.machines r.machine = some mr ∧ mr.gone = false ∧ mr.fencedBy = none := by
   obtain ⟨mr, hm, hg, hfe, h⟩ := attach_is_funded_or_has_its_cleanup hStep hr
   obtain ⟨b, hb, hb', hm', _⟩ := observed_some hStep hr
-  have he : assocGet s'.db.episodeList cleanup = some ⟨r.machine, .attempting⟩ := by
+  have he : assocGet s'.db.episodeList cleanup = some ⟨r.machine, .attempting, 0⟩ := by
     refine h.resolve_left ?_
     rintro ⟨c, hcm⟩
     rw [hm] at hm'; cases hm'
@@ -8268,6 +8796,197 @@ theorem absent_releases_the_commitment {s s' : SystemState} {order : OperationId
         · cases hStep
   · cases hStep
 
+/-- `OPS-27`: once a lookup of the order has read its machine gone, no *observed* resolution of it is
+admitted, whatever an earlier lookup had found: no row is written and no customer is debited. -/
+@[req "OPS-27"]
+theorem recorded_gone_never_attaches {s : SystemState} {order : OperationId} {r : ParkedCreate}
+    (hr : parkedFor s.db order = some r) (hg : goneRecorded s.env r = true) :
+    ∀ credit att cleanup acked s',
+      ¬Step current s (.exec (.resolveObserved order credit att cleanup) acked) s' := by
+  intro credit att cleanup acked s' hStep
+  unfold Step at hStep
+  simp only [step?, applyCommand, cmdObserved, hr] at hStep
+  split at hStep
+  · split at hStep
+    · rename_i hc
+      have := hc.2.2.2.1 rfl
+      rw [hg] at this; cases this
+    · cases hStep
+  · cases hStep
+
+/-- And it stays recorded. No step takes a finding away, a failover included, except the order going out
+as a new request, which no store that still holds its record admits. -/
+@[req "OPS-27"]
+theorem recorded_gone_is_kept {s s' : SystemState} {ev : Event} {r : ParkedCreate}
+    (hStep : Step current s ev s') (hg : goneRecorded s.env r = true)
+    (hnew : r.order ∈ s.db.dispatched) : goneRecorded s'.env r = true := by
+  obtain ⟨f, hf, h1⟩ := List.any_eq_true.mp hg
+  have ho : f.order = r.order := (of_decide_eq_true h1).1
+  exact List.any_eq_true.mpr ⟨f, step_keeps_findings hStep hf (ho ▸ hnew), h1⟩
+
+/-- `LDG-39` and `OPS-27`: what is left for that order is the *absent* resolution, and it settles on the
+operator. The parked fees are operator deficiency, no customer is debited, and the create's own
+commitment is closed (`absent_releases_the_commitment` returns it to `available`). -/
+@[req "LDG-39"]
+theorem recorded_gone_settles_on_the_operator {s s' : SystemState} {order : OperationId}
+    {acked : Bool} {r : ParkedCreate} (hreach : Reach current s)
+    (hStep : Step current s (.exec (.resolveAbsent order) acked) s')
+    (hr : parkedFor s.db order = some r) (hg : goneRecorded s.env r = true) :
+    s'.db.books.operatorDeficiency = s.db.books.operatorDeficiency + r.fees ∧
+    s'.db.books.customerDebits = s.db.books.customerDebits ∧
+    s'.db.books.commitment r.tenant (r.machine, r.order) = none ∧ Resolved s'.db r.order := by
+  have hwf := reach_wf hreach
+  have hl := hwf.live
+  have hin := (parkedFor_some hr).1
+  have hrec : (bookReleaseOwn s.db.books r).record = s.db.books.record ∧
+      (bookReleaseOwn s.db.books r).commitment r.tenant (r.machine, r.order) = none := by
+    unfold bookReleaseOwn
+    cases hb : bookRelease s.db.books r.tenant (r.machine, r.order) with
+    | none =>
+      refine ⟨rfl, ?_⟩
+      unfold bookRelease at hb
+      simp only [Option.getD_none, Books.commitment]
+      cases ht : assocGet s.db.books.tenantList r.tenant with
+      | none => rfl
+      | some t =>
+        simp only [ht] at hb
+        cases hc : t.commitments (r.machine, r.order) with
+        | none => simpa using hc
+        | some c => simp [hc] at hb
+    | some b => exact ⟨(bookRelease_wf hl.books hb).2, (bookRelease_commitment hl.books hb).1⟩
+  have hpost : (bookReleaseOwn s.db.books r).postings = s.db.books.postings :=
+    (Books.record_eq hrec.1).1
+  unfold Step at hStep
+  simp only [step?, applyCommand, cmdAbsent, hr] at hStep
+  split at hStep
+  · split at hStep
+    · cases hStep
+    · split at hStep
+      · cases hStep
+        rw [db_commit]
+        refine ⟨?_, ?_, hrec.2, hl.runway.creates.1 r hin, fun x hx he => ?_⟩
+        · simp only [Books.operatorDeficiency, bookAbsorbed, hpost, sumPostings, Posting.absorbed,
+            ParkedCreate.fees]
+          omega
+        · simp [Books.customerDebits, bookAbsorbed, sumPostings, hpost]
+        · obtain ⟨h1, h2⟩ := List.mem_filter.mp hx
+          exact absurd (hl.runway.creates.2 x h1 r hin he) (by simpa using h2)
+      · split at hStep
+        · rename_i hev
+          exfalso
+          have hab := (empty_status hwf.facts hwf.orders hin (hev rfl)).1
+          obtain ⟨f, hf, h1⟩ := List.any_eq_true.mp hg
+          obtain ⟨_, hk, hres⟩ := of_decide_eq_true h1
+          have := hwf.facts.facts f hf
+          simp only [Evidence.Stands, hres, hk, hab] at this
+          cases this.1
+        · cases hStep
+  · cases hStep
+
+/-- `PRV-36` and `OPS-27`: ending the wait ends nothing at the provider. An order that was in flight is
+in flight still, and where its account can bill it is admitted to land straight afterwards. -/
+@[req "PRV-36"]
+theorem an_order_can_land_after_its_wait_ends {s s' : SystemState} {order : OperationId}
+    {acked : Bool} {q : CreateCall}
+    (hStep : Step current s (.exec (.endCreateWait order) acked) s')
+    (hq : s.env.creates.find? (fun q => decide (q.order = order)) = some q)
+    (hacc : q.key.1 ∉ s.env.terminated ∧ (s.env.credentialOf q.key.1).isSome = true) :
+    s'.env.creates = s.env.creates ∧ (∃ r, parkedFor s'.db order = some r ∧ r.waitEndedAt ≠ none) ∧
+    ∃ s'', Step current s' (.createLands order) s'' ∧
+      (s''.env.res q.key).status = .billing ∧ (s''.env.res q.key).order = some q.order ∧
+      (s''.env.res q.key).startedAt = s'.env.now := by
+  unfold Step at hStep
+  simp only [step?, applyCommand, cmdEndWait] at hStep
+  split at hStep
+  · split at hStep
+    · cases hStep
+    · rename_i r hr
+      split at hStep
+      · cases hStep
+        refine ⟨rfl, ?_, ?_⟩
+        · rw [db_commit]
+          have hor := (parkedFor_some hr)
+          have hsome : (parkedFor { s.db with
+              unresolved := s.db.unresolved.map (ParkedCreate.endWait order s.env.now) } order).isSome =
+              true := by
+            simp only [parkedFor, List.find?_isSome]
+            exact ⟨_, List.mem_map.mpr ⟨r, hor.1, rfl⟩, by
+              simpa only [(endWait_order _ _ _).1, decide_eq_true_eq] using hor.2⟩
+          obtain ⟨r', hr'⟩ := Option.isSome_iff_exists.mp hsome
+          refine ⟨r', hr', ?_⟩
+          obtain ⟨h1, h2⟩ := parkedFor_some hr'
+          obtain ⟨x, _, rfl⟩ := List.mem_map.mp h1
+          have hx : x.order = order := (endWait_order _ _ _).1.symm.trans h2
+          simp [ParkedCreate.endWait, hx]
+        · simp only [Step, step?, stepLand, commit, Env.endWait, hq]
+          split <;> split
+          all_goals first
+            | (next hno => exact absurd hacc hno)
+            | (refine ⟨_, rfl, ?_⟩
+               simp only [Env.res, Env.setRes, assocGet_set_self]
+               exact ⟨rfl, rfl, rfl⟩)
+      · cases hStep
+  · cases hStep
+
+/-- `OPS-27`: a search answered inside the negative window, or one that cannot be made authoritative,
+leaves the order on its way: it can still land after the answer. -/
+@[req "OPS-27"]
+theorem an_order_can_land_after_a_search {s s' : SystemState} {order : OperationId}
+    {key : ResourceKey} {askedAt : Nat} {result : Finding}
+    (hStep : Step current s (.lookupReply order key askedAt result) s')
+    (hf : ¬result.final s.env order askedAt) : s'.env.creates = s.env.creates := by
+  unfold Step at hStep
+  simp only [step?, stepLookupReply] at hStep
+  split at hStep
+  · cases hStep
+    obtain ⟨l, hl⟩ := accept_eq { s.env with
+      pending := s.env.pending.erase ⟨key.1, .lookup order key askedAt⟩
+      creates := s.env.creates.filter (fun q =>
+        decide (q.order ≠ order ∨ ¬result.final s.env order askedAt))
+      findings := ⟨order, key, askedAt, result,
+        if result = .found then some (s.env.res key).seen else none⟩ :: s.env.findings } key.1
+    rw [hl]
+    exact List.filter_eq_self.mpr (fun _ _ => by simp [hf])
+  · cases hStep
+
+/-- `OPS-27`: a create is resolved, either way, only when its order is no longer on its way. What an
+order still in flight becomes is accounted for by the unresolved record. -/
+@[req "OPS-27"]
+theorem no_create_resolves_while_its_order_is_in_flight {s s' : SystemState} {order : OperationId}
+    {acked : Bool} {cmd : Command} (hreach : Reach current s)
+    (hcmd : cmd = .resolveAbsent order ∨
+      ∃ credit att cleanup, cmd = .resolveObserved order credit att cleanup)
+    (hStep : Step current s (.exec cmd acked) s') : ∀ q ∈ s.env.creates, q.order ≠ order := by
+  have hwf := reach_wf hreach
+  cases hr : parkedFor s.db order with
+  | none =>
+    exfalso
+    unfold Step at hStep
+    rcases hcmd with rfl | ⟨_, _, _, rfl⟩
+    · simp [step?, applyCommand, cmdAbsent, hr] at hStep
+    · simp [step?, applyCommand, cmdObserved, hr] at hStep
+  | some r =>
+    obtain ⟨hin, ho⟩ := parkedFor_some hr
+    rw [← ho]
+    rcases hcmd with rfl | ⟨_, _, _, rfl⟩
+    · unfold Step at hStep
+      simp only [step?, applyCommand, cmdAbsent, hr] at hStep
+      split at hStep
+      · split at hStep
+        · cases hStep
+        · split at hStep
+          · rename_i hev
+            exact landed_left hwf.facts hwf.orders hwf.live.runway.creates hin
+              (by rw [(gone_status hwf.facts hev).1]; decide)
+          · split at hStep
+            · rename_i hev
+              exact (empty_status hwf.facts hwf.orders hin (hev rfl)).2
+            · cases hStep
+      · cases hStep
+    · obtain ⟨_, _, _, _, _, hev⟩ := observed_some hStep hr
+      exact landed_left hwf.facts hwf.orders hwf.live.runway.creates hin
+        (found_status hwf.facts hev).1
+
 /-- A resolved order debits nothing through a create again: no later resolution finds it parked, so
 neither *observed* nor *absent* is admitted on it. -/
 @[req "OPS-27"]
@@ -8338,7 +9057,8 @@ theorem outage_time_is_not_chargeable {s s' : SystemState} {m : MachineId} {mr :
     exact ⟨by omega, fun _ => by omega⟩
   · exact ⟨by simp [Resource.elapse, hb], fun h => absurd h hb⟩
 
-/-- One meter posting, in full (`LDG-38`, `LDG-64`). It charges for `dt` seconds that had a rate, with
+/-- One meter posting, in full (`LDG-38`, `LDG-64`). It charges for `dt` seconds that had a rate, and for
+none at all while the currency has no rate now, with
 one usage posting of those seconds at the machine's rate, and it records every no-rate second not
 accounted for yet as `rate_outage` deficiency, with no posting and no customer debit behind it. -/
 @[req "LDG-64"]
@@ -8350,7 +9070,8 @@ theorem meter_charges_rated_time_alone {s s' : SystemState} {m : MachineId} {dt 
       s'.db.books.postings =
         ⟨mr.usage m, Meter.postedDebit (mr.providerRate * (dt : Rat)) mr.roundingCredit, customer,
           paired⟩ :: s.db.books.postings ∧
-      s'.db.books.outageSecs mr.key = (s.env.res mr.key).unratedSecs := by
+      s'.db.books.outageSecs mr.key = (s.env.res mr.key).unratedSecs ∧
+      (mr.currency ∈ s.env.rated ∨ dt = 0) := by
   have hwf := reach_wf hr
   unfold Step at hStep
   simp only [step?, applyCommand, cmdMeter] at hStep
@@ -8369,7 +9090,7 @@ theorem meter_charges_rated_time_alone {s s' : SystemState} {m : MachineId} {dt 
             (Meter.postedDebit_nonneg _ _ (Rat.mul_nonneg hr0 (rat_natCast_nonneg dt)) hc1) hb
           cases hStep
           rw [db_commit]
-          refine ⟨mr, _, customer, paired, hm, assocGet_set_self _ _ _, hc.1, rfl, ?_, ?_⟩
+          refine ⟨mr, _, customer, paired, hm, assocGet_set_self _ _ _, hc.1, rfl, ?_, ?_, hc.2⟩
           · obtain ⟨l, hl⟩ := bookOutage_eq b (mr.usage m) (mr.outageOwed current (s.env.res mr.key))
             dsimp only
             rw [hl]; exact hp
@@ -8382,6 +9103,136 @@ theorem meter_charges_rated_time_alone {s s' : SystemState} {m : MachineId} {dt 
             omega
       · cases hStep
   · cases hStep
+
+/-- `LDG-64`: the meter needs no rate to keep the record. A posting made while the machine's currency has
+none debits no customer anything, and leaves every no-rate second so far recorded as the operator's. -/
+@[req "LDG-64"]
+theorem meter_in_an_outage_debits_nobody {s s' : SystemState} {m : MachineId} {mr : MachineRecord}
+    {dt : Nat} {acked : Bool} (hr : Reach current s) (hm : s.db.machines m = some mr)
+    (hout : mr.currency ∉ s.env.rated)
+    (hStep : Step current s (.exec (.meterMachine m dt) acked) s') :
+    dt = 0 ∧ s'.db.books.customerDebits = s.db.books.customerDebits ∧
+      s'.db.books.outageSecs mr.key = (s.env.res mr.key).unratedSecs := by
+  obtain ⟨mr₁, _, customer, paired, h1, _, _, _, hp, ho, hdt⟩ := meter_charges_rated_time_alone hr hStep
+  rw [hm] at h1; cases h1
+  have hdt := hdt.resolve_left hout
+  subst hdt
+  refine ⟨rfl, ?_, ho⟩
+  obtain ⟨_, h0, h1, _⟩ := (reach_wf hr).live.meter m mr hm
+  have hz : Meter.postedDebit (mr.providerRate * ((0 : Nat) : Rat)) mr.roundingCredit = 0 := by
+    have hx : mr.providerRate * ((0 : Nat) : Rat) = 0 := Rat.mul_zero _
+    rw [hx]
+    have hle : Meter.postedDebit 0 mr.roundingCredit ≤ 0 :=
+      Rat.ceil_le_iff.mpr (by have : ((0 : Int) : Rat) = 0 := rfl; grind)
+    have := Meter.postedDebit_nonneg 0 mr.roundingCredit Rat.le_refl h1
+    omega
+  have hb := (reach_wf (hr.step hStep)).live.books.postingsWf _ (by rw [hp]; exact List.mem_cons_self)
+  dsimp only at hb
+  rw [hz] at hb
+  simp only [Books.customerDebits, hp, sumPostings]
+  omega
+
+/-- `LDG-64`: the gone-write closes the machine's account of its outages. Whether or not its currency
+has a rate, every no-rate second the provider billed is recorded as the operator's in that commit. No
+posting is made, and no tenant's money moves. -/
+@[req "LDG-64"]
+theorem machine_exit_closes_the_rate_outage {s s' : SystemState} {m : MachineId} {mr : MachineRecord}
+    {acked : Bool} (hr : Reach current s) (hm : s.db.machines m = some mr)
+    (hStep : Step current s (.exec (.recordGone m) acked) s') :
+    s'.db.books.outageSecs mr.key = (s.env.res mr.key).unratedSecs ∧
+    s'.db.books.postings = s.db.books.postings ∧
+    s'.db.books.customerDebits = s.db.books.customerDebits ∧
+    s'.db.books.tenantList = s.db.books.tenantList ∧
+    ∃ mr', s'.db.machines m = some mr' ∧ mr'.gone = true ∧ mr'.key = mr.key ∧
+      mr'.outageOwed current (s'.env.res mr.key) = 0 := by
+  obtain ⟨_, h2, h3⟩ := (reach_wf hr).live.split m mr hm
+  have hr' := hr.step hStep
+  unfold Step at hStep
+  simp only [step?, applyCommand, cmdGone, hm] at hStep
+  split at hStep
+  · split at hStep
+    · simp only [Option.map_some, Option.some.injEq] at hStep
+      have hsecs := bookOutage_outageSecs s.db.books (mr.usage m)
+        (mr.outageOwed current (s.env.res mr.key)) mr.key
+      rw [if_pos (show mr.key = (mr.usage m).resource from rfl)] at hsecs
+      obtain ⟨l, hl⟩ := bookOutage_eq s.db.books (mr.usage m) (mr.outageOwed current (s.env.res mr.key))
+      have hrow : s'.db.machines m = some { mr with
+          gone := true, fencedBy := none
+          absorbedSecs := mr.absorbedSecs + mr.outageOwed current (s.env.res mr.key) } := by
+        rw [← hStep, db_commit]; exact assocGet_set_self _ _ _
+      have hbk : s'.db.books = bookOutage s.db.books (mr.usage m)
+          (mr.outageOwed current (s.env.res mr.key)) := by rw [← hStep, db_commit]
+      have hgone := ((reach_wf hr').live.gone m _ hrow rfl).2
+      refine ⟨?_, ?_, ?_, ?_, _, hrow, rfl, rfl, ?_⟩
+      · rw [hbk, hsecs, ← h3]
+        simp only [MachineRecord.outageOwed, current, ite_true]
+        omega
+      · rw [hbk, hl]
+      · rw [hbk, hl]; rfl
+      · rw [hbk, hl]
+      · dsimp only at hgone ⊢
+        simp only [MachineRecord.outageOwed, current, ite_true] at hgone ⊢
+        omega
+    · cases hStep
+  · cases hStep
+
+/-- `LDG-64`: the provider having stopped the machine is all the gone-write waits for. No rate is asked
+of its currency, so a store whose rate never returns still books the outage. -/
+@[req "LDG-64"]
+theorem machine_exit_needs_no_rate {s : SystemState} {m : MachineId} {mr : MachineRecord}
+    (hrun : s.running = true) (hm : s.db.machines m = some mr)
+    (hst : (s.env.res mr.key).status = .stopped) (acked : Bool) :
+    ∃ s', Step current s (.exec (.recordGone m) acked) s' := by
+  simp only [Step, step?, hrun, if_true, applyCommand, cmdGone, hm, hst]
+  exact ⟨_, rfl⟩
+
+/-- `LDG-64`, in every reachable state, failovers included: a machine recorded gone has no no-rate
+second left unrecorded. -/
+@[req "LDG-64"]
+theorem gone_machine_has_no_open_outage {s : SystemState} {m : MachineId} {mr : MachineRecord}
+    (hr : Reach current s) (hm : s.db.machines m = some mr) (hg : mr.gone = true) :
+    s.db.books.outageSecs mr.key = (s.env.res mr.key).unratedSecs := by
+  have hl := (reach_wf hr).live
+  exact (hl.split m mr hm).2.2.symm.trans (hl.gone m mr hm hg).2
+
+/-- `LDG-64` for an outage that ends in the machine's exit and not in a returning rate. Let `dt`
+seconds pass with no rate, let the provider stop the machine, and record it gone: every one of those
+steps is admitted, the whole outage is on record as the operator's, and no customer pays for any of
+it. -/
+@[req "LDG-64"]
+theorem outage_ending_in_exit_is_recorded_in_full {s : SystemState} {m : MachineId}
+    {mr : MachineRecord} {dt : Nat} {priced : List CurrencyId} (hr : Reach current s)
+    (hrun : s.running = true) (hm : s.db.machines m = some mr)
+    (hlive : (s.env.res mr.key).status = .billing) (hout : mr.currency ∉ priced) (acked : Bool) :
+    ∃ s₁ s₂ s₃, Step current s (.elapse dt priced) s₁ ∧ Step current s₁ (.providerStop mr.key) s₂ ∧
+      Step current s₂ (.exec (.recordGone m) acked) s₃ ∧ mr.currency ∉ s₂.env.rated ∧
+      s₃.db.books.outageSecs mr.key = (s.env.res mr.key).unratedSecs + dt ∧
+      s₃.db.books.customerDebits = s.db.books.customerDebits ∧
+      s₃.db.books.tenantList = s.db.books.tenantList := by
+  have hcur := ((reach_wf hr).live.row m mr hm).2.2.2
+  have hb : ((s.env.elapse dt false priced).res mr.key).status = .billing := by
+    rw [res_elapse, elapse_status]; exact hlive
+  have hs1 : Step current s (.elapse dt priced)
+      { s with env := s.env.elapse dt false priced, lastDispatches := [] } := rfl
+  have hs2 : Step current { s with env := s.env.elapse dt false priced, lastDispatches := [] }
+      (.providerStop mr.key) { s with
+        env := (s.env.elapse dt false priced).stopAt mr.key, lastDispatches := [] } := by
+    simp only [Step, step?]; exact if_pos hb
+  have hres : ((s.env.elapse dt false priced).stopAt mr.key).res mr.key =
+      { (s.env.res mr.key).elapse dt false priced with status := .stopped } := by
+    rw [stopAt_res, if_pos ⟨rfl, hb⟩, res_elapse]
+  obtain ⟨s₃, hs3⟩ := machine_exit_needs_no_rate (s := { s with
+    env := (s.env.elapse dt false priced).stopAt mr.key, lastDispatches := [] }) hrun hm
+    (by rw [hres]) acked
+  obtain ⟨h1, _, h2, h3, _⟩ := machine_exit_closes_the_rate_outage ((hr.step hs1).step hs2) hm hs3
+  refine ⟨_, _, s₃, hs1, hs2, hs3, ?_, ?_, h2, h3⟩
+  · obtain ⟨l, hl⟩ := stopAt_rest (s.env.elapse dt false priced) mr.key
+    dsimp only
+    rw [hl]; exact hout
+  · rw [h1]
+    dsimp only
+    rw [hres]
+    simp [Resource.elapse, hlive, ← hcur, hout]
 
 /-- `LDG-64`: "Deferred satoshi debits at a later rate MUST NOT be posted". Take any outage of
 `outageSecs` seconds, then `dt` seconds with whatever rates there are: a meter posting made then
@@ -8499,7 +9350,7 @@ theorem expired_or_unrelated_runway_is_due_for_the_sweep {s : SystemState} {m : 
   have hg : mr.gone = false := by
     cases hg : mr.gone with
     | false => rfl
-    | true => have := hl.gone m mr hm hg; rw [hLive] at this; cases this
+    | true => have := (hl.gone m mr hm hg).1; rw [hLive] at this; cases this
   have hd : mr.runwayUntil ≤ s.env.now := hc.elim id (fun hn =>
     Nat.le_of_not_lt (fun hlt => hn (hl.runway.backed m mr hm hg hlt)))
   refine ⟨?_, m, mr, hm, rfl, hg, hd, he⟩
@@ -8542,7 +9393,7 @@ theorem no_silent_zombie_billing {s : SystemState} {key : ResourceKey} (hr : Rea
           cases hg : mr.gone with
           | false => rfl
           | true =>
-            have := hwf.live.gone m mr hm hg
+            have := (hwf.live.gone m mr hm hg).1
             rw [hk, hLive] at this
             cases this
         refine .inr (.inr (.inl ⟨m, mr, hm, hk, hg, Nat.le_of_not_lt (fun hlt => hf ?_), he⟩))
@@ -8552,7 +9403,7 @@ theorem no_silent_zombie_billing {s : SystemState} {key : ResourceKey} (hr : Rea
   · exact .inr (.inr (.inr h))
 
 private theorem openEpisode_set {db db' : Db} {m : MachineId} {eid : EpisodeId}
-    (h : db'.episodeList = assocSet db.episodeList eid { machine := m, state := .attempting }) :
+    (h : db'.episodeList = assocSet db.episodeList eid ⟨m, .attempting, 0⟩) :
     openEpisodeOn db' m = true := by
   simp only [openEpisodeOn, h, List.any_eq_true]
   exact ⟨_, assocGet_mem (assocGet_set_self _ _ _), by simp [Tables.Episode.isOpen]⟩
@@ -8603,15 +9454,15 @@ theorem sweep_opens_an_episode {s : SystemState} {key : ResourceKey} (hr : Reach
   have hfb : datePassed current s.env.now s.db.books m mr = true := by simp [datePassed, current, hf]
   have hcur := hRate m mr hm hk
   refine ⟨commit s { env := s.env, db := { s.db with
-    episodeList := assocSet s.db.episodeList eid { machine := m, state := .attempting } } } acked, by
+    episodeList := assocSet s.db.episodeList eid ⟨m, .attempting, 0⟩ } } acked, by
     simp only [Step, step?, hrun, ite_true, applyCommand, cmdSweep, hm, hfresh, hg, hfb, hcur, he,
       hfro, and_self, Option.map_some], ?_⟩
   simp only [db_commit]
   exact .inl ⟨m, mr, hm, hk, openEpisode_set rfl⟩
 
-/-- `OPS-48`'s abandoned row on a resource that may still be billing. Once no cancellation of the
-episode can still act on it, because none is unsettled or the visibility window has passed since the
-one there is was lost, the close is admitted. It is
+/-- `OPS-48`'s abandoned row on a resource that may still be billing. Once the visibility window has
+passed since this attempt's cancellation was lost, it can no longer act, and the close is admitted: from
+the unsettled call, or from the record of a settled one where a failover lost the settlement. It is
 permanent, the fence its episode holds is cleared with it, and the resource is still not silent
 afterwards. -/
 @[req "OPS-48"]
@@ -8619,7 +9470,9 @@ theorem abandoned_close_is_admitted_and_not_silent {s : SystemState} {eid : Epis
     {ep : EpisodeRecord} {mr : MachineRecord} (hr : Reach current s) (hrun : s.running = true)
     (hep : assocGet s.db.episodeList eid = some ep) (hst : ep.state = .uncertain)
     (hm : s.db.machines ep.machine = some mr)
-    (hcall : ∀ c, s.env.callFor eid = some c → c.overdue s.env.now s.env.visibilitySecs = true)
+    {c : CancelCall} (hcall : (s.env.callFor eid = some c ∧ c.attempt = ep.attempt) ∨
+      (s.env.callFor eid = none ∧ s.env.settledFor eid ep.attempt = some c))
+    (hlost : c.overdue s.env.now s.env.visibilitySecs = true)
     (acked dated : Bool) :
     ∃ s', Step current s (.exec (.episodeEvent eid (.resolved .abandoned dated)) acked) s' ∧
       assocGet s'.db.episodeList eid = some { ep with state := .closed .abandoned } ∧
@@ -8628,11 +9481,11 @@ theorem abandoned_close_is_admitted_and_not_silent {s : SystemState} {eid : Epis
       ((s'.env.res mr.key).status = .billing →
         TrackedWithActiveRunway s' mr.key ∨ HasOpenEpisodeOrReconciliation s'.db mr.key ∨
         SweepDue s' mr.key ∨ IncidentAlarmActive s'.db) := by
-  have hadm : outcomeAdmits s eid (.resolved .abandoned dated) = true := by
+  have hadm : outcomeAdmits s eid ep.attempt (.resolved .abandoned dated) = true := by
     unfold outcomeAdmits
-    cases hc : s.env.callFor eid with
-    | none => rfl
-    | some c => exact hcall c hc
+    rcases hcall with ⟨h1, h2⟩ | ⟨h1, h2⟩
+    · simp [h1, h2, CancelCall.admits, hlost]
+    · simp [h1, h2, CancelCall.admits, hlost]
   have hstep : Step current s (.exec (.episodeEvent eid (.resolved .abandoned dated)) acked)
       (commit s { env := s.env.settleCall eid (.resolved .abandoned dated), db := { s.db with
         episodeList := assocSet s.db.episodeList eid { ep with state := .closed .abandoned }
@@ -9297,15 +10150,16 @@ theorem own_runway_extends_beside_a_replacement {s : SystemState} {tid : TenantI
     exact assocGet_set_other _ _ _ _ hk
 
 /-- `OPS-42` and `STO-7`: the provider call comes after an acknowledged fence. Whatever sent it,
-some acknowledged commit already holds the row fenced under this very episode. -/
+some acknowledged commit already holds the row fenced under this very episode, on this very attempt. -/
 @[req "STO-7"]
 theorem cancellation_waits_for_an_acknowledged_fence {s s' : SystemState} {eid : EpisodeId}
     (hStep : Step current s (.dispatchCancellation eid) s') :
     ∃ ep mr ack, assocGet s.db.episodeList eid = some ep ∧ s.db.machines ep.machine = some mr ∧
       mr.fencedBy = some eid ∧ ack ∈ s.acks ∧ WalHistory.Acknowledged ack ∧
-      fencedUnder (snapAt s.base s.wal (ack.index + 1)) eid ep.machine = true ∧
+      fencedUnder (snapAt s.base s.wal (ack.index + 1)) eid ep.attempt ep.machine = true ∧
       sweepFrozen s = false ∧ pausedGraceOver s mr.currency = true ∧
-      DispatchedToProvider s' mr.key.1 ∧ (eid, ep.machine) ∈ s'.env.cancelsSent ∧ s'.db = s.db := by
+      DispatchedToProvider s' mr.key.1 ∧
+      s'.env.cancelsSent = ((eid, ep.attempt), ep.machine) :: s.env.cancelsSent ∧ s'.db = s.db := by
   unfold Step at hStep
   simp only [step?, stepCancel] at hStep
   split at hStep
@@ -9321,15 +10175,15 @@ theorem cancellation_waits_for_an_acknowledged_fence {s s' : SystemState} {eid :
         obtain ⟨ack, hack, h⟩ := List.any_eq_true.mp (ha rfl)
         simp only [Bool.and_eq_true] at h
         exact ⟨ep, mr, ack, hep, hm, hf, hack, h.1, h.2, hz, hp rfl, List.mem_singleton.mpr rfl,
-          List.mem_cons_self, rfl⟩
+          rfl, rfl⟩
       · cases hStep
 
 /-- `STO-7` and `OPS-42`: a cancellation once sent stands in every state reached afterwards,
 failovers included. Its episode is still there for its machine, open with the row fenced under it,
 or closed for a reason other than fresh funding. -/
 @[req "STO-7"]
-theorem sent_cancellation_keeps_its_fence {s : SystemState} {eid : EpisodeId} {m : MachineId}
-    (hr : Reach current s) (h : (eid, m) ∈ s.env.cancelsSent) :
+theorem sent_cancellation_keeps_its_fence {s : SystemState} {eid : EpisodeId} {n : Nat}
+    {m : MachineId} (hr : Reach current s) (h : ((eid, n), m) ∈ s.env.cancelsSent) :
     ∃ ep, assocGet s.db.episodeList eid = some ep ∧ ep.machine = m ∧
       ((∃ r, ep.state = .closed r ∧ r ≠ .funded) ∨
         (ep.state.isOpen = true ∧ ∃ mr, s.db.machines m = some mr ∧ mr.fencedBy = some eid)) :=
@@ -9369,41 +10223,329 @@ theorem no_second_cancellation_while_one_is_unsettled {s s' : SystemState} {c : 
   all_goals first
     | (cases hStep; done)
     | (rename_i hc
-       exact callFor_none (hc.2.2.2.2.2.2.2.1 rfl) c h rfl)
+       exact callFor_none (hc.2.2.2.2.2.2.2.1 rfl).1 c h rfl)
 
-private theorem episode_admitted {s s' : SystemState} {eid : EpisodeId} {ev : Tables.Event}
-    {acked : Bool} (hStep : Step current s (.exec (.episodeEvent eid ev) acked) s') :
-    outcomeAdmits s eid ev = true := by
+/-- `OPS-42`: what was sent stays on record. No step takes an attempt off it: not a settlement, whether or
+not its commit was acknowledged, and not a failover. -/
+@[req "OPS-42"]
+theorem a_sent_attempt_is_never_forgotten {s s' : SystemState} {ev : Event} (hr : Reach current s)
+    (hStep : Step current s ev s') {eid : EpisodeId} {n : Nat} (h : s.env.attemptSent eid n) :
+    s'.env.attemptSent eid n := by
+  unfold Env.attemptSent at h ⊢
+  unfold Step at hStep
+  cases ev with
+  | exec cmd acked =>
+    simp only [step?] at hStep
+    split at hStep
+    · obtain ⟨eff, he, rfl⟩ := Option.map_eq_some_iff.mp hStep
+      exact (applyCommand_ok (reach_wf hr) he).sends ▸ h
+    · cases hStep
+  | elapse dt priced => cases hStep; exact h
+  | processRestart => cases hStep; exact h
+  | crashAndFailover req outageSecs replica acked =>
+    simp only [step?, stepFailover] at hStep
+    repeat' split at hStep
+    all_goals first
+      | (cases hStep; done)
+      | (cases hStep; exact h)
+  | dispatchCancellation e =>
+    simp only [step?, stepCancel] at hStep
+    repeat' split at hStep
+    all_goals first
+      | (cases hStep; done)
+      | (cases hStep
+         simp only [assocGet]
+         split
+         · simp
+         · exact h)
+  | request | createLands | lookup | cancelLost | readCancellation =>
+    simp only [step?, stepLand, stepLookup, stepCancelLost, stepReadCancel] at hStep
+    repeat' split at hStep
+    all_goals first
+      | (cases hStep; done)
+      | (cases hStep; exact h)
+  | reply req answered =>
+    simp only [step?] at hStep
+    split at hStep
+    · cases hStep; dsimp only; split
+      · rw [(accept_keeps _ _).2]; exact h
+      · exact h
+    · cases hStep
+  | lookupReply | cancelAnswered | cancelActs | cancellationRead | providerStop =>
+    simp only [step?, stepLookupReply, stepCancelAnswered, stepCancelActs, stepCancelRead] at hStep
+    repeat' split at hStep
+    all_goals first
+      | (cases hStep; done)
+      | (cases hStep
+         simp only [accept_keeps, stopAt_keeps]
+         first
+           | exact h
+           | (split <;> (try simp only [stopAt_keeps]) <;> exact h))
+
+/-- `OPS-42`, across any run whatever: once an attempt of an episode has sent its cancellation, that
+attempt sends no other. The run may settle the attempt, lose that settlement in a failover and find the
+episode `attempting` again; it may do so any number of times. -/
+@[req "OPS-42"]
+theorem no_attempt_is_ever_sent_twice {s s' : SystemState} {evs : List Event} {eid : EpisodeId}
+    {ep : EpisodeRecord} (hr : Reach current s) (hrun : run? current s evs = some s')
+    (hep : assocGet s'.db.episodeList eid = some ep) (hsent : s.env.attemptSent eid ep.attempt) :
+    ∀ s'', ¬Step current s' (.dispatchCancellation eid) s'' := by
+  have hsent : s'.env.attemptSent eid ep.attempt := by
+    clear hep
+    induction evs generalizing s with
+    | nil => cases hrun; exact hsent
+    | cons ev evs ih =>
+      obtain ⟨s₁, h1, h2⟩ := Option.bind_eq_some_iff.mp hrun
+      exact ih (hr.step h1) h2 (a_sent_attempt_is_never_forgotten hr h1 hsent)
+  intro s'' hStep
+  unfold Step at hStep
+  simp only [step?, stepCancel, hep] at hStep
+  repeat' split at hStep
+  all_goals first
+    | (cases hStep; done)
+    | (rename_i hc
+       exact hsent (hc.2.2.2.2.2.2.2.1 rfl).2)
+
+/-- The record itself holds no attempt twice, in any reachable state, and every cancellation the engine
+still follows or has settled is on it, for its own machine. -/
+@[req "OPS-42"]
+theorem every_cancellation_is_on_record_once {s : SystemState} (hr : Reach current s) :
+    NoDupKeys s.env.cancelsSent ∧ ∀ c ∈ s.env.calls ++ s.env.settled,
+      assocGet s.env.cancelsSent (c.episode, c.attempt) = some c.machine :=
+  ⟨(reach_wf hr).calls.once, (reach_wf hr).calls.logged⟩
+
+private theorem freshAttempt_above (e : Env) (eid : EpisodeId) (n : Nat) :
+    n < e.freshAttempt eid n ∧ ∀ p ∈ e.cancelsSent, p.1.1 = eid → p.1.2 < e.freshAttempt eid n := by
+  unfold Env.freshAttempt
+  induction e.cancelsSent with
+  | nil => exact ⟨Nat.lt_succ_self n, fun _ h => by cases h⟩
+  | cons q rest ih =>
+    simp only [List.foldr_cons]
+    refine ⟨by split <;> omega, fun p hp he => ?_⟩
+    rcases List.mem_cons.mp hp with rfl | hp
+    · rw [if_pos he]; omega
+    · have := ih.2 p hp he
+      split <;> omega
+
+/-- `OPS-48`'s "a fresh attempt": an operator's `retry` puts the episode on an attempt that no
+cancellation was ever sent on, whatever failovers came before it. -/
+@[req "OPS-48"]
+theorem a_retry_takes_a_new_attempt {s s' : SystemState} {eid : EpisodeId} {acked : Bool}
+    (hr : Reach current s) (hStep : Step current s (.exec (.episodeEvent eid .retry) acked) s') :
+    ∃ ep ep', assocGet s.db.episodeList eid = some ep ∧ assocGet s'.db.episodeList eid = some ep' ∧
+      ep'.state = .attempting ∧ ep'.machine = ep.machine ∧ ep.attempt < ep'.attempt ∧
+      ¬s'.env.attemptSent eid ep'.attempt := by
+  have hsends : s'.env.cancelsSent = s.env.cancelsSent := by
+    have h := hStep
+    unfold Step at h
+    simp only [step?] at h
+    split at h
+    · obtain ⟨eff, he, rfl⟩ := Option.map_eq_some_iff.mp h
+      exact (applyCommand_ok (reach_wf hr) he).sends
+    · cases h
   unfold Step at hStep
   simp only [step?, applyCommand, cmdEpisode] at hStep
   split at hStep
   · split at hStep
     · cases hStep
-    · split at hStep
+    · rename_i ep hep
+      split at hStep
       · cases hStep
       · split at hStep
-        · rename_i hc; exact hc.2.2.2 rfl
+        · rename_i hc
+          cases hStep
+          obtain ⟨h1, h2⟩ := freshAttempt_above s.env eid ep.attempt
+          refine ⟨ep, { ep with
+              state := (Tables.episodeStep Tables.currentRows ep.state .retry).1
+              attempt := s.env.freshAttempt eid ep.attempt },
+            hep, by rw [db_commit]; exact assocGet_set_self _ _ _, ?_, rfl, h1, ?_⟩
+          · have hne := hc.2.1
+            dsimp only
+            cases hst : ep.state <;> rw [hst] at hne <;> first | rfl | exact absurd rfl hne
+          · intro hs
+            unfold Env.attemptSent at hs
+            rw [hsends] at hs
+            cases hg : assocGet s.env.cancelsSent (eid, s.env.freshAttempt eid ep.attempt) with
+            | none => exact hs hg
+            | some m => exact Nat.lt_irrefl _ (h2 _ (assocGet_mem hg) rfl)
         · cases hStep
   · cases hStep
 
+/-- And nothing else does. A command that changes an episode's attempt is an operator's `retry` of that
+episode, so with `no_attempt_is_ever_sent_twice` a second cancellation always has a `retry` behind it. -/
+@[req "OPS-48"]
+theorem only_a_retry_moves_the_attempt {s s' : SystemState} {cmd : Command} {acked : Bool}
+    {eid : EpisodeId} {ep ep' : EpisodeRecord} (hStep : Step current s (.exec cmd acked) s')
+    (h₀ : assocGet s.db.episodeList eid = some ep) (h₁ : assocGet s'.db.episodeList eid = some ep')
+    (hne : ep'.attempt ≠ ep.attempt) : cmd = .episodeEvent eid .retry := by
+  unfold Step at hStep
+  simp only [step?] at hStep
+  split at hStep
+  rotate_left
+  · cases hStep
+  obtain ⟨eff, h, rfl⟩ := Option.map_eq_some_iff.mp hStep
+  rw [db_commit] at h₁
+  have same : eff.db.episodeList = s.db.episodeList → cmd = .episodeEvent eid .retry := fun he => by
+    rw [he, h₀] at h₁; cases h₁; exact absurd rfl hne
+  have set : ∀ {e : EpisodeId} {x x' : EpisodeRecord}, assocGet s.db.episodeList e = some x →
+      x'.attempt = x.attempt → eff.db.episodeList = assocSet s.db.episodeList e x' →
+      cmd = .episodeEvent eid .retry := fun {e x x'} hx ha he => by
+    rw [he] at h₁
+    by_cases hee : eid = e
+    · subst hee
+      rw [assocGet_set_self] at h₁; rw [h₀] at hx
+      cases h₁; cases hx; exact absurd ha hne
+    · rw [assocGet_set_other _ _ _ _ hee, h₀] at h₁; cases h₁; exact absurd rfl hne
+  have add : ∀ {e : EpisodeId} {x' : EpisodeRecord}, assocGet s.db.episodeList e = none →
+      eff.db.episodeList = assocSet s.db.episodeList e x' →
+      cmd = .episodeEvent eid .retry := fun {e x'} hx he => by
+    rw [he] at h₁
+    have hee : eid ≠ e := by rintro rfl; rw [hx] at h₀; cases h₀
+    rw [assocGet_set_other _ _ _ _ hee, h₀] at h₁; cases h₁; exact absurd rfl hne
+  have books : ∀ {ob : Option Books}, onBooks s ob = some eff → cmd = .episodeEvent eid .retry := by
+    intro ob ho
+    cases ob with
+    | none => cases ho
+    | some b => cases ho; exact same rfl
+  have row : ∀ {m f}, onRow s m f = some eff → cmd = .episodeEvent eid .retry := by
+    intro m f ho
+    unfold onRow at ho
+    split at ho
+    · cases ho
+    · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ho; exact same rfl
+  cases cmd <;> simp only [applyCommand] at h
+  case closeIncident id =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, he⟩ := cmdClose_some h
+    subst he; exact same rfl
+  case recordAttestation att =>
+    obtain ⟨_, _, _, _, _, he⟩ := onIncident_some h
+    subst he; exact same rfl
+  case sweepExhausted m e =>
+    unfold cmdSweep at h
+    split at h
+    · rename_i hf
+      split at h
+      · cases h; exact add hf rfl
+      · cases h
+    · cases h
+  case resolveObserved order credit att cleanup =>
+    unfold cmdObserved at h
+    split at h
+    · cases h
+    · split at h
+      · rename_i hc
+        obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h
+        dsimp only at same add
+        split at same
+        · exact same rfl
+        · exact add hc.2.2.2.2.2 (by rw [if_neg ‹_›])
+      · cases h
+  case decideCancellation e =>
+    unfold cmdDecide at h
+    split at h
+    · cases h
+    · rename_i x hx
+      repeat' split at h
+      all_goals first
+        | (cases h; done)
+        | (cases h; exact same rfl)
+        | (cases h; exact set (x' := { x with state := .closed .funded }) hx rfl rfl)
+  case episodeEvent e ev =>
+    simp only [cmdEpisode] at h
+    split at h
+    · cases h
+    · rename_i x hx
+      split at h
+      · cases h
+      · split at h
+        · cases h
+          by_cases hev : ev = .retry
+          · subst hev
+            by_cases hee : eid = e
+            · rw [hee]
+            · exfalso
+              rw [assocGet_set_other _ _ _ _ hee, h₀] at h₁; cases h₁; exact hne rfl
+          · exact set hx (if_neg hev) rfl
+        · cases h
+  case recordGone m =>
+    simp only [cmdGone] at h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+        have hget := assocGet_map_val (fun (_ : EpisodeId) (x : EpisodeRecord) =>
+          if x.machine = m then
+            { x with state := (Tables.episodeStep Tables.currentRows x.state .goneWrite).1 } else x)
+          s.db.episodeList eid
+        rw [h₀] at hget
+        have h₁ := hget.symm.trans h₁
+        simp only [Option.map_some, Option.some.injEq] at h₁
+        subst h₁
+        exact absurd (by split <;> rfl) hne
+      · cases h
+  all_goals first
+    | exact books h
+    | exact row h
+    | (simp only [cmdOpen, cmdExtend, cmdOpenRunway, cmdRelease, cmdFee, cmdMeter, cmdProvision,
+        cmdAmbiguous, cmdEndWait, cmdAbsent, cmdDismiss, cmdStatus, cmdTerminated, cmdRefusal,
+        cmdReplace, cmdMarkStep, cmdPass] at h
+       repeat' split at h
+       all_goals first
+         | (cases h; done)
+         | exact books h
+         | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact same rfl)
+         | (cases h; exact same rfl))
+    | (cases h; exact same rfl)
+
+private theorem episode_admitted {s s' : SystemState} {eid : EpisodeId} {ev : Tables.Event}
+    {acked : Bool} (hStep : Step current s (.exec (.episodeEvent eid ev) acked) s') :
+    ∃ ep, assocGet s.db.episodeList eid = some ep ∧ outcomeAdmits s eid ep.attempt ev = true := by
+  unfold Step at hStep
+  simp only [step?, applyCommand, cmdEpisode] at hStep
+  split at hStep
+  · split at hStep
+    · cases hStep
+    · rename_i ep hep
+      split at hStep
+      · cases hStep
+      · split at hStep
+        · rename_i hc; exact ⟨ep, hep, hc.2.2.2 rfl⟩
+        · cases hStep
+  · cases hStep
+
+private theorem settledFor_some {e : Env} {eid : EpisodeId} {n : Nat} {c : CancelCall}
+    (h : e.settledFor eid n = some c) : c ∈ e.settled ∧ c.episode = eid ∧ c.attempt = n :=
+  ⟨List.mem_of_find?_eq_some h, by simpa using List.find?_some h⟩
+
 /-- `OPS-48`: `failed`, "deterministic; the provider did not act", is accepted on the provider's own
 recorded refusal of that attempt's cancellation and on nothing else, and so is `not_applied`. While
-the cancellation is waiting, or its reply was lost, both are refused. -/
+the cancellation is waiting, or its reply was lost, both are refused. An episode that a failover put
+back is settled again on the same recorded refusal. -/
 @[req "OPS-48"]
 theorem failed_needs_the_providers_refusal {s s' : SystemState} {eid : EpisodeId}
     {ev : Tables.Event} {acked : Bool} (hr : Reach current s)
     (hev : ev = .settled .failed ∨ ∃ dated, ev = .resolved .notApplied dated)
     (hStep : Step current s (.exec (.episodeEvent eid ev) acked) s') :
-    ∃ c ∈ s.env.calls, c.episode = eid ∧ c.known = .answered .refused ∧ c.fate = some .refused := by
-  have h := episode_admitted hStep
+    ∃ ep, assocGet s.db.episodeList eid = some ep ∧ ∃ c ∈ s.env.calls ++ s.env.settled,
+      c.episode = eid ∧ c.attempt = ep.attempt ∧ c.known = .answered .refused ∧
+      c.fate = some .refused := by
+  obtain ⟨ep, hep, h⟩ := episode_admitted hStep
+  refine ⟨ep, hep, ?_⟩
   unfold outcomeAdmits at h
   cases hc : s.env.callFor eid with
-  | none => rcases hev with rfl | ⟨dated, rfl⟩ <;> simp [hc] at h
+  | none =>
+    cases hs : s.env.settledFor eid ep.attempt with
+    | none => rcases hev with rfl | ⟨dated, rfl⟩ <;> simp [hc, hs] at h
+    | some c =>
+      obtain ⟨hin, he, ha⟩ := settledFor_some hs
+      have hk : c.known = .answered .refused := by
+        rcases hev with rfl | ⟨dated, rfl⟩ <;> simpa [hc, hs, CancelCall.admits] using h
+      exact ⟨c, List.mem_append_right _ hin, he, ha, hk, (reach_wf hr).calls.kept c hin _ hk⟩
   | some c =>
     obtain ⟨hin, he⟩ := callFor_some hc
-    have hk : c.known = .answered .refused := by
-      rcases hev with rfl | ⟨dated, rfl⟩ <;> simpa [hc] using h
-    exact ⟨c, hin, he, hk, (reach_wf hr).calls.told c hin _ hk⟩
+    have hk : c.attempt = ep.attempt ∧ c.known = .answered .refused := by
+      rcases hev with rfl | ⟨dated, rfl⟩ <;> simpa [hc, CancelCall.admits] using h
+    exact ⟨c, List.mem_append_left _ hin, he, hk.1, hk.2, (reach_wf hr).calls.told c hin _ hk.2⟩
 
 /-- `API-68`'s `keep` and `retry` are refused while any cancellation of the episode is unsettled. A
 cancellation another episode has standing against the machine keeps its own fence, which a keep does
@@ -9413,11 +10555,11 @@ theorem keep_needs_every_cancellation_settled {s s' : SystemState} {eid : Episod
     {ev : Tables.Event} {acked : Bool} (hev : ev = .keep ∨ ev = .retry)
     (hStep : Step current s (.exec (.episodeEvent eid ev) acked) s') :
     ∀ c ∈ s.env.calls, c.episode ≠ eid := by
-  have h := episode_admitted hStep
+  obtain ⟨ep, _, h⟩ := episode_admitted hStep
   unfold outcomeAdmits at h
   cases hc : s.env.callFor eid with
   | none => exact callFor_none hc
-  | some c => rcases hev with rfl | rfl <;> simp [hc] at h
+  | some c => rcases hev with rfl | rfl <;> simp [hc, CancelCall.admits] at h
 
 /-- `OPS-41`: with an incident open, a cancellation that is fenced found both ends of the grace
 past: `grace_ends_at` on the wall clock, and one re-derivation interval of rate-present time in that
@@ -9876,8 +11018,11 @@ private theorem Sends.onCall {g : Guards} {s : SystemState} {e : Env} (eid : Epi
 
 private theorem expire_same (now vis : Nat) (c : CancelCall) :
     (c.expire now vis).episode = c.episode ∧ (c.expire now vis).machine = c.machine ∧
-      (c.expire now vis).key = c.key :=
-  ⟨(expire_id now vis c).1, (expire_id now vis c).2.1, (expire_id now vis c).2.2.1⟩
+      (c.expire now vis).key = c.key := by
+  unfold CancelCall.expire
+  split
+  · split <;> exact ⟨rfl, rfl, rfl⟩
+  · exact ⟨rfl, rfl, rfl⟩
 
 private theorem lose_same (now vis : Nat) (c : CancelCall) :
     (c.lose now vis).episode = c.episode ∧ (c.lose now vis).machine = c.machine ∧
