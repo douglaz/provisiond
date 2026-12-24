@@ -2244,7 +2244,8 @@ recorded. These limitations add no new cost writer, alarm or coverage machinery.
 Only held satoshis under `LDG-53`'s asset treatment count on the asset side; fiat, self-reported
 bank funds and provider credit MUST NOT count as assets. Floor B at zero separately per
 account/currency before current-rate valuation and summation, rounding each valuation up to
-satoshis; credit in one cannot cancel another's debt. `LDG-20` owns the additional stress leg;
+satoshis; credit in one cannot cancel another's debt. `LDG-76` owns `stress_sats`, the additional
+stress leg (*added 2026-12-24, `ADR-0060`*);
 `LDG-40` owns omissions and halt transitions. The operator pays from business money, records
 payment, then draws satoshis. Drawing needed coverage first fails the check until the payment is
 recorded, subject to the retained halt. The accepted working-capital cost is about an invoice cycle.
@@ -2255,6 +2256,72 @@ Deployment-wide headroom is `max(0, held_sats − this check's right-hand side)`
 `WIR-54` owns its read alongside completeness and halt status. Headroom MUST NOT be summed across account reads or,
 with an incomplete leg, presented as whole-pool assurance. It is an observation, not a reserved
 draw authorization; provisiond executes no draw or provider payment.
+
+**LDG-76** **The forward stress term is a sum over directly paid provider accounts** (*added
+2026-12-24, `ADR-0060`*). It is `LDG-75`'s `stress_sats`, for `LDG-20`'s stress.
+
+**Scope.** The term is computed only for a provider account that the held bitcoin pays directly,
+with no exchange in between. The operator declares this for each account (`bitcoin_direct`,
+`OVR-19`). Where an exchange stands in between and is inaccessible for seven days, satoshis cannot
+pay a bill due sooner, and `LDG-75` says "fiat, self-reported bank funds and provider credit MUST
+NOT count as assets". An account that is configured, or has a positive `B`, without the
+declaration adds nothing to the term and keeps the check incomplete, so by this term it neither
+starts nor clears a halt. Its payable still counts in `LDG-75`'s payable leg.
+
+**"Adverse by 15%" means the satoshi loses 15% of its value in the provider currency.** A provider
+cost of X satoshis at the current rate becomes X / 0.85, and MUST NOT be computed as X × 1.15. A
+price in BTC has no currency stress.
+
+**Amount.** For each declared account and currency:
+
+```
+s              = 1 / 0.85 = 20/17, or 1 for a price in BTC
+payable_stress = ceil(max(0, B) × current rate × (s − 1))
+balance_cost   = A / ((1 + margin) × (1 + haircut))       # provider cost at the current rate, exact
+balance_stress = max(0, ceil(balance_cost × s) − A)
+stress_sats    = sum over accounts and currencies of (payable_stress + balance_stress)
+```
+
+- `B` and the current rate are `LDG-75`'s.
+- `A` is the satoshis of the customer balances assigned to this account and currency, below.
+- `margin` is the lowest margin (`LDG-24`) in force for any machine or offer in this account and
+  currency, and zero if any of those offers, or a create not yet settled there, has a setup fee:
+  `LDG-24` says "Setup fees pass through at cost". The lowest margin gives the maximum provider
+  cost a balance can buy.
+- `haircut` is the conversion haircut in force for the currency (`PRV-13b`, `LDG-4`).
+
+The customer price is the provider cost with the margin, converted once with the haircut
+(`PRV-13b`), so dividing by both gives the provider cost back and needs no new price input. The
+arithmetic is integer and exact until each `ceil`, so rounding never lowers the requirement.
+
+**Every customer balance is assigned once, whole.** The balances are the ones the float sums, so
+an open commitment is part of its tenant's balance and MUST NOT be added again. A commitment's
+reserved amount goes to the account and currency of its machine, or of its create before the
+machine exists. The rest of the balance, `LDG-9`'s available amount, goes to the account and
+currency open to the tenant where `s / ((1 + margin) × (1 + haircut))` is greatest. One is open to
+a tenant that has a machine in it, or where an account the tenant is assigned (`STO-36`), or any
+assignable account if it has none, has an offer in that currency in its stored listing
+(`STO-60`), whatever that listing's age.
+
+**Payables and balances do not overlap.** A debit takes consumption out of the balance as it adds
+the native cost to accrual. `LDG-67` says of a parked obligation "The obligation moves no satoshis
+while it sits there", so it is still in the balance, and a deficiency is in no balance. The
+accounting gaps `LDG-75` accepts stay gaps here.
+
+**Missing inputs.** The check is incomplete, and `LDG-40`'s rules for an incomplete check apply,
+when a currency is not valued under `LDG-40`, when an account that a tenant with an available
+balance is or could be assigned has no stored listing, or when such a balance has nothing open to
+it. The term then sums what it can value, and an available balance is assigned only among declared
+accounts and valued currencies.
+
+**Worked example.** One declared EUR account, a margin of 10%, a haircut of 5% and no setup fee.
+Balances of 1,000,000 sats and payables worth 200,000 sats give `payable_stress`
+ceil(200,000 × 3/17) = 35,295 and `balance_stress` ceil(1,000,000 / 1.155 × 20/17) − 1,000,000 =
+18,590. The term is 53,885 above the 1,200,000 already required, so the check needs 1,253,885.
+
+The calculation is formalized as `Provisiond.Payables.stressSats`. Its theorems show that each part
+grows with its payable or balance, is zero for a BTC price and covers its exact value after
+rounding.
 
 **LDG-18** The float MUST NOT be pledged, lent, or posted as collateral (`ADR-0003`).
 
@@ -2298,7 +2365,8 @@ simply declines to advertise it.
 adverse by 15%, an inaccessible venue for seven days, no new top-ups, and every existing balance
 consumed with maximum provider cost through cancellation. For the forward stress leg only, an
 asset counts only if it can reach the provider's account before the liability falls due.
-`LDG-75` owns recorded payable coverage; it has no due-date test.
+`LDG-75` owns recorded payable coverage; it has no due-date test. `LDG-76` owns the amount of the
+forward stress term and the provider accounts it covers (*added 2026-12-24, `ADR-0060`*).
 
 **On failure the system MUST halt top-ups first**, then refuse every bill-increasing operation,
 while continuing to permit cancellation and deletion. See `LDG-40` for a check during a currency's
