@@ -1195,6 +1195,7 @@ that, and they were found together:
   This deficiency-record closure is neither a meter-state write nor a usage debit or
   commitment decrement: quarantine, mark and `r` remain unchanged. It opens no new row. The unposted tail creates no new deficiency cause, catch-up debit or
   meter repair. Re-entry uses `LDG-38`'s seed unchanged.
+  **Stored home (`pv-ca0g`).** A failed check MUST persist the subject's quarantine in `machines.meter_quarantined` (or `machine_attachments.meter_quarantined` for a billable attachment) (`05-persistence.md`), and the meter and exhaustion sweep MUST read that stored column before any usage debit, commitment decrement or exhaustion decision for the subject. An ordinary process restart therefore preserves an existing quarantine without running `LDG-72`'s check on the posting path.
   *`LDG-20`'s deployment-wide solvency halt was cited here
   and is the wrong instrument: one subject's corrupted rounding credit is not evidence that the
   float is short, and halting every tenant over it converts a one-satoshi exposure into an outage.*
@@ -1390,6 +1391,8 @@ check passes. A shortfall cured during the outage, including by recording a paym
 satoshis, therefore keeps top-ups halted until every leg has a rate and finalized outage costs. This does not establish
 that the whole pool is solvent while a leg is unknown, change the reserve obligation, or add a
 public assurance.
+
+**Stored home (`pv-ca0g`).** The solvency-halt verdict MUST be persisted in the singleton `funding_health.solvency_halt` row (`05-persistence.md`, initialized `false`). A computed failure MUST set `solvency_halt` to `true`; an incomplete passing check MUST leave `solvency_halt` unchanged so an existing halt survives an ordinary process restart; a complete passing check, where every leg is valued, MUST set `solvency_halt` to `false`, and nothing else may clear it. Every `api` replica MUST read `funding_health.solvency_halt` before minting a deposit, rendering a deposit read (`WIR-15`), cancelling unsettled Lightning invoices (`LDG-20`) or admitting a bill-increasing operation (`API-7`).
 
 **Metering** is `LDG-64`'s row.
 
@@ -2299,7 +2302,7 @@ asset counts only if it can reach the provider's account before the liability fa
 
 **On failure the system MUST halt top-ups first**, then refuse every bill-increasing operation,
 while continuing to permit cancellation and deletion. See `LDG-40` for a check during a currency's
-rate outage and for the transition that retains or lifts a halt. `API-7` owns purchase-tail
+rate outage, for the transition that retains or lifts a halt, and for the persisted `funding_health.solvency_halt` row (`05-persistence.md`) that survives restart across `api` replicas. `API-7` owns purchase-tail
 refusal collection and ordering.
 
 **AMENDED 2026-08-31 — "halt top-ups" halts minting, and only minting.** Every destination already

@@ -509,6 +509,7 @@ two cases about one machine would otherwise carry two answers to one physical qu
 | `last_install_at` | timestamp | nullable; when. **All three survive `STO-14`'s deletion of the operation that knows** — a long-lived machine otherwise outlives the record of how it came to be |
 | `destroy_committed` | UUID | nullable; `OPS-42`'s fence, holding the **open `delete` episode's id** (`STO-52`; re-pointed 2026-09-08, `ADR-0017`). Set by an exposure-reducing cancellation's attempt, to its episode's id, by a conditional write guarded on this column being **null or already equal to that same episode id**, **before any provider mutation**. `LDG-62`'s extend-runway conditional-writes the same row guarded on it being null and fails `conflict` where it affects no row. Both sides contending for one row is what totally orders them; without it the worker reads *unfunded*, releases the money serialization to make its provider call, and destroys a machine the customer paid for in the gap. **Cleared exactly when the episode closes, per `OPS-48`, and by no other path**. It points at nothing `STO-14` deletes. *Amended 2026-10-04 (`pv-gip.11`): include `API-68`'s explicit keep close.* *The own-id clause is what lets a `retry` attempt (`API-64`) pass its own episode's fence; guarded on null alone, a second attempt mistook its own fence for a stranger's, aborted, and falsely settled `succeeded`* |
 | `state_observed_at` | timestamp | nullable; **when `state` was last established by an authoritative read of the provider** — a refresh (`DOM-8`), a driver read during an operation, `OPS-32`'s sweep concluding an absence **on that requirement's own terms**, which are stricter than a listing — presence is authoritative from the first pass, absence only under the conditions `OPS-32` sets out — or `API-63` confirming the whole provider account terminated. As opposed to `updated_at`, which moves for any write at all. `LDG-74` reads it: the meter stops at this instant, never at the unknown instant the provider acted, because provisiond polls rather than watches (`STO-41`'s distinction). Null where nobody has read the provider since the row was created |
+| `meter_quarantined` | boolean | not null, default `false`; set `true` when `LDG-72`'s check fails for this machine, and read before any usage debit, commitment decrement or exhaustion decision for it. Survives ordinary process restarts (`pv-ca0g`) |
 | `created_at`, `updated_at` | timestamp | |
 
 *Machine columns amended 2026-10-10 (`ADR-0038`, including Q15 and Q15b). The public object is
@@ -575,6 +576,7 @@ reporting such a machine deleted cannot be enforced.
 | `cleanup` | enum | `api` (the driver can delete it) \| `manual` (named operator procedure) |
 | `effective_cancellation_date` | timestamp | nullable; provider date carried by a successful terminal or `applied` release; the attachment's customer-meter stop boundary, not evidence of absence |
 | `released_at` | timestamp | nullable |
+| `meter_quarantined` | boolean | not null, default `false`; set `true` when `LDG-72`'s check fails for this attachment, on the same terms as `machines.meter_quarantined`. Survives ordinary process restarts (`pv-ca0g`) |
 
 `PRV-45`'s successful terminal or `applied` resolution transaction writes a returned effective
 date to `effective_cancellation_date` without deriving `released_at` from that result, even if
@@ -1006,7 +1008,7 @@ accepted row needed for this clamp as well as the floors above.
 | `version` | integer | for the conditional write, in the manner of `LDG-34` |
 | `updated_at` | timestamp | |
 
-Primary key `(subject_kind, subject_id, billing_period)`.
+Primary key `(subject_kind, subject_id, billing_period)`. `LDG-72`'s per-subject quarantine state is stored on `machines.meter_quarantined` and `machine_attachments.meter_quarantined` rather than here, because a subject with a missing seed has no `meter_totals` row and a subject with rows across periods has one quarantine state.
 
 **STO-45** **The row MUST be written in the same transaction as the increment it closes, and by no
 other path.** An increment `LDG-38` discards moves nothing — no row write, `r` and the mark where
@@ -1194,6 +1196,17 @@ from the deposit, which may legitimately produce two credits (`LDG-55`).
 of `deposits`, re-derived on start-up. A watch list assembled incrementally as deposits are minted
 loses its contents on restart, and the failure is silent: payments to forgotten addresses simply
 never arrive, and no error is raised by anything.
+
+### `funding_health`
+
+Singleton row holding the deployment's stored solvency-halt verdict (`LDG-20`, `LDG-40`, `pv-ca0g`).
+
+| Column | Type | Notes |
+|---|---|---|
+| `singleton` | boolean | primary key, constrained `true` — exactly one row |
+| `solvency_halt` | boolean | not null, default `false`; `true` while a computed solvency halt (`LDG-20`, `LDG-40`) is in force. Written by the solvency check (`LDG-40`) and read by `api` replicas (deposit minting, `WIR-15` deposit reads, Lightning invoice cancellation under `LDG-20` and bill-increasing admission under `API-7`) and by `OPS-15`'s startup summary. Survives ordinary process restarts |
+
+Initialized with `(true, false)`. Keeping the verdict in the store rather than process memory ensures `api` replicas and restarted processes read the same halt state before any deposit mint or incomplete passing check (`LDG-40`).
 
 ### `enrolments`, `idempotency_records`, `tenant_provider_accounts`
 

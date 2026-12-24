@@ -552,10 +552,16 @@ each that is empty:
 5. every ordering channel whose `STO-58` closure has not ended: its provider account, the channel and
    the closure's end;
 6. every provider account not recorded `terminated` whose creates still wait, read from this
-   process's memory: the account and the error kind its first pass ended with.
+   process's memory: the account and the error kind its first pass ended with;
+7. in the field `meter_quarantines`, every subject quarantined under `LDG-72`
+   (`machines.meter_quarantined` or `machine_attachments.meter_quarantined` is `true`,
+   `05-persistence.md`): its subject kind (`machine` or `attachment`) and subject identifier, or
+   `"none"` when no subject is quarantined;
+8. in the field `solvency_halt`, whether a solvency halt (`LDG-20`, `LDG-40`) is in force
+   (`funding_health.solvency_halt` is `true`, `05-persistence.md`): `"solvency"` while halted, or
+   `"none"` when not halted. The field is present either way.
 
-A quarantine (`LDG-72`) and a solvency halt (`LDG-40`) are left out, because no rule says where a
-restarted engine reads either (`pv-ca0g`). The event carries these fields and no others. It reports
+The event carries these fields and no others. It reports
 only: it changes no state, settles nothing and ends no wait.
 
 **OPS-16** The sweeper MUST NOT overwrite an error already recorded on the operation; it
@@ -1948,7 +1954,16 @@ The worker classifies a recorded cancellation under `OPS-11` and makes its recor
 guarded write of `OPS-22`, except for a parent, whose record write is the defer below. The
 recorded error is a cut-off `conflict` with `details.reason: "cut_off"` (`WIR-9a`), for every
 kind whose record write is the guarded one, whether the row settles `failed` or enters
-`needs_reconciliation`.
+`needs_reconciliation`. Where a recorded cut-off enters `needs_reconciliation`, the mutation's
+outcome is unknown and `OPS-13` applies: `OPS-13` says "the error details MUST record what was
+attempted, any provider-side identifiers that were created". Alongside `details.reason: "cut_off"`
+the error MUST carry `details.attempted`, the operation's `kind` as `WIR-10a` spells it (`WIR-9a`
+lists the values), and any such identifiers. `PRV-5` says "Known acceptance MUST
+remain `true` on every later error, whatever its kind": `details.accepted: true` MUST be retained
+once the driver has observed the `2xx` status of the operation's own mutating request, which for a
+create is the order request and never the preceding key upload (`PRV-5`). Observing the status is
+enough: this includes a stop that cuts off a streaming `2xx` response body. A stop before that
+status is observed, or during a create's key upload, MUST NOT record `details.accepted: true`.
 A provider call abandoned mid-flight whose failure enters `OPS-11`'s classifier is exactly the uncertainty this design exists to represent.
 For a create, a cancellation of `execute` recorded before step 9 is the exception, under the
 create row. `OPS-11` says "Any create failure the worker records before any step-9 request (before any per-order key upload or order request) MUST settle `failed`, whatever its kind."
