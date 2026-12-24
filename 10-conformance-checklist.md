@@ -273,8 +273,26 @@ not optional hardening — they are the only structural defence there is.
       *Amended 2026-10-14 (`ADR-0037`, Q31).*
       *Amended 2026-10-18 (`pv-qga`; panel r57, `docs/research/panels-2026-10/r57/`; `ADR-0043`): covered the create boundary and retained step-9 pre-send ambiguity.*
       *Amended 2026-10-23 (`pv-9j6`; panel r64b; owner decision “Yes, settle failed (Recommended)”; `ADR-0046`): scoped the last row's pre-send case to a dispatched call with the marker set, added pre-marker `failed` cases, and limited the ambiguity quotation to the fallback branch.*
-- [ ] **CNF-32** — Nothing in the system retries an ambiguous mutation. Assert by counting
-      driver invocations across a failure scenario. (`OPS-12`, `SEC-27`)
+- [ ] **CNF-32** — **After a lost reply the system repeats two kinds of request and no other.**
+      Count the requests that reach the provider and rail fixtures, by kind and by the identifier
+      each names. For a create's order, a pay-first invoice request, a machine delete, an attachment
+      release and a power call, drop the reply, once after the fixture applied the request and once
+      before. Run the worker, resolution and sweep passes and one restart, and assert exactly one
+      request for each while its outcome is unknown.
+
+      *The two allowed repeats.* During a solvency halt, drop the reply to the cancellation of an
+      unsettled invoice, again once on each side of its effect. Further cancellations of that same
+      invoice are allowed, and it ends cancelled. Repeat with a payment that settles before the
+      cancellation takes effect: it is credited exactly once, whatever the repeat answers. Then drop
+      the reply to the sweep's deletion of a key registration the store binds to its operation,
+      without removing it: the next complete pass may delete that same registration, by the
+      identifier the provider gave it.
+
+      *Negatives.* With one unsettled invoice and one eligible key in the fixtures, feed the counter,
+      one at a time, a log in which the request after the lost reply cancels another invoice, deletes
+      another registration, deletes the key by its fingerprint, or is a second order, a second
+      pay-first invoice request or a second delete of the same machine. Each MUST fail the item. *Amended 2026-12-24 (`ADR-0059`): until then no repeat was allowed
+      and the item counted driver invocations.* (`OPS-12`, `SEC-27`, `LDG-20`, `PRV-9`)
 - [ ] **CNF-33** — An operation is executed correctly after a full process restart between
       enqueue and claim. (`OPS-2`, `STO-5`)
 - [ ] **CNF-34** — Validation is enforced in the worker even when the stored request bypasses
@@ -1655,9 +1673,10 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
 - [ ] **CNF-311** — **Separate payable floors, omission and pay/record/draw** (*added
       2026-10-04, `pv-gip.39`, `ADR-0031`*). Give one account credit −100 and another debt +60 at
       one satoshi per minor unit: the payable leg is 60, never zero. Repeat across currencies.
-      Use held 200, float 100, payable 60 and additional stress 20: headroom is 20. Drawing 60
-      first leaves 140 against required 180 and fails the check. In an independent run, pay 60
-      from business money, record it, then draw 60: required is now 120 and remaining held 140
+      Use held 200, float 100 and payable 60 in one declared EUR account (`LDG-76`) with zero margin
+      and zero haircut: the stress term is 11 + 18 = 29 and headroom is 11. Drawing 60
+      first leaves 140 against required 189 and fails the check. In an independent run, pay 60
+      from business money, record it, then draw 60: required is now 118 and remaining held 140
       passes. A paid-but-unrecorded amount remains payable; no fiat or provider credit is an
       asset. Partial payment reduces only its own account/currency balance. The read's `coverage`
       matches the same check and its headroom limits, independent of row pagination; reading
@@ -1671,23 +1690,46 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       in an independent run give both EUR and USD a fresh rate, but leave a USD outage-cost
       row open. Seed this check snapshot if qualifying return and closure are atomic, as in
       `CNF-310`. Keep the USD leg omitted, with `complete: false` and USD named as omitted.
-      Set held satoshis to 200, float to 100, finalized EUR payable to 60 sats at its current
-      rate, and additional valued EUR stress to 20 sats, with no other valued legs. Run the
-      check: required valued terms are 180, so no halt starts. A fresh deposit mint succeeds;
-      an existing unexpired deposit with an unsettled Lightning invoice still reports
+      Set held satoshis to 200, float to 100 and finalized EUR payable to 60 sats at its current
+      rate, with the EUR account declared at zero margin and haircut, so its stress is 29, and no
+      other valued legs. Run the check: required valued terms are 189, so no halt starts. A fresh
+      deposit mint succeeds; an existing unexpired deposit with an unsettled Lightning invoice still reports
       `gate: null` and `lightning.cancelled: false`.
-      Keep the same USD incomplete-cost condition and held/float/stress, but raise the
-      independently finalized EUR payable to 100 sats. Run the check again: required valued
-      terms are 220, while float plus stress alone is only 120. Assert a deployment-wide halt:
-      fresh deposit minting is refused, the existing invoice is cancelled and its deposit read
+      Keep the same USD incomplete-cost condition and held/float, but raise the
+      independently finalized EUR payable to 100 sats. Run the check again: stress is 36 and
+      required valued terms are 236, while float plus stress alone is only 136. Assert a
+      deployment-wide halt: fresh deposit minting is refused, the existing invoice is cancelled and its deposit read
       reports `gate: "solvency"` and `lightning.cancelled: true`; bill-increasing operations
       are refused while cancellation and deletion remain admitted. An on-chain payment to an
       already-issued address and any Lightning payment settling concurrently with cancellation
       are still credited. The open USD row is unchanged in both arms; no missing rate or prior
       halt supplies either outcome. `LDG-40` says "An incomplete cost alone, like a missing rate
       alone, MUST NOT start a solvency halt" and "A shortfall on the valued terms is a computed
-      failure and MUST trigger `LDG-20`'s deployment-wide consequences". (`LDG-75`, `LDG-17`, `LDG-20`, `LDG-40`, `LDG-53`, `WIR-53`,
-      `WIR-54`, `STO-57`)
+      failure and MUST trigger `LDG-20`'s deployment-wide consequences".
+      **Forward stress term** (*added 2026-12-24, `ADR-0060`; the stress figures above now follow
+      from `LDG-76`*). Use one declared EUR account, a margin of 1000 and a haircut of 500 basis
+      points, no setup fee, customer balances of 1,000,000 sats and a finalized payable worth
+      200,000 sats at the current rate.
+      *Funded, short.* Hold 1,253,884: `required_sats` is 1,253,885, `complete` is true and a halt
+      starts. A build that leaves the term out requires 1,200,000 and fails here, and one that
+      multiplies by 1.15 requires 1,230,000 and fails too.
+      *Cleared.* Add one satoshi: the complete check passes, the halt lifts and a deposit mints.
+      *Undeclared.* Omit `bitcoin_direct` and hold 2,000,000. With a halt in force, it stays; with
+      none, none starts. `complete` is false, `omitted_currencies` is empty and `required_sats` is
+      1,200,000. Hold 1,199,999: the valued terms are short and a halt starts.
+      *No double count.* With a halt-free start, commit 400,000 of the balance to a machine on that
+      account: `required_sats` does not change. Then post a debit and assert the consumption left
+      the float as its native cost entered the payable.
+      *Most expensive currency.* Assign the tenant a second declared account, BTC-priced:
+      `required_sats` does not change. In a separate run, use only that account, with the same
+      payable in BTC: the term is zero and `required_sats` is 1,200,000.
+      *Setup fee.* Add an EUR offer with a setup fee: the balance part rises to 120,449.
+      *Withdrawn offer.* Commit the whole balance to a create that has not settled, then store a
+      listing without its offer or any other: the create's margin still applies, `complete` is
+      true and `required_sats` stays 1,253,885.
+      *Missing listing.* Remove the account's stored listing: `complete` is false and a halt in
+      force stays. (`LDG-75`, `LDG-76`, `LDG-17`, `LDG-20`, `LDG-24`, `LDG-40`, `LDG-53`, `OVR-19`,
+      `WIR-53`, `WIR-54`, `STO-57`, `STO-60`)
 - [ ] **CNF-139** — No code path uses an exchange rate past its newest observation's stamped bound
       (*amended 2026-10-04, `pv-gip.28`*), and there is no
       last-known-good fallback anywhere. Asserted by removing every source for longer than the

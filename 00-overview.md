@@ -670,6 +670,9 @@ or default changes.*
 *Amended 2026-12-18 (`ADR-0054`): registered `max_daily_invoice_sats` and
 `max_monthly_invoice_sats` as conditional opt-in rows.*
 
+*Amended 2026-12-24 (`ADR-0060`): registered `bitcoin_direct`. A deployment that omits it starts,
+and its solvency check stays incomplete.*
+
 Exchange-rate parameters apply where a billing currency needs an exchange rate. See
 `LDG-4` for BTC unit conversion.
 
@@ -686,6 +689,7 @@ Exchange-rate parameters apply where a billing currency needs an exchange rate. 
 | Per-rail floors | `LDG-52` | satoshis, per rail | yes |
 | Deposit expiry | `LDG-54` | duration | yes |
 | Channel-balance treatment in solvency | `LDG-53` | rule | yes |
+| `bitcoin_direct`, per provider account: the operator declares that the held bitcoin pays this account directly, with no exchange in between | `LDG-76` | boolean; false unless declared | yes, when supplied (omitted means false) |
 | Billing period | `LDG-68` | calendar month, UTC | yes |
 | Re-derivation interval | `PRV-13e` | duration | yes |
 | Account-sweep interval | `OPS-32`, `LDG-74` | duration | yes |
@@ -757,7 +761,8 @@ MUST refuse startup as the deadline does. `PRV-13b` owns the sequential wind-dow
 Deadline expiry
 bounds the wait for a reply; it establishes neither the mutation's outcome nor that billing
 stopped. Classification and resolution remain with `OPS-11`, `PRV-5` and `PRV-36`; `OPS-12`'s
-"MUST NOT automatically retry an ambiguous mutation under any other name" still applies.
+"MUST NOT automatically retry an ambiguous mutation under any other name" still applies, with the
+two exceptions it lists.
 
 **The maximum tolerated rate outage is read at the value in force when `LDG-64`'s deadline is
 computed, for an outage already open too.** Lowering it below the elapsed outage makes that

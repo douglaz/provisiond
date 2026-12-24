@@ -339,6 +339,20 @@ other name (no backoff loop, no "safe" re-poll that re-issues the mutation). The
 `retryable` flag on an error is **normative guidance to callers** (`API-51`); what stays
 prohibited is the *system* retrying on its own.
 
+**Exactly two requests are excepted** (*added 2026-12-24, `ADR-0059`*). The system MAY
+automatically repeat a request whose outcome is unknown when it is:
+
+1. the cancellation of an unsettled Lightning invoice (`LDG-20`), named by that invoice's exact
+   identifier at the rail; or
+2. the deletion of a temporary SSH key registration at a provider, named by the exact identifier
+   the provider gave that registration, while `PRV-9` permits the deletion under its ownership
+   rule. `PRV-9` says "A fingerprint names a public key, not a registration", so a deletion that
+   names a key by its fingerprint MUST NOT be repeated.
+
+A repeat MUST be the same kind of request naming the same identifier. Neither request can buy or
+spend, and a repeat leaves the same state as one request. **The list is closed**: every other
+ambiguous mutation, creates and machine deletions included, stays under the prohibition above.
+
 **OPS-13** When a mutation's outcome is unknown, the surviving evidence MUST be preserved
 and pointed at: the error details MUST record what was attempted, any provider-side
 identifiers that were created (transaction ids, key fingerprints, action ids), and — where a

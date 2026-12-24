@@ -1478,7 +1478,8 @@ Each element contains `currency`, signed `balance_minor`, signed `accrual_minor`
 for recorded eligible cost still accrued in that month. Calculations cover all rows, not just the
 returned page. Open outage costs are incomplete under `LDG-40`, not finalized zero amounts.
 `coverage` contains `held_sats`, `required_sats`, `headroom_sats`, `complete` (boolean),
-`omitted_currencies` (currency-code list, including rated currencies with open outage rows),
+`omitted_currencies` (currency-code list, including rated currencies with open outage rows; an
+input missing only from `LDG-76`'s term makes `complete` false and lists no currency),
 `halt_in_force` (boolean) and `scope: "deployment"`. `LDG-75` owns headroom and its limits;
 `required_sats` is the check's right-hand side over valued terms, not assurance about omitted
 legs. All JSON numbers follow `WIR-1a`. Account reads observe the same deployment pool.
