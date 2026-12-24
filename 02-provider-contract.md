@@ -164,7 +164,8 @@ operation produced still reads `provisioning`, whether or not an order was accep
 delete that key; the sweep is its only deleter.** On failure before acceptance, the
 driver MUST delete only a temporary key that its own operation successfully registered. A
 duplicate-fingerprint refusal or an indeterminate registration reply gives the driver no ownership
-evidence and MUST NOT trigger deletion by fingerprint. A post-acceptance `needs_reconciliation` operation
+evidence and MUST NOT trigger deletion by fingerprint. `OPS-12` owns whether a deletion whose reply
+was lost may be repeated (*added 2026-12-24, `ADR-0059`*). A post-acceptance `needs_reconciliation` operation
 retains its key until resolution settles it. A vanished operation record satisfies only the settlement
 condition; the sweep MUST still check the provisioning condition against retained `machines` rows.
 For an operation that produced a machine, its `machines.correlator_value` is the operation UUID on

@@ -273,8 +273,26 @@ not optional hardening — they are the only structural defence there is.
       *Amended 2026-10-14 (`ADR-0037`, Q31).*
       *Amended 2026-10-18 (`pv-qga`; panel r57, `docs/research/panels-2026-10/r57/`; `ADR-0043`): covered the create boundary and retained step-9 pre-send ambiguity.*
       *Amended 2026-10-23 (`pv-9j6`; panel r64b; owner decision “Yes, settle failed (Recommended)”; `ADR-0046`): scoped the last row's pre-send case to a dispatched call with the marker set, added pre-marker `failed` cases, and limited the ambiguity quotation to the fallback branch.*
-- [ ] **CNF-32** — Nothing in the system retries an ambiguous mutation. Assert by counting
-      driver invocations across a failure scenario. (`OPS-12`, `SEC-27`)
+- [ ] **CNF-32** — **After a lost reply the system repeats two kinds of request and no other.**
+      Count the requests that reach the provider and rail fixtures, by kind and by the identifier
+      each names. For a create's order, a pay-first invoice request, a machine delete, an attachment
+      release and a power call, drop the reply, once after the fixture applied the request and once
+      before. Run the worker, resolution and sweep passes and one restart, and assert exactly one
+      request for each while its outcome is unknown.
+
+      *The two allowed repeats.* During a solvency halt, drop the reply to the cancellation of an
+      unsettled invoice, again once on each side of its effect. Further cancellations of that same
+      invoice are allowed, and it ends cancelled. Repeat with a payment that settles before the
+      cancellation takes effect: it is credited exactly once, whatever the repeat answers. Then drop
+      the reply to the sweep's deletion of a key registration the store binds to its operation,
+      without removing it: the next complete pass may delete that same registration, by the
+      identifier the provider gave it.
+
+      *Negatives.* With one unsettled invoice and one eligible key in the fixtures, feed the counter,
+      one at a time, a log in which the request after the lost reply cancels another invoice, deletes
+      another registration, deletes the key by its fingerprint, or is a second order, a second
+      pay-first invoice request or a second delete of the same machine. Each MUST fail the item. *Amended 2026-12-24 (`ADR-0059`): until then no repeat was allowed
+      and the item counted driver invocations.* (`OPS-12`, `SEC-27`, `LDG-20`, `PRV-9`)
 - [ ] **CNF-33** — An operation is executed correctly after a full process restart between
       enqueue and claim. (`OPS-2`, `STO-5`)
 - [ ] **CNF-34** — Validation is enforced in the worker even when the stored request bypasses

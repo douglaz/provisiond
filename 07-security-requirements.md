@@ -167,7 +167,8 @@ acknowledgements themselves are unchanged and are `API-14`'s and `API-15`'s; wha
 against a caller that is a program is `SEC-39`'s, which is the requirement that actually says
 something.*
 
-**SEC-27** Ambiguous mutations MUST NOT be retried automatically (`OPS-12`). Automatic
+**SEC-27** Ambiguous mutations MUST NOT be retried automatically, except the two requests
+`OPS-12` lists (*exception added 2026-12-24, `ADR-0059`*). Automatic
 retry of a create is how a control plane buys two servers.
 
 ## Availability

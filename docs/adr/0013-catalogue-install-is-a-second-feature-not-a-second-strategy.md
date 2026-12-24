@@ -161,3 +161,5 @@ only evidence source that answers rather than waits, and unlike a create the wor
 doing it twice is the outcome you wanted. Rejected: it rests on the provider never reusing an
 identifier, which is unverified for every launch provider, and if that is ever false the probe
 destroys a stranger's machine. `OPS-12`'s value is that it has no exceptions to reason about.
+*Amended 2026-12-24 (`ADR-0059`): `OPS-12` now lists two exceptions, and a machine delete is not
+one of them. This rejection stands on the identifier-reuse risk above.*

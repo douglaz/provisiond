@@ -757,7 +757,8 @@ MUST refuse startup as the deadline does. `PRV-13b` owns the sequential wind-dow
 Deadline expiry
 bounds the wait for a reply; it establishes neither the mutation's outcome nor that billing
 stopped. Classification and resolution remain with `OPS-11`, `PRV-5` and `PRV-36`; `OPS-12`'s
-"MUST NOT automatically retry an ambiguous mutation under any other name" still applies.
+"MUST NOT automatically retry an ambiguous mutation under any other name" still applies, with the
+two exceptions it lists.
 
 **The maximum tolerated rate outage is read at the value in force when `LDG-64`'s deadline is
 computed, for an outage already open too.** Lowering it below the elapsed outage makes that

@@ -2316,6 +2316,8 @@ protection it could not deliver. What the deployment MUST actually do:
   parted with funds — `LDG-48` already says an accepted-but-unsettled HTLC is not a payment. An HTLC
   that settles concurrently with the cancel **was** received and MUST be credited. This is an
   explicit exception to `LDG-55`, which otherwise forbids ending a destination's life early.
+  `OPS-12` owns whether a cancellation whose reply was lost may be repeated; a repeat changes
+  nothing about that credit (*added 2026-12-24, `ADR-0059`*).
 - **Keep crediting everything that still arrives, on both rails.** Refusing or holding an arrived
   payment is `LDG-43`'s forbidden outcome — a stranger's money with no way to return it, and
   `ADR-0004` bars the refund that would resolve it.
