@@ -2284,8 +2284,9 @@ stress_sats    = sum over accounts and currencies of (payable_stress + balance_s
 
 - `B` and the current rate are `LDG-75`'s.
 - `A` is the satoshis of the customer balances assigned to this account and currency, below.
-- `margin` is the lowest margin (`LDG-24`) in force for any machine or offer in this account and
-  currency, and zero if any of those offers, or a create not yet settled there, has a setup fee:
+- `margin` is the lowest margin (`LDG-24`) in force for any machine, offer or create not yet
+  settled in this account and currency, and zero if any of those offers or creates has a setup fee.
+  Such a create counts even after its offer has left the listing.
   `LDG-24` says "Setup fees pass through at cost". The lowest margin gives the maximum provider
   cost a balance can buy.
 - `haircut` is the conversion haircut in force for the currency (`PRV-13b`, `LDG-4`).

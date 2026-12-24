@@ -1724,6 +1724,9 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       `required_sats` does not change. In a separate run, use only that account, with the same
       payable in BTC: the term is zero and `required_sats` is 1,200,000.
       *Setup fee.* Add an EUR offer with a setup fee: the balance part rises to 120,449.
+      *Withdrawn offer.* Commit the whole balance to a create that has not settled, then store a
+      listing without its offer or any other: the create's margin still applies, `complete` is
+      true and `required_sats` stays 1,253,885.
       *Missing listing.* Remove the account's stored listing: `complete` is false and a halt in
       force stays. (`LDG-75`, `LDG-76`, `LDG-17`, `LDG-20`, `LDG-24`, `LDG-40`, `LDG-53`, `OVR-19`,
       `WIR-53`, `WIR-54`, `STO-57`, `STO-60`)
