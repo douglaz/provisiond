@@ -40,6 +40,8 @@
 | POST | `/v1/abuse-cases` | ✓ | Operator: open a case from a notice (`API-60`, `WIR-44`) |
 | POST | `/v1/abuse-cases/{id}/actions/close` | ✓ | Operator: close with an outcome (`DOM-24`, `WIR-44`) |
 | POST | `/v1/abuse-cases/{id}/actions/record-transmission` | ✓ | Operator: record what was sent to the provider (`WIR-44`) |
+| GET | `/v1/machines/{id}/attachments` | ✓ | Operator: list a machine's billable attachments (`WIR-52`) |
+| POST | `/v1/machines/{id}/attachments/{attachment_id}/actions/release` | | Operator: release one attachment; synchronous on a `manual` row (`API-65`, `WIR-52`) |
 | GET | `/v1/address-resolution` | ✓ | Operator: which machines held an address at an instant (`SEC-54`, `WIR-46`) |
 | POST | `/v1/machines/{id}/actions/record-network-restriction` | ✓ | Operator: record or withdraw a restriction (`WIR-47`) |
 | POST | `/v1/abuse-cases/{id}/actions/revise-deadline` | ✓ | Operator: extend `respond_by`, keeping the old value (`STO-44`, `WIR-47`) |
