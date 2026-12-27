@@ -673,6 +673,8 @@ or default changes.*
 *Amended 2026-12-24 (`ADR-0060`): registered `bitcoin_direct`. A deployment that omits it starts,
 and its solvency check stays incomplete.*
 
+*Amended 2026-12-27 (`ADR-0062`): registered the maximum age of the solvency check.*
+
 Exchange-rate parameters apply where a billing currency needs an exchange rate. See
 `LDG-4` for BTC unit conversion.
 
@@ -689,6 +691,7 @@ Exchange-rate parameters apply where a billing currency needs an exchange rate. 
 | Per-rail floors | `LDG-52` | satoshis, per rail | yes |
 | Deposit expiry | `LDG-54` | duration | yes |
 | Channel-balance treatment in solvency | `LDG-53` | rule | yes |
+| Maximum age of the solvency check | `LDG-40` | finite, positive duration | yes |
 | `bitcoin_direct`, per provider account: the operator declares that the held bitcoin pays this account directly, with no exchange in between | `LDG-76` | boolean; false unless declared | yes, when supplied (omitted means false) |
 | Billing period | `LDG-68` | calendar month, UTC | yes |
 | Re-derivation interval | `PRV-13e` | duration | yes |

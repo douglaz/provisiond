@@ -1201,14 +1201,15 @@ never arrive, and no error is raised by anything.
 
 ### `funding_health`
 
-Singleton row holding the deployment's stored solvency-halt verdict (`LDG-20`, `LDG-40`, `pv-ca0g`).
+Singleton row holding the deployment's stored solvency-halt verdict (`LDG-20`, `LDG-40`, `pv-ca0g`) and the time of the last counted check (`LDG-40`, `ADR-0062`).
 
 | Column | Type | Notes |
 |---|---|---|
 | `singleton` | boolean | primary key, constrained `true` — exactly one row |
 | `solvency_halt` | boolean | not null, default `false`; `true` while a computed solvency halt (`LDG-20`, `LDG-40`) is in force. Written by the solvency check (`LDG-40`) and read by `api` replicas (deposit minting, `WIR-15` deposit reads, Lightning invoice cancellation under `LDG-20` and bill-increasing admission under `API-7`) and by `OPS-15`'s startup summary. Survives ordinary process restarts |
+| `solvency_checked_at` | timestamp | nullable; null until the first counted check. `LDG-40` owns what counts, when it is written and how its age is read (*added 2026-12-27, `ADR-0062`*) |
 
-Initialized with `(true, false)`. Keeping the verdict in the store rather than process memory ensures `api` replicas and restarted processes read the same halt state before any deposit mint or incomplete passing check (`LDG-40`).
+Initialized with `(true, false, null)`. Keeping the verdict in the store rather than process memory ensures `api` replicas and restarted processes read the same halt state before any deposit mint or incomplete passing check (`LDG-40`).
 
 ### `enrolments`, `idempotency_records`, `tenant_provider_accounts`
 

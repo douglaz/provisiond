@@ -39,6 +39,9 @@ seed under a unit of some seconds is `CNF-318`'s.
 every source dates its quote at the pass's `observed_at`, so the bound `LDG-59` stamps on the
 observation is the whole staleness bound. For quotes already aged when read, see `CNF-139`.
 
+**Solvency check age in the items below** (2026-12-27, `ADR-0062`): unless an item says otherwise,
+the last counted check (`LDG-40`) is inside its maximum age. For an older one, see `CNF-390`.
+
 ## Build and gate
 
 - [ ] **CNF-1** — CI builds the project from a clean checkout, with no network-dependent
@@ -1490,6 +1493,28 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       and assert it sets `funding_health.solvency_halt` to `false`.
       (*Amended 2026-10-04, `pv-gip.42`.*)
       (`LDG-40`, `LDG-20`, `WIR-15`, `OPS-15`)
+- [ ] **CNF-390** — **A solvency check past its maximum age stops new sales and nothing else**
+      (*added 2026-12-27, `ADR-0062`*). Start covered, with no halt, a funded tenant with a running
+      machine, and an unexpired deposit whose Lightning invoice is unsettled. Then make one balance
+      unreadable while the check keeps running. While `funding_health.solvency_checked_at` is not
+      older than the maximum age, assert a deposit mints and a create and an extension are
+      admitted. Once it is older, assert each is refused `503` `halted` with gate
+      `solvency_check_stale`, `retryable: true` and `retry_after_ms`, and commits nothing. Assert
+      also that `solvency_halt` is `false`, the deposit read reports `gate: null` and
+      `lightning.cancelled: false`, the invoice can be paid and is credited, the meter posts, reads
+      answer, and a delete is accepted and completes. Let the check use a balance kept from an
+      earlier check and assert the time does not move. Restore the read, let one check count, and
+      assert the refused requests succeed with the same keys. Repeat from a store whose
+      `solvency_checked_at` is null.
+      **An incomplete check keeps sales open.** With both balances readable, one account not
+      declared `bitcoin_direct` and one currency without a rate, run past the maximum age. Assert
+      each check is incomplete and advances the time, a deposit mints, and a create in a currency
+      with a rate is admitted.
+      **One read decides the order.** Hold a create after it has read the verdict, commit a halt
+      from a failing check, and release the create: it is admitted, and the next check runs with
+      its commitment open. Then hold another create of the tenant waiting for `LDG-35`'s lock,
+      commit a halt, and release the lock: it is refused `halted` with gate `solvency`.
+      (`LDG-40`, `LDG-20`, `LDG-35`, `API-7`, `OVR-19`, `WIR-9a`, `WIR-15`)
 - [ ] **CNF-307** — **Rich purchase-tail refusals.** Exercise create and extend-runway after
       the common pipeline, with a fresh key each time. For each fault alone assert a singleton
       `details.refusals` whose singleton is exactly a `WIR-9` inner object, matching
@@ -1497,8 +1522,8 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       `conflict` (reason `state` or `cancellation_committed`); unsellable create offer
       `400` `invalid_request` (`reason: offer_not_sellable`, no cap or balance amount);
       closed create ordering channel `429` `rate_limited` (`retry_after_ms`);
-      solvency halt or absent rate `503`
-      `halted` (gate `solvency` or `rate_unavailable`); cap exceeded `400` `invalid_request`
+      solvency halt, a solvency check past its maximum age or absent rate `503`
+      `halted` (gate `solvency`, `solvency_check_stale` or `rate_unavailable`); cap exceeded `400` `invalid_request`
       (`max_commitment_sats`, `required_sats`); balance short `402` `insufficient_balance`
       (`available_sats`, `required_sats`). Assert `WIR-9a`'s per-refusal retryability and required pacing, including each
       recoverable account status (`true`) and a terminated account (`false`), each from the
@@ -1530,7 +1555,9 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       pacing. Solvency + short balance with a rate: HTTP `503`, envelope `retryable: false`,
       entries solvency (`retryable: true`) then balance (`retryable: false`), with the balance's
       amounts only in the balance entry; solvency's own pacing appears at the top level and in
-      the solvency entry. Give the subordinate
+      the solvency entry. Solvency + a check past its maximum age + absent rate: entries in that
+      order, each once; with the rate present, the old check skips neither cap nor balance (*added
+      2026-12-27, `ADR-0062`*). Give the subordinate
       rate entry a longer delay in a solvency+rate case and assert headline pacing is unchanged.
       Cap + short balance: HTTP `400`, cap before balance, envelope false and `not_checked: []`.
       An unhealthy create account + sellable offer + solvency halt with a supplied cap: `409`, state then solvency, cap and balance

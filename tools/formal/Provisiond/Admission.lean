@@ -700,6 +700,54 @@ def underHalt (g : Guards) (a : Action) : Option ErrorKind :=
   else if a.billIncreasing || a.mintsDestination then some .halted
   else none
 
+/-! `LDG-40`'s maximum age of the solvency check (2026-12-27, `ADR-0062`). The purchase tail below
+does not carry this refusal; `API-7` places it between the solvency halt and the missing rate. -/
+
+/-- `LDG-40`: "Every counted check MUST write its time", "no other check may write it", and the time
+"MUST NOT move backward". -/
+@[req "LDG-40"]
+def checkedAtAfter (checkedAt : Option Nat) (counted : Bool) (time : Nat) : Option Nat :=
+  if counted then some (max (checkedAt.getD time) time) else checkedAt
+
+/-- `LDG-40`: "Where that time is older than the maximum age of the solvency check (`OVR-19`), or
+there is none, the deployment MUST refuse to mint a deposit and MUST refuse a bill-increasing
+operation". `none` proceeds. -/
+@[req "LDG-40"]
+def underCheckAge (checkedAt : Option Nat) (maxAge now : Nat) (a : Action) : Option ErrorKind :=
+  if (a.billIncreasing || a.mintsDestination) && !checkedAt.any (fun t => now ≤ t + maxAge) then
+    some .halted
+  else none
+
+/-- The rule refuses exactly the purchases and the mint, and exactly while the time is too old or
+absent. -/
+@[req "LDG-40"]
+theorem check_age_refuses_exactly (checkedAt : Option Nat) (maxAge now : Nat) (a : Action) :
+    underCheckAge checkedAt maxAge now a = some .halted ↔
+      (a.billIncreasing = true ∨ a.mintsDestination = true) ∧
+      ∀ t, checkedAt = some t → t + maxAge < now := by
+  unfold underCheckAge
+  cases checkedAt <;> cases a.billIncreasing <;> cases a.mintsDestination <;> simp [Nat.not_le]
+
+/-- `LDG-20`'s line holds for this refusal too: an old check blocks nothing that reduces exposure. -/
+@[req "LDG-20"]
+theorem check_age_spares_exposure_reduction (checkedAt : Option Nat) (maxAge now : Nat) (a : Action)
+    (h : a.reducesExposure = true) : underCheckAge checkedAt maxAge now a = none := by
+  cases a with
+  | caller v => cases v <;> simp_all [underCheckAge, Action.reducesExposure, Action.billIncreasing,
+      Action.mintsDestination]
+  | _ => simp [underCheckAge, Action.billIncreasing, Action.mintsDestination]
+
+/-- `LDG-40`: the refusal "ends with the next counted check", complete or not, and a check that does
+not count changes nothing. -/
+@[req "LDG-40"]
+theorem counted_check_ends_the_refusal (checkedAt : Option Nat) (maxAge time now : Nat) (a : Action)
+    (recent : now ≤ time + maxAge) :
+    underCheckAge (checkedAtAfter checkedAt true time) maxAge now a = none ∧
+    checkedAtAfter checkedAt false time = checkedAt := by
+  refine ⟨?_, rfl⟩
+  have fresh : now ≤ max (checkedAt.getD time) time + maxAge := by omega
+  simp [underCheckAge, checkedAtAfter, fresh]
+
 /-- `LDG-20` as amended 2026-08-31, whose headline reads "halt top-ups" halts minting, and only
 minting. An
 arrived payment is credited during a halt on either rail, because "`LDG-47`/`LDG-51` require

@@ -43,3 +43,6 @@ own rank.
 Rejected: running cap and balance against an unsellable offer, because it reports a price the
 listing withholds; `409 conflict`; a stage before the tail, which would hide the other refusals this
 ADR exists to report.
+
+**Amended 2026-12-27 (`ADR-0062`).** A solvency check past its maximum age is one more retryable
+`halted` refusal, ordered directly after the solvency halt. It skips no check.

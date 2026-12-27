@@ -1394,6 +1394,27 @@ public assurance.
 
 **Stored home (`pv-ca0g`).** The solvency-halt verdict MUST be persisted in the singleton `funding_health.solvency_halt` row (`05-persistence.md`, initialized `false`). A computed failure MUST set `solvency_halt` to `true`; an incomplete passing check MUST leave `solvency_halt` unchanged so an existing halt survives an ordinary process restart; a complete passing check, where every leg is valued, MUST set `solvency_halt` to `false`, and nothing else may clear it. Every `api` replica MUST read `funding_health.solvency_halt` before minting a deposit, rendering a deposit read (`WIR-15`), cancelling unsettled Lightning invoices (`LDG-20`) or admitting a bill-increasing operation (`API-7`).
 
+**The verdict must be recent** (*added 2026-12-27, `ADR-0062`*). A *counted check* used both of
+`LDG-53`'s balances, each read for that check, and evaluated every term it can value under this
+requirement. An incomplete check counts, so a missing rate or an account not declared
+`bitcoin_direct` never stops sales by this rule. A check that could not read both balances, or
+used a balance kept from an earlier check, does not count. Every counted check MUST write its time to
+`funding_health.solvency_checked_at` in the transaction that records its verdict, also where the
+verdict does not change, and no other check may write it. The time is the store's clock before
+the check's first read, of a balance or of a row, and it MUST NOT move backward. Where that time
+is older than the maximum age of the solvency check (`OVR-19`), or there is none, the deployment
+MUST refuse to mint a deposit and MUST refuse a bill-increasing operation, each as `halted` with gate
+`solvency_check_stale` (`API-7`, `WIR-9a`). This refusal is not `LDG-20`'s halt: it MUST NOT set
+`solvency_halt`, cancel an invoice, or stop crediting, metering, a read or a deletion. It ends with
+the next counted check, whose verdict then applies.
+
+**One read orders a purchase and a halt** (*added 2026-12-27, `ADR-0062`*). An admission MUST read
+`solvency_halt` and `solvency_checked_at` together and once, in the transaction that opens or grows
+the commitment and after it holds its tenant's serialization (`LDG-35`), and MUST measure the age
+by the store's clock at that read. That read decides the order. A purchase whose read came before
+a halt was committed stands, and the next check runs with its commitment open; one whose read came
+after is refused. A mint reads both the same way in its own transaction.
+
 **Metering** is `LDG-64`'s row.
 
 **Late attach without a rate** (*added 2026-10-04, `pv-gip.27`, `ADR-0029`*): a correlator
@@ -2285,7 +2306,7 @@ stress leg (*added 2026-12-24, `ADR-0060`*);
 payment, then draws satoshis. Drawing needed coverage first fails the check until the payment is
 recorded, subject to the retained halt. The accepted working-capital cost is about an invoice cycle.
 
-There is no staleness rule, stale-tab alarm or per-account customer block. An unrecorded invoice
+There is no staleness rule for recorded billing facts, stale-tab alarm or per-account customer block. An unrecorded invoice
 leaves that month's accrual standing in; an unrecorded payment does not extinguish the payable.
 Deployment-wide headroom is `max(0, held_sats − this check's right-hand side)`;
 `WIR-54` owns its read alongside completeness and halt status. Headroom MUST NOT be summed across account reads or,
@@ -2406,7 +2427,9 @@ forward stress term and the provider accounts it covers (*added 2026-12-24, `ADR
 
 **On failure the system MUST halt top-ups first**, then refuse every bill-increasing operation,
 while continuing to permit cancellation and deletion. See `LDG-40` for a check during a currency's
-rate outage, for the transition that retains or lifts a halt, and for the persisted `funding_health.solvency_halt` row (`05-persistence.md`) that survives restart across `api` replicas. `API-7` owns purchase-tail
+rate outage, for the transition that retains or lifts a halt, and for the persisted `funding_health.solvency_halt` row (`05-persistence.md`) that survives restart across `api` replicas. `LDG-40`
+also refuses minting and purchases where the last check is too old, which is not this halt
+(*added 2026-12-27, `ADR-0062`*). `API-7` owns purchase-tail
 refusal collection and ordering.
 
 **AMENDED 2026-08-31 — "halt top-ups" halts minting, and only minting.** Every destination already
