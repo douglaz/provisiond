@@ -40,6 +40,8 @@
 | POST | `/v1/abuse-cases` | ✓ | Operator: open a case from a notice (`API-60`, `WIR-44`) |
 | POST | `/v1/abuse-cases/{id}/actions/close` | ✓ | Operator: close with an outcome (`DOM-24`, `WIR-44`) |
 | POST | `/v1/abuse-cases/{id}/actions/record-transmission` | ✓ | Operator: record what was sent to the provider (`WIR-44`) |
+| GET | `/v1/machines/{id}/attachments` | ✓ | Operator: list a machine's billable attachments (`WIR-52`) |
+| POST | `/v1/machines/{id}/attachments/{attachment_id}/actions/release` | | Operator: release one attachment; synchronous on a `manual` row (`API-65`, `WIR-52`) |
 | GET | `/v1/address-resolution` | ✓ | Operator: which machines held an address at an instant (`SEC-54`, `WIR-46`) |
 | POST | `/v1/machines/{id}/actions/record-network-restriction` | ✓ | Operator: record or withdraw a restriction (`WIR-47`) |
 | POST | `/v1/abuse-cases/{id}/actions/revise-deadline` | ✓ | Operator: extend `respond_by`, keeping the old value (`STO-44`, `WIR-47`) |
@@ -262,6 +264,8 @@ the five classes.** Steps 1–5 are common to every authenticated write:
     On admission, retain the named offer's kind as machine_kind in the create's
     request_summary offer snapshot in the same transaction as the operation and commitment.
     *Amended 2026-12-18 (`ADR-0055`): see `API-69` for unnamed creates.*
+    That snapshot is taken after the tenant's lock is held; `LDG-40` owns the rule and what the
+    snapshot's instant decides (*added 2026-12-27, `ADR-0062`*).
 
 For the non-create tails, capability-check placement and precedence belong to DOM-10.
 
@@ -278,7 +282,7 @@ The tail then depends on what the endpoint does:
 | **keep** (*added 2026-10-04, `pv-gip.11`*) | operator-only, synchronous `200` (`API-68`, `WIR-55`); **no commitment and no spending gate**; admission follows this pipeline, with no retry-ceiling treatment |
 | **resume, resolve** | **operator-only** (`WIR-41`, `WIR-35`, `WIR-34`); synchronous, `200`, no provider mutation (`API-48`). The recovery credential reaches **neither** — `API-55` confines it to `API-56`, and a recovered-after-theft credential that could resume its own tenant or resolve an uncertain provider mutation would undo the suspension that answered the theft |
 | **delete, cancel** | enqueue an operation, then `202`, and **bypass the rate and solvency gates entirely** — these reduce exposure, and refusing them because exposure is too high is the failure `LDG-20` already forbids |
-| **deposit** | synchronous; allowed while pending; **refused `halted` while `LDG-20`'s solvency halt is in force** — that halt stops top-ups *first*, and minting a destination invites exactly the payment it forbids; otherwise **mints a destination and writes NO ledger entry** — a deposit is not money until it settles (`LDG-47`) — plus an idempotency record, in one transaction; `200` |
+| **deposit** | synchronous; allowed while pending; **refused `halted` while `LDG-20`'s solvency halt is in force** — that halt stops top-ups *first*, and minting a destination invites exactly the payment it forbids; then **refused `halted` where the last solvency check is too old** (`LDG-40`; *added 2026-12-27, `ADR-0062`*); otherwise **mints a destination and writes NO ledger entry** — a deposit is not money until it settles (`LDG-47`) — plus an idempotency record, in one transaction; `200` |
 | **extend-runway** | evaluate the rich purchase tail below; on admission, the guarded extension (`LDG-62`) and idempotency record commit together (`WIR-24`); synchronous `200` |
 | **abuse-case writes** | the tenant's statement (`WIR-43`) and the operator's five verbs (`API-60`, `API-61`) — synchronous, **no commitment, no spending gate, no provider mutation**; `201` on create and on a statement, `200` on the rest; each carries `Idempotency-Key` under `WIR-24`'s one-transaction rule. The statement write is a maintenance action and stays reachable while suspended (step 5b) |
 | **attribute** | operator-only (`WIR-42`); synchronous, `200`; posts ledger entries, so it **takes `LDG-35`'s serialization for both tenants, in ascending tenant-identifier order**, and the primitive must not require a live `tenants` row — the source tenant is normally already reaped |
@@ -297,12 +301,14 @@ then, on create only, `invalid_request`/`offer_not_sellable` when the named offe
 not sellable under `PRV-13b` or `PRV-31`, or absent from the offers the check reads;
 then, on create only, `rate_limited` when the offer's account and ordering channel
 are closed under `PRV-40`;
-`halted`/`solvency`; `halted`/`rate_unavailable`; the commitment-cap refusal (`WIR-17`, `WIR-24`);
-`insufficient_balance`. See `ADR-0030` for the order's rationale and `LDG-40` for halt retention.
+`halted`/`solvency`; `halted`/`solvency_check_stale` (*added 2026-12-27, `ADR-0062`*);
+`halted`/`rate_unavailable`; the commitment-cap refusal (`WIR-17`, `WIR-24`);
+`insufficient_balance`. See `ADR-0030` for the order's rationale and `LDG-40` for halt retention,
+the check's age and the one snapshot whose instant decides both.
 An offer absent from the offers the check reads is an unsellable offer for every rule in this
 tail, including cap and balance suppression and the `WIR-9a` `offer_not_sellable` refusal and
 `not_checked` entries. No additional lookup is made for this verdict.
-Both halted entries may appear; no duplicate
+Every halted entry that applies appears; no duplicate
 means no repeated refusal/check, not unique kind strings. The cap and balance checks MUST NOT
 run without a rate, nor for create against an unhealthy account or unsellable offer:
 `WIR-30` says "an account whose

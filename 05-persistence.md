@@ -918,7 +918,9 @@ no cascade may erase cost attribution. Deficiency account attribution belongs to
 **STO-49** **`rate_observations`** — `currency` (the provider-native currency this rate converts
 from — there is one rate per billing currency, EUR and USD on the launch set), `rate_num`,
 `rate_den` (`LDG-4`'s exact rational), `source`, `observed_at`, `accepted_at`, `acceptance_order`, `haircut_bps`,
-`rounding_version`, `staleness_bound_seconds` (the bound in force for this accepted observation),
+`rounding_version`, `staleness_bound_seconds` (this accepted observation's stamped bound, the time
+its oldest counted quote had left at `observed_at`; `LDG-59` holds the rule; *amended 2026-12-27,
+`ADR-0061`: until then the whole bound in force*),
 `window_rate_num`, `window_rate_den` (the accepting pass's computed window rate, both null if
 thin; otherwise `LDG-4`'s exact rational). *Amended 2026-10-04 (`pv-gip.28`, `ADR-0029`):*
 these stamps MUST be written with the row before its verdict is used and MUST NOT be rewritten
@@ -1199,14 +1201,15 @@ never arrive, and no error is raised by anything.
 
 ### `funding_health`
 
-Singleton row holding the deployment's stored solvency-halt verdict (`LDG-20`, `LDG-40`, `pv-ca0g`).
+Singleton row holding the deployment's stored solvency-halt verdict (`LDG-20`, `LDG-40`, `pv-ca0g`) and the time of the last counted check (`LDG-40`, `ADR-0062`).
 
 | Column | Type | Notes |
 |---|---|---|
 | `singleton` | boolean | primary key, constrained `true` — exactly one row |
 | `solvency_halt` | boolean | not null, default `false`; `true` while a computed solvency halt (`LDG-20`, `LDG-40`) is in force. Written by the solvency check (`LDG-40`) and read by `api` replicas (deposit minting, `WIR-15` deposit reads, Lightning invoice cancellation under `LDG-20` and bill-increasing admission under `API-7`) and by `OPS-15`'s startup summary. Survives ordinary process restarts |
+| `solvency_checked_at` | timestamp | nullable; null until the first counted check. `LDG-40` owns what counts, when it is written and how its age is read (*added 2026-12-27, `ADR-0062`*) |
 
-Initialized with `(true, false)`. Keeping the verdict in the store rather than process memory ensures `api` replicas and restarted processes read the same halt state before any deposit mint or incomplete passing check (`LDG-40`).
+Initialized with `(true, false, null)`. Keeping the verdict in the store rather than process memory ensures `api` replicas and restarted processes read the same halt state before any deposit mint or incomplete passing check (`LDG-40`).
 
 ### `enrolments`, `idempotency_records`, `tenant_provider_accounts`
 
@@ -1348,7 +1351,8 @@ outage — the newest goes stale, and a later pass accepts one observation into 
 the replay returns the first instant, which those per-writer formulas did not. A late opening
 changes no bill: `LDG-38`'s apportioning reads the persisted `absorbed_from`, not the moment it was
 written. **The subject row starts at `max(currency outage start, the subject's latest mark)`**
-(`LDG-72`; amended 2026-10-08, `ADR-0033`). For the seed value, `LDG-38` owns the rule:
+(`LDG-72`; amended 2026-10-08, `ADR-0033`), and at the latest mark alone where the history gives
+no currency outage start (`LDG-64`; *added 2026-12-27, `ADR-0061`*). For the seed value, `LDG-38` owns the rule:
 "an unpaid first seed MUST write it at the seed instant" and "No mark is ever written ahead of
 now except an eligible first seed's mark at the paid unit's end". For example, with a currency
 outage starting at 10, an unpaid machine attached and seeded at 30 has mark 30: a tick at 60
@@ -2030,7 +2034,9 @@ operator `LDG-5` entry; a commitment is "not a ledger entry" (`LDG-30`) and is n
 payments;
 `STO-49` rows written in Δ are lost, and where `LDG-64`'s outage start is replayed from them its
 start and its computed deadline move with what the backup holds, and the possible-loss report
-identifies uncertainty in that history clock (*amended 2026-10-02, `ADR-0029`*); a `running` install
+identifies uncertainty in that history clock (*amended 2026-10-02, `ADR-0029`*) — where what the
+backup holds gives no start, `LDG-64` counts from each machine's last charged instant, and the
+report and the alarm still stand (*added 2026-12-27, `ADR-0061`*); a `running` install
 found after a restore goes to `needs_reconciliation` with its `OPS-45` marker columns as the backup
 holds them, so a `null` marker there does not mean the disk is untouched and the operator resolves
 such a row as ambiguous. See the marker-provenance rule above and `WIR-9a` for rendering; `LDG-72`'s

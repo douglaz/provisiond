@@ -40,7 +40,7 @@ store it nowhere". The outage's start enters as a given input, the argument of t
 loses the rate, as `rederive` is handed its date; the maximum tolerated outage is the setting in
 force, `World.maxOutage`, which `setMaxOutage` changes mid-outage; and `World.deadline` adds the two
 at each use, so no structure holds the sum. The model proves what the worker does given the
-start, and nothing about the replay that produces it.
+start; `Provisiond.Rate` replays it, and gives a machine its own where the history has none.
 
 `Params` lists the guards dated amendments added to what this module models, each a field so
 that removing it is a one-token change a witness theorem exercises (`ADR-0025`). Hard-wired, and
@@ -246,10 +246,12 @@ rate, the machine carries no open record and the cancellation proceeds as well";
 is the reading withdrawn in the same note, "the machine's own meter stopped (`LDG-74`), there is
 nothing left to cancel, and it settles as the no-mutation case". `boundReachesAll`: `LDG-64`,
 "The bound's cancellation reaches every machine not recorded gone priced in the outage's currency,
-whether or not
+except a pay-first machine, whether or not
 the meter opened a `rate_outage` record for it"; its off position is the scope withdrawn in
 `OPS-41`'s note, "A `rate_outage_bound` cancellation is enqueued only for a machine carrying such
-a record". `sweepNeedsRate`: `LDG-16`, "The exhaustion sweep MUST route a machine where its stored
+a record". `payFirstExempt`: `LDG-64`, 2026-12-27 (`ADR-0061`), "A pay-first machine
+(`PRV-51`) has no deadline."; its off position is the bound as it stood until that day, which
+reached a pay-first machine like any other. `sweepNeedsRate`: `LDG-16`, "The exhaustion sweep MUST route a machine where its stored
 `runway_until` has passed and its currency has a rate (`LDG-59`) and it is not recorded gone,
 and MUST NOT route it
 otherwise"; its off position is the predicate withdrawn in `LDG-16`'s note, "MUST route a machine
@@ -303,6 +305,7 @@ structure Params where
   noRateWaits          : Bool
   absentRecordProceeds : Bool
   boundReachesAll      : Bool
+  payFirstExempt       : Bool
   sweepNeedsRate       : Bool
   extendNeedsRate      : Bool
   deriving DecidableEq, Repr
@@ -337,6 +340,7 @@ def current : Params := {
     noRateWaits          := true,
     absentRecordProceeds := true,
     boundReachesAll      := true,
+    payFirstExempt       := true,
     sweepNeedsRate       := true,
     extendNeedsRate      := true }
 
@@ -410,6 +414,9 @@ structure World where
   /-- The maximum tolerated rate outage (`LDG-64`), as the setting in force: `OVR-19`'s register
   holds it, and `setMaxOutage` is the restart that loads another value. -/
   maxOutage   : Nat
+  /-- A pay-first machine (`PRV-51`), which `LDG-64`'s bound does not reach (2026-12-27,
+  `ADR-0061`). -/
+  payFirst    : Bool := false
   episode     : Option EpisodeRow
   attempt     : Option Attempt
   phase       : Phase
@@ -430,9 +437,19 @@ that replays stored observations. -/
 def World.deadline (w : World) : Nat := w.outageStart + w.maxOutage
 
 /-- `OPS-41`'s fourth and fifth steps turn on whether "the deadline has passed", and `LDG-64`:
-"An instant reached has passed". -/
+"An instant reached has passed". `LDG-64` also says "A pay-first machine (`PRV-51`) has no
+deadline", so none passes for it under `payFirstExempt`. -/
 @[req "OPS-41"]
-def World.deadlinePassed (w : World) : Bool := w.deadline ≤ w.now
+def World.deadlinePassed (w : World) (p : Params) : Bool :=
+  !(p.payFirstExempt && w.payFirst) && decide (w.deadline ≤ w.now)
+
+/-- `LDG-64`: "A pay-first machine (`PRV-51`) has no deadline." None passes, whatever the outage's
+length. The hypothesis `hg` is the guard: `Witnesses.pay_first_outlives_the_bound_witness` refutes
+the statement without it. -/
+@[req "LDG-64"]
+theorem pay_first_machine_has_no_deadline (p : Params) (hg : p.payFirstExempt = true) (w : World)
+    (h : w.payFirst = true) : w.deadlinePassed p = false := by
+  simp [World.deadlinePassed, hg, h]
 
 /-- `LDG-16`: "The exhaustion sweep MUST route a machine where its stored `runway_until` has
 passed and its currency has a rate (`LDG-59`) and it is not recorded gone, and MUST NOT route it
@@ -705,7 +722,7 @@ def recheck (p : Params) (w : World) (a : Attempt) (restored : Option Nat) : Ver
   else match w.rate with
     | some r => derive p w r
     | none =>
-      if p.noRateWaits && !w.deadlinePassed then .defer
+      if p.noRateWaits && !w.deadlinePassed p then .defer
       else if !p.outageWrite then .proceed none
       else match restored with
         | some r => derive p (rateRestored w r) r
@@ -1114,17 +1131,17 @@ def setMaxOutage (w : World) (bound : Nat) : World := { w with maxOutage := boun
 `rate_outage_bound` cancellation, once the deadline has passed. The not-gone guard is part of
 `LDG-64`'s population below. Under `boundReachesAll` it reaches the machine with a record or
 without — `LDG-64`: "The bound's cancellation reaches every machine not recorded gone priced
-in the outage's currency, whether or not the meter
+in the outage's currency, except a pay-first machine, whether or not the meter
 opened a `rate_outage` record for it" — and without that guard only a machine carrying one, the
 scope `OPS-41`'s note withdrew. -/
 @[req "LDG-64"]
 def outageBound (p : Params) (w : World) : World :=
-  if w.rate == none && w.deadlinePassed && !w.m.gone && (p.boundReachesAll || w.outageOpen) then
+  if w.rate == none && w.deadlinePassed p && !w.m.gone && (p.boundReachesAll || w.outageOpen) then
     enqueue w .rateOutageBound
   else w
 
 /-- `LDG-64`: the bound's cancellation "reaches every machine not recorded gone priced in the
-outage's currency,
+outage's currency, except a pay-first machine,
 whether or not the meter opened a `rate_outage` record for it". With no rate and the deadline
 passed, on a machine not recorded gone, the canceller's step is `enqueue`'s under
 `rate_outage_bound`, whatever the record. What that step then does is `enqueue`'s and not this
@@ -1132,9 +1149,16 @@ theorem's: it opens an episode, joins one already open, or changes nothing while
 a closed episode has yet to settle. -/
 @[req "LDG-64"]
 theorem bound_reaches_a_machine_without_a_record (p : Params) (hg : p.boundReachesAll = true)
-    (w : World) (hr : w.rate = none) (hd : w.deadlinePassed = true) (hgone : w.m.gone = false) :
+    (w : World) (hr : w.rate = none) (hd : w.deadlinePassed p = true) (hgone : w.m.gone = false) :
     outageBound p w = enqueue w .rateOutageBound := by
   simp [outageBound, hr, hd, hg, hgone]
+
+/-- `LDG-64`'s exception: the bound canceller changes nothing for a pay-first machine, whatever the
+outage's length. `hg` is `pay_first_machine_has_no_deadline`'s. -/
+@[req "LDG-64"]
+theorem bound_leaves_a_pay_first_machine (p : Params) (hg : p.payFirstExempt = true) (w : World)
+    (h : w.payFirst = true) : outageBound p w = w := by
+  simp [outageBound, pay_first_machine_has_no_deadline p hg w h]
 
 inductive Event
   | advance (seconds : Nat)
@@ -1332,7 +1356,7 @@ theorem no_rate_waits (p : Params) (hk : p.suspensionKey = .currentState)
     (hph : w.phase = .holding n) (ha : w.attempt = some a)
     (hordinary : a.retried = false) (hrun : a.row.status = .running) (hmine : a.row.claim = n) (hgone : w.m.gone = false)
     (hopen : (w.episode.any fun ep => ep.id == a.ep && ep.state.isOpen) = true)
-    (hs : w.suspended = false) (hr : w.rate = none) (hd : w.deadlinePassed = false)
+    (hs : w.suspended = false) (hr : w.rate = none) (hd : w.deadlinePassed p = false)
     (restored : Option Nat) :
     (fenceTxn p w restored).m = w.m ∧ (fenceTxn p w restored).episode = w.episode ∧
     (fenceTxn p w restored).phase = .idle ∧
@@ -1352,9 +1376,9 @@ property of one re-check, not a claim that a clocked wait eventually ends. -/
 theorem defer_only_without_a_rate_before_the_deadline (p : Params) (w : World) (a : Attempt)
     (restored : Option Nat) (h : recheck p w a restored = .defer) :
     exempt p w a = false ∧ (p.goneOrClosedFirst = true → settledFirst w a = false) ∧
-    ((w.rate = none ∧ w.deadlinePassed = false ∧ p.noRateWaits = true) ∨
+    ((w.rate = none ∧ w.deadlinePassed p = false ∧ p.noRateWaits = true) ∨
       (∃ r, w.rate = some r ∧ derive p w r = .defer) ∨
-      (w.rate = none ∧ (p.noRateWaits = true → w.deadlinePassed = true) ∧
+      (w.rate = none ∧ (p.noRateWaits = true → w.deadlinePassed p = true) ∧
         p.outageWrite = true ∧ ∃ r, restored = some r ∧
           derive p (rateRestored w r) r = .defer)) := by
   unfold recheck at h
@@ -1398,7 +1422,7 @@ conjunct is the ordinary ordered re-check on the claimed world: no grace was car
 theorem bound_not_held_by_paused_grace (p : Params) (w : World) (a : Attempt) (t : Nat)
     (hph : w.phase = .idle) (ha : w.attempt = some a) (hq : a.row.status = .queued)
     (record : w.restore = some ⟨some t⟩) (wall : t ≤ w.now)
-    (hr : w.rate = none) (bound : w.deadlinePassed = true)
+    (hr : w.rate = none) (bound : w.deadlinePassed p = true)
     (hg : settledFirst w a = false) (hk : p.suspensionKey = .currentState)
     (hab : p.absentRecordProceeds = true) :
     (claimStep p w).phase = .holding ⟨a.row.claim.n + 1⟩ ∧
@@ -1647,9 +1671,9 @@ theorem recheck_proceeds (p : Params) (hk : p.suspensionKey = .currentState)
     (h : recheck p w a restored = .proceed d) :
     (p.retryDeletes = true ∧ a.retried = true ∧
       (p.retryNeedsFence = false ∨ w.m.fence = some (p.holder a))) ∨ w.suspended = true ∨
-    (∃ r, (w.rate = some r ∨ (w.rate = none ∧ w.deadlinePassed = true ∧ restored = some r)) ∧
+    (∃ r, (w.rate = some r ∨ (w.rate = none ∧ w.deadlinePassed p = true ∧ restored = some r)) ∧
       abortDate Runway.current w.now none w.m.commitment w.prot r = false) ∨
-    (w.rate = none ∧ w.deadlinePassed = true ∧ restored = none) := by
+    (w.rate = none ∧ w.deadlinePassed p = true ∧ restored = none) := by
   unfold recheck at h
   split at h
   · simp at h
@@ -1667,7 +1691,7 @@ theorem recheck_proceeds (p : Params) (hk : p.suspensionKey = .currentState)
         split at h
         · simp at h
         · rename_i hdl
-          have hdp : w.deadlinePassed = true := by simpa [hwait] using hdl
+          have hdp : w.deadlinePassed p = true := by simpa [hwait] using hdl
           simp only [hout, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
           split at h
           · rename_i r

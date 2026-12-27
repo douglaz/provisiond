@@ -135,7 +135,7 @@ agent to parse English. Minimum keys:
 | `not_activated` | `activation_minimum_sats` |
 | `rate_limited` | `retry_after_ms` |
 | `ceiling_exceeded` | `ceiling` (which one, from `SEC-39`'s stated set), `limit`, `interval_seconds`, `retry_after_ms` (to the end of the current interval) |
-| `halted` | `retry_after_ms`, `gate` (`"solvency"` \| `"rate_unavailable"`) |
+| `halted` | `retry_after_ms`, `gate` (`"solvency"` \| `"solvency_check_stale"` \| `"rate_unavailable"`; the second *added 2026-12-27, `ADR-0062`*) |
 | `overloaded` | `retry_after_ms` (`STO-55`; added 2026-09-12) |
 | `gone` | `retained_until` — and the safe reaction is to read machines and balance, never re-issue (`DOM-21`) |
 | `conflict` | `reason` (`"idempotency_mismatch"` \| `"state"` \| `"credential_already_replaced"` (`API-56`) \| `"suspension_in_flight"` (`WIR-41`) \| `"tenant_suspended"` (`API-58`) \| `"case_closed"` (`WIR-43`) \| `"signup_window_closed"` (`API-34`) \| `"deposit_already_attributed"` (`WIR-42`) \| `"cancellation_committed"` (`OPS-42`) \| `"price_moved"` (`OPS-43`; with `shortfall_native` and `currency`) \| `"account_terminated"` (`API-63`) \| `"incomplete_record"` (`OPS-23`) \| `"cut_off"` (`OPS-21`; when entering `needs_reconciliation`, with `attempted`, and with `accepted` and created provider-side identifiers where known, as below) \| `"no_eligible_provider_account"` \| `"ambiguous_offer_identifier"` (both `API-69`)) |
@@ -190,7 +190,7 @@ the same request is safe and sensible":
 
 | Refusal | `retryable` | Reason |
 |---|---|---|
-| `halted` / `solvency` or `rate_unavailable` | `true` | The same purchase can succeed when the gate clears |
+| `halted` / `solvency`, `solvency_check_stale` or `rate_unavailable` | `true` | The same purchase can succeed when the gate clears |
 | `conflict` / `state` on a create account whose collection-snapshot `STO-47` status is `account_unreachable` or `credentials_rejected` | `true` | The named account can recover |
 | `conflict` / `state` on a create account whose collection-snapshot `STO-47` status is `terminated` | `false` | The named account cannot recover |
 | conflict / state from API-63's admission conditional write, after a healthy collection snapshot | false for a locked refusing status of terminated; true for account_unreachable or credentials_rejected | Use the status retained by the guarded admission decision in API-63, not the collection snapshot or a later read |
@@ -398,9 +398,10 @@ rescue address. `external_id` and raw provider metadata are **absent** on the cu
 response. `last_install` is `DOM-29`'s, and is `null` on a machine nothing has installed; a client
 reading `bytes_verified_by_provisiond: false` is being told this system never saw what reached the
 disk, not that anything is wrong. `abuse_cases` (`WIR-43`) is absent when the machine has none.
-`rate_outage_deadline` is `LDG-64`'s computed deadline for the machine's currency: null while that
-currency has a rate, and otherwise the instant `LDG-64` computes (*added 2026-10-02,
-`ADR-0029`*). *Amended 2026-10-04 (`pv-gip.28`, T1):* the settings-change lever is the
+`rate_outage_deadline` is `LDG-64`'s computed deadline for the machine: null while its
+currency has a rate and on a pay-first machine, which has no deadline, and otherwise the instant
+`LDG-64` computes, which every other metered machine has (*added 2026-10-02, `ADR-0029`;
+amended 2026-12-27, `ADR-0061`*). *Amended 2026-10-04 (`pv-gip.28`, T1):* the settings-change lever is the
 maximum tolerated outage: `OVR-19` says "The maximum tolerated rate outage is read at the value
 in force when `LDG-64`'s deadline is computed, for an outage already open too."
 
@@ -629,7 +630,8 @@ settled payment, `LDG-55` — plural on purpose), `"credited_sats"` (their sum),
 `"expired": false`, plus a required top-level `"gate"` and a required boolean
 `"cancelled"` inside the existing `"lightning"` object. `gate` is `null` when there is no
 solvency halt and `"solvency"` during `LDG-20`'s halt, including the retained halt under
-`LDG-40`'s transition. `lightning.cancelled` is `false` for an
+`LDG-40`'s transition. A solvency check that is only too old changes neither field (`LDG-40`;
+*added 2026-12-27, `ADR-0062`*). `lightning.cancelled` is `false` for an
 invoice that has not been cancelled and `true` once it has been cancelled; the read MUST report
 the invoice's cancellation state even after the halt clears. Thus a normal, payable invoice
 reads `gate: null` and `lightning.cancelled: false`; an invoice cancelled during the halt reads
@@ -1139,7 +1141,8 @@ against "cloud-init configured with the correct datasource order", which only th
 can guarantee. *Structured what the agent must compute, prose what it must understand.*
 
 `max_rate_outage_seconds` is `LDG-64`'s bound, disclosed before purchase because past it a
-machine is cancelled regardless of its runway. **It is the operator's current limit and not a term
+machine is cancelled regardless of its runway, and null on a pay-first offer, whose machine the
+bound does not reach (*null case added 2026-12-27, `ADR-0061`*). **It is the operator's current limit and not a term
 of the purchase**: it can change during an outage (`OVR-19` holds the rule), `binding: false`
 speaks to the price only, and for a machine the authoritative instant is its view's
 `rate_outage_deadline` (`WIR-11`) (*added 2026-10-02, `ADR-0029`*). Prices are integers of

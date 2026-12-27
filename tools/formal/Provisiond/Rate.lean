@@ -15,11 +15,15 @@ accepted by the queried instant (2026-10-04, Q13); tied timestamps use that supp
 The newest observation within a snapshot need not be the observation accepted last. Settings affect future `acceptPass`
 calls, never the held snapshot. Prices are whole satoshis per second, as in `Provisiond.Runway`.
 
-What the model omits: the source median, quorum and exclusions; per-currency storage; persistence
-of stamps, transaction-clock publication and construction of the ordered snapshot list; `STO-37`'s full historical
-outage replay and `STO-49` retention, including restore left edges. `Provisiond.Fence` takes
+`countedQuotes` and `stampedBound` are `LDG-59`'s age of a price, and the outage section replays
+the start and gives a machine its own where the history has none (2026-12-27, `ADR-0061`).
+
+What the model omits: the source median, quorum and the outlier exclusion; per-currency storage; persistence
+of stamps, transaction-clock publication and construction of the ordered snapshot list; the completed
+outages and subject rows of `STO-37`'s replay, of which only the start of an outage still open is here;
+and `STO-49` retention, including restore left edges. `Provisiond.Fence` takes
 outage starts and effective spans as inputs and its pass takes an already selected price window.
-Neither module proves replay, retention, or database serialization.
+Neither module proves retention or database serialization.
 The promise is bounded exactly as `ADR-0027`'s *What this does not promise* bounds it: a value
 carried by half the window confirms itself, one observation can still land the rate on its own
 value where that lies between two honest ones, and nothing here sizes a reserve to the window's
@@ -27,7 +31,7 @@ spread. `one_observation_stays_in_range` claims the range and no tighter. -/
 
 namespace Provisiond.Rate
 
-/-- One accepted observation, `STO-49`'s row: its price and its `observed_at`. -/
+/-- One accepted observation, `STO-49`'s row: its price, its `observed_at` and its stamped bound. -/
 structure Observation where
   price      : Nat
   observedAt : Nat
@@ -130,10 +134,11 @@ def acceptPass (length passAt acceptedAt : Nat) (obs : List Observation) : Accep
   ⟨atPass (w.map (·.price)), newestObservation w, acceptedAt⟩
 
 /-- `LDG-59`'s stamped pass verdict and newest observation's own bound. No invocation with
-current window/staleness settings can reinterpret a held verdict. -/
+current window/staleness settings can reinterpret a held verdict. `LDG-59` says "from the instant
+the newest observation's stamped bound runs out there is no rate", so that instant has none. -/
 @[req "LDG-59"]
 def rate (held : AcceptedPass) (now : Nat) : Option Nat :=
-  if held.newest.any (fun o => now ≤ o.observedAt + o.staleness) then held.verdict else none
+  if held.newest.any (fun o => now < o.observedAt + o.staleness) then held.verdict else none
 
 @[req "LDG-59"]
 theorem thin_verdict_cannot_return (held : AcceptedPass) (h : held.verdict = none) (now : Nat) :
@@ -141,8 +146,93 @@ theorem thin_verdict_cannot_return (held : AcceptedPass) (h : held.verdict = non
 
 @[req "LDG-59"]
 theorem fresh_reads_stamped_verdict (held : AcceptedPass) (now : Nat)
-    (h : held.newest.any (fun o => now ≤ o.observedAt + o.staleness) = true) :
+    (h : held.newest.any (fun o => now < o.observedAt + o.staleness) = true) :
     rate held now = held.verdict := by simp [rate, h]
+
+/-- The rules dated amendments added, one field each, with the pair of each in
+`Provisiond.Witnesses`. `acceptanceBoundary` (Q13, 2026-10-04): the off position dates a verdict by
+its observation evidence instead. `stampFromOldestQuote` (`LDG-59`, 2026-12-27, `ADR-0061`): off, a
+row carries the whole bound in force, whatever the age of its quotes when they were read.
+`startFromLastCharge` (`LDG-64`, 2026-12-27, `ADR-0061`): off, an outage whose history gives no
+start has none, and so no deadline. -/
+structure Guards where
+  acceptanceBoundary   : Bool
+  stampFromOldestQuote : Bool
+  startFromLastCharge  : Bool
+
+@[req "LDG-58"]
+def current : Guards :=
+  {
+    acceptanceBoundary   := true,
+    stampFromOldestQuote := true,
+    startFromLastCharge  := true }
+
+/-! ## The age of a price (2026-12-27, `ADR-0061`) -/
+
+/-- The quote times a pass counts, from what each source gave. `LDG-59` excludes "a source whose
+quote carries no time or a time later than the pass's `observed_at`", and "A quote is stale once
+its age reaches the bound". -/
+@[req "LDG-59"]
+def countedQuotes (bound observedAt : Nat) (quotes : List (Option Nat)) : List Nat :=
+  quotes.filterMap fun quote => quote.bind fun q =>
+    if q ≤ observedAt ∧ observedAt < q + bound then some q else none
+
+/-- `LDG-59`: the row's stamp is "the bound in force less the quote's age at `observed_at`", for the
+oldest counted quote. Without the guard it is the whole bound in force. -/
+@[req "LDG-59"]
+def stampedBound (g : Guards) (bound observedAt : Nat) (counted : List Nat) : Nat :=
+  if g.stampFromOldestQuote then
+    counted.foldr (fun q left => min (q + bound - observedAt) left) bound
+  else bound
+
+theorem stamped_bound_within_each_quote (g : Guards) (hg : g.stampFromOldestQuote = true)
+    (bound observedAt : Nat) (counted : List Nat) :
+    stampedBound g bound observedAt counted ≤ bound ∧
+    ∀ q ∈ counted, stampedBound g bound observedAt counted ≤ q + bound - observedAt := by
+  induction counted with
+  | nil => simp [stampedBound]
+  | cons x xs ih =>
+    have unfolded : stampedBound g bound observedAt (x :: xs) =
+        min (x + bound - observedAt) (stampedBound g bound observedAt xs) := by
+      simp [stampedBound, hg]
+    rw [unfolded]
+    refine ⟨Nat.le_trans (Nat.min_le_right _ _) ih.1, fun q hq => ?_⟩
+    rcases List.mem_cons.mp hq with rfl | hq
+    · exact Nat.min_le_left _ _
+    · exact Nat.le_trans (Nat.min_le_right _ _) (ih.2 q hq)
+
+/-- `LDG-59`: "no rate is used once a quote that its newest observation counted has reached the
+bound". The newest observation carries the stamp of its own pass; whichever quote that pass
+counted, a rate in use is younger than the bound measured from that quote's own time. The hypothesis
+`hg` is the guard: `Witnesses.whole_bound_outlives_its_quotes` refutes the statement without it. -/
+@[req "LDG-59"]
+theorem no_rate_past_a_counted_quote (g : Guards) (hg : g.stampFromOldestQuote = true) (held : AcceptedPass) (o : Observation) (bound : Nat)
+    (quotes : List (Option Nat)) (newest : held.newest = some o)
+    (stamp : o.staleness = stampedBound g bound o.observedAt
+      (countedQuotes bound o.observedAt quotes))
+    (q : Nat) (counted : q ∈ countedQuotes bound o.observedAt quotes)
+    (now : Nat) (inUse : (rate held now).isSome = true) : now < q + bound := by
+  have fresh : now < o.observedAt + o.staleness := by
+    unfold rate at inUse
+    rw [newest] at inUse
+    by_cases h : now < o.observedAt + o.staleness
+    · exact h
+    · simp [h] at inUse
+  have within := (stamped_bound_within_each_quote g hg bound o.observedAt
+    (countedQuotes bound o.observedAt quotes)).2 q counted
+  have live : o.observedAt < q + bound := by
+    unfold countedQuotes at counted
+    obtain ⟨quote, -, picked⟩ := List.mem_filterMap.mp counted
+    cases quote with
+    | none => simp at picked
+    | some x =>
+      simp only [Option.bind_some] at picked
+      split at picked
+      · rename_i kept
+        cases picked
+        exact kept.2
+      · cases picked
+  omega
 
 /-- The accepting transaction clamps its clock against the preceding row, STO-49. -/
 @[req "STO-49"]
@@ -151,15 +241,6 @@ def acceptanceTime (clock previous : Nat) : Nat := max clock previous
 @[req "STO-49"]
 theorem acceptance_time_never_regresses (clock previous : Nat) :
     previous ≤ acceptanceTime clock previous := Nat.le_max_right _ _
-
-/-- Q13 (2026-10-04): the off position dates a verdict by its observation evidence instead. -/
-structure Guards where
-  acceptanceBoundary : Bool
-
-@[req "LDG-58"]
-def current : Guards :=
-  {
-    acceptanceBoundary := true }
 
 /-- `LDG-58`: "every pass verdict MUST take effect at its row's `accepted_at`".
 History is supplied in descending acceptance order; no database publication is modelled. -/
@@ -178,6 +259,163 @@ theorem later_row_preserves_past (g : Guards) (hg : g.acceptanceBoundary = true)
     (later : now < row.acceptedAt) :
     rateAt g (row :: history) now = rateAt g history now := by
   simp [rateAt, hg, Nat.not_le.mpr later]
+
+/-! ## The outage's start (2026-12-27, `ADR-0061`) -/
+
+/-- The instant a row's freshness ends: its newest observation's `observed_at` plus that
+observation's stamped bound. Zero with no observation, which is fresh at no instant. -/
+def AcceptedPass.expiry (row : AcceptedPass) : Nat :=
+  (row.newest.map fun o => o.observedAt + o.staleness).getD 0
+
+/-- `STO-37`'s replayed start of the outage a reader at `limit` stands in: the end of the last span
+before `limit` that had a rate. A row's span runs from its acceptance to its expiry or to the next
+row's acceptance. `none` where the history shows no earlier rate, which includes an empty one. -/
+@[req "STO-37"]
+def outageStart : List AcceptedPass → Nat → Option Nat
+  | [], _ => none
+  | row :: rest, limit =>
+    if row.verdict.isSome && row.acceptedAt < min limit row.expiry then
+      some (min limit row.expiry)
+    else outageStart rest (min limit row.acceptedAt)
+
+theorem rate_of_live_row (row : AcceptedPass) (now : Nat) (verdict : row.verdict.isSome = true)
+    (fresh : now < row.expiry) : rate row now ≠ none := by
+  unfold AcceptedPass.expiry at fresh
+  cases h : row.newest with
+  | none => simp [h] at fresh
+  | some o =>
+    simp only [h, Option.map_some, Option.getD_some] at fresh
+    intro contra
+    simp [rate, h, fresh] at contra
+    simp [contra] at verdict
+
+/-- The replayed start is one instant for the whole outage: with no rate from `now` up to `later`,
+a reader at either instant computes the same start, or both find none. Rows accepted in between
+are part of the history and change nothing, being themselves without a rate. `STO-37` says "The
+start is a function of that history alone". The hypothesis `hg` is the acceptance boundary:
+`Witnesses.observation_boundary_moves_the_start` refutes the statement without it. -/
+@[req "STO-37"]
+theorem outage_start_is_fixed (g : Guards) (hg : g.acceptanceBoundary = true)
+    (history : List AcceptedPass) (now later : Nat) (order : now ≤ later)
+    (dark : ∀ t, now ≤ t → t < later → rateAt g history t = none) :
+    outageStart history now = outageStart history later := by
+  induction history generalizing now later with
+  | nil => rfl
+  | cons row rest ih =>
+    have below : ∀ t, now ≤ t → t < later → t < row.acceptedAt →
+        rateAt g rest t = none := by
+      intro t h1 h2 h3
+      have h := dark t h1 h2
+      rwa [later_row_preserves_past g hg row rest t h3] at h
+    have from_row : ∀ t, now ≤ t → t < later → row.acceptedAt ≤ t → rate row t = none := by
+      intro t h1 h2 h3
+      have h := dark t h1 h2
+      simpa [rateAt, hg, h3] using h
+    have recurse : outageStart rest (min now row.acceptedAt) =
+        outageStart rest (min later row.acceptedAt) := by
+      refine ih _ _ (by omega) fun t h1 h2 => ?_
+      exact below t (by omega) (by omega) (by omega)
+    unfold outageStart
+    by_cases verdict : row.verdict.isSome = true
+    · by_cases early : row.acceptedAt < min now row.expiry
+      · have same : min now row.expiry = min later row.expiry := by
+          by_cases expired : row.expiry ≤ now
+          · omega
+          · by_cases equal : now = later
+            · rw [equal]
+            · exact absurd (from_row now (Nat.le_refl _) (by omega) (by omega))
+                (rate_of_live_row row now verdict (by omega))
+        have late : row.acceptedAt < min later row.expiry := by omega
+        simp only [verdict, late, decide_true, Bool.and_self, if_true, same]
+      · by_cases late : row.acceptedAt < min later row.expiry
+        · exact absurd (from_row row.acceptedAt (by omega) (by omega) (Nat.le_refl _))
+            (rate_of_live_row row row.acceptedAt verdict (by omega))
+        · simp only [early, late, decide_false, Bool.and_false, Bool.false_eq_true, if_false]
+          exact recurse
+    · simp only [verdict, Bool.false_and, Bool.false_eq_true, if_false]
+      exact recurse
+
+/-- What `LDG-64` reads of a machine where the history gives no start: its latest mark, and the
+`absorbed_from` of its earliest `rate_outage` row with no later charge, where it has one. -/
+structure Meter where
+  mark : Nat
+  held : Option Nat
+  deriving DecidableEq, Repr
+
+/-- `LDG-64`: the start is that row's `absorbed_from`, "and the latest mark where there is no such
+row". -/
+@[req "LDG-64"]
+def Meter.start (m : Meter) : Nat := m.held.getD m.mark
+
+/-- What the meter writes while there is no rate: a posting, at an exit too, or a re-entry's seed. -/
+inductive DarkWrite
+  | posting (at_ : Nat)
+  | seed (at_ : Nat)
+  deriving DecidableEq, Repr
+
+/-- `LDG-64`: "the posting that first moves it also opens the machine's `rate_outage` row at the
+mark it moved from". An increment ending at or before the mark is discarded (`LDG-38`). A seed
+moves the mark and opens no row. -/
+@[req "LDG-64"]
+def Meter.write (m : Meter) : DarkWrite → Meter
+  | .posting t => if t ≤ m.mark then m else { mark := t, held := some m.start }
+  | .seed t => { m with mark := max m.mark t }
+
+/-- `LDG-64`: "That start MUST NOT move while the outage lasts." No posting moves it, and no write
+at all moves it once a row holds it. -/
+@[req "LDG-64"]
+theorem dark_write_keeps_the_start (m : Meter) (w : DarkWrite)
+    (h : (∃ t, w = .posting t) ∨ m.held.isSome = true) :
+    (m.write w).start = m.start ∧ (m.held.isSome = true → (m.write w).held.isSome = true) := by
+  cases w with
+  | posting t =>
+    simp only [Meter.write]
+    split <;> simp [Meter.start]
+  | seed t =>
+    rcases h with ⟨t', h⟩ | h
+    · cases h
+    · obtain ⟨start, hs⟩ := Option.isSome_iff_exists.mp h
+      simp [Meter.write, Meter.start, hs]
+
+/-- `LDG-64`'s deadline for one machine the bound reaches; `Provisiond.Fence` holds which it does
+not. `meter` is `none` before the machine's first seed. -/
+@[req "LDG-64"]
+def deadline (g : Guards) (history : List AcceptedPass) (meter : Option Meter)
+    (maxOutage now : Nat) : Option Nat :=
+  match outageStart history now with
+  | some start => some (start + maxOutage)
+  | none => if g.startFromLastCharge then meter.map fun m => m.start + maxOutage else none
+
+/-- `LDG-64`: "every metered machine the bound reaches has a deadline", whatever the history holds,
+an empty one included. The hypothesis is the guard:
+`Witnesses.lost_history_cancels_nobody_without_the_last_charge` refutes the statement without it. -/
+@[req "LDG-64"]
+theorem metered_machine_has_a_deadline (g : Guards) (hg : g.startFromLastCharge = true)
+    (history : List AcceptedPass) (m : Meter) (maxOutage now : Nat) :
+    (deadline g history (some m) maxOutage now).isSome = true := by
+  unfold deadline
+  cases outageStart history now <;> simp [hg]
+
+/-- The deadline does not depend on when it is computed: with no rate from `now` up to `later`, and
+any number of meter postings between the two reads, both reads give one instant. `hg` is
+`outage_start_is_fixed`'s. -/
+@[req "LDG-64"]
+theorem deadline_is_the_same_throughout (g : Guards) (hg : g.acceptanceBoundary = true)
+    (history : List AcceptedPass) (m : Meter)
+    (postings : List Nat) (maxOutage now later : Nat) (order : now ≤ later)
+    (dark : ∀ t, now ≤ t → t < later → rateAt g history t = none) :
+    deadline g history (some m) maxOutage now =
+      deadline g history (some (postings.foldl (fun m t => m.write (.posting t)) m))
+        maxOutage later := by
+  have start : (postings.foldl (fun m t => m.write (.posting t)) m).start = m.start := by
+    induction postings generalizing m with
+    | nil => rfl
+    | cons t ts ih =>
+      rw [List.foldl_cons, ih]
+      exact (dark_write_keeps_the_start m (.posting t) (Or.inl ⟨t, rfl⟩)).1
+  unfold deadline
+  rw [outage_start_is_fixed g hg history now later order dark]
+  cases outageStart history later <;> simp [start]
 
 /-! ## The promise -/
 

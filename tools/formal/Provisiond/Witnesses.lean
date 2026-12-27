@@ -891,7 +891,7 @@ theorem fresh_outage_waits_witness :
     w.episode = some { id := ⟨1⟩, state := .attempting, reasons := [.exhausted] } ∧
     w.attempt = some { op := ⟨2⟩, ep := ⟨1⟩,
                        row := { status := .queued, claim := ⟨1⟩, record := 0, revision := 2 } } ∧
-    old.rate = none ∧ old.deadlinePassed = false ∧ old.m.destroyed = true ∧
+    old.rate = none ∧ old.deadlinePassed Fence.current = false ∧ old.m.destroyed = true ∧
     old.episode = some { id := ⟨1⟩, state := .closed .resourceGone, reasons := [.exhausted] } := by
   decide
 
@@ -934,10 +934,10 @@ theorem the_wait_ends_at_the_bound_witness :
     let p := outageGuards Fence.current
     let waiting := run p freshOutageWorld [.claim, .fenceTxn]
     let ended := run p waiting waitEndsAtBoundTrace
-    waiting.deadlinePassed = false ∧ waiting.phase = .idle ∧ waiting.m = freshOutageWorld.m ∧
+    waiting.deadlinePassed Fence.current = false ∧ waiting.phase = .idle ∧ waiting.m = freshOutageWorld.m ∧
     (waiting.attempt.map (·.row.status)) = some .queued ∧
     ended.rate = none ∧ ended.deadline = waiting.deadline ∧ ended.maxOutage = waiting.maxOutage ∧
-    ended.deadlinePassed = true ∧ ended.m.destroyed = true ∧
+    ended.deadlinePassed Fence.current = true ∧ ended.m.destroyed = true ∧
     ended.episode =
       some { id := ⟨1⟩, state := .closed .resourceGone, reasons := [.exhausted] } := by decide
 
@@ -994,7 +994,7 @@ theorem suspension_joins_the_wait_witness :
     let w := run (outageGuards Fence.current) freshOutageWorld
       [.claim, .fenceTxn, .suspend, .claim, .fenceTxn, .fenceWrite,
        .providerDelete true (some true), .settle]
-    w.rate = none ∧ w.deadlinePassed = false ∧ w.m.destroyed = true ∧
+    w.rate = none ∧ w.deadlinePassed Fence.current = false ∧ w.m.destroyed = true ∧
     w.episode = some { id := ⟨1⟩, state := .closed .resourceGone,
                        reasons := [.tenantSuspended, .exhausted] } := by decide
 
@@ -1094,7 +1094,7 @@ def unrecordedWorld : World := { fundedWorld with rate := none, now := 100 }
 def boundCancellerTrace : List Fence.Event := [.outageBound]
 
 /-- `LDG-64`: "The bound's cancellation reaches every machine not recorded gone priced in the
-outage's currency,
+outage's currency, except a pay-first machine,
 whether or not the meter opened a `rate_outage` record for it". At the deadline the canceller
 opens the machine's episode under `rate_outage_bound`, record or no record, and one second before
 it enqueues nothing. Under the scope `OPS-41`'s note withdrew, "A `rate_outage_bound`
@@ -1109,6 +1109,31 @@ theorem bound_reaches_every_machine_witness :
     (run old unrecordedWorld boundCancellerTrace).episode = none ∧
     (run old { unrecordedWorld with outageOpen := true } boundCancellerTrace).episode =
       some { id := ⟨1⟩, state := .attempting, reasons := [.rateOutageBound] } := by decide
+
+/-- `LDG-64`'s canceller, and then a worker with whatever it would do had it fenced. -/
+def payFirstBoundTrace : List Fence.Event := .outageBound :: freshOutageTrace
+
+/-- `unrecordedWorld`'s machine, at the outage's deadline, as a pay-first one. -/
+def payFirstWorld : World := { unrecordedWorld with payFirst := true }
+
+/-- A pay-first machine at the same deadline with a funding cancellation already queued. -/
+def payFirstQueuedWorld : World := { freshOutageWorld with payFirst := true, now := 100 }
+
+/-- `LDG-64`: "A pay-first machine (`PRV-51`) has no deadline." At the outage's bound the canceller
+opens nothing for it, and a funding cancellation already queued for it still defers. Without the
+exception both machines are destroyed inside a period the provider was already paid for. The other
+rules of the outage are pinned by `outageGuards`, because the queued machine's trace also turns on
+`noRateWaits`. -/
+@[req "LDG-64"]
+theorem pay_first_outlives_the_bound_witness :
+    let p := outageGuards Fence.current
+    let paid := run p payFirstWorld payFirstBoundTrace
+    let queued := run p payFirstQueuedWorld payFirstBoundTrace
+    let old := { p with payFirstExempt := false }
+    paid = payFirstWorld ∧
+    queued.m = payFirstQueuedWorld.m ∧ queued.attempt.map (·.row.status) = some .queued ∧
+    (run old payFirstWorld payFirstBoundTrace).m.destroyed = true ∧
+    (run old payFirstQueuedWorld payFirstBoundTrace).m.destroyed = true := by decide
 
 /-- `OVR-19`: the maximum tolerated outage is "read at the value in force when `LDG-64`'s
 deadline is computed, for an outage already open too". Fifty seconds into the outage the attempt
@@ -4588,6 +4613,28 @@ theorem complete_pass_ends_the_trace :
     nextHalt Admission.current (incompletePassingTrace Admission.current) true false = false := by
   decide
 
+/-- A create, an extension and a mint at 1601, under a maximum age of 600. -/
+def checkAgeAnswers (g : Admission.Guards) (checkedAt : Option Nat) : List (Option ErrorKind) :=
+  [.caller .create, .caller .extendRunway, haltedMint].map (underCheckAge g checkedAt 600 1601)
+
+/-- `LDG-40`: "Where that time is older than the maximum age of the solvency check (`OVR-19`), or
+there is none", all three are refused. A check that started at 1000 and counted only now is too old
+as well, and one that started at 1001 ends the refusal. -/
+@[req "LDG-40"]
+theorem old_check_refuses_sales :
+    checkAgeAnswers Admission.current none = [some .halted, some .halted, some .halted] ∧
+    checkAgeAnswers Admission.current (checkedAtAfter (some 900) true 1000) =
+      [some .halted, some .halted, some .halted] ∧
+    checkAgeAnswers Admission.current (checkedAtAfter (some 900) true 1001) = [none, none, none] := by
+  decide
+
+/-- Without the guard a check that stopped long ago, or never ran, keeps every sale open. -/
+@[req "LDG-40"]
+theorem old_check_sells_without_the_age_guard :
+    let old := { Admission.current with checkAgeGuard := false }
+    checkAgeAnswers old none = [none, none, none] ∧
+    checkAgeAnswers old (some 0) = [none, none, none] := by decide
+
 /-- Under the row `LDG-40`'s 2026-10-02 note withdrew, "**the exhaustion sweep** (MUST continue:
 it reduces exposure)", the sweep goes on routing with no rate — the note: "Continuing cancelled
 machines whose stored date passed during the outage". Stated over every tenant state, which
@@ -4650,6 +4697,56 @@ theorem delayed_acceptance_preserves_outage :
 @[req "LDG-58"]
 theorem observation_boundary_rewrites_outage :
     delayedAcceptanceTrace { Rate.current with acceptanceBoundary := false } = some 100 := by decide
+
+/-- A live row accepted at 20 from an observation at 0, and a thin one accepted at 100 from one at
+10. Dated by the observations, the thin row hides the live one from 10 on, so there is no rate from
+15 to 30, and yet the replayed start differs between the two instants. -/
+@[req "STO-37"]
+theorem observation_boundary_moves_the_start :
+    let history : List Rate.AcceptedPass := [⟨none, some ⟨100, 10, 60⟩, 100⟩, ⟨some 100, some ⟨100, 0, 60⟩, 20⟩]
+    (List.range 15).all (fun i =>
+      Rate.rateAt { Rate.current with acceptanceBoundary := false } history (15 + i) == none) = true ∧
+    Rate.outageStart history 15 = none ∧ Rate.outageStart history 30 = some 30 := by decide
+
+/-- A pass at 1000 under a bound of 120, with quotes dated 910, 990 and 1000, one with no time and
+one as old as the bound: its row, stamped as the guards say, and accepted at once. -/
+def agedQuoteRow (g : Rate.Guards) : Rate.AcceptedPass :=
+  ⟨some 100, some ⟨100, 1000, Rate.stampedBound g 120 1000
+    (Rate.countedQuotes 120 1000 [some 910, some 990, some 1000, none, some 880])⟩, 1000⟩
+
+/-- `LDG-59`: "no rate is used once a quote that its newest observation counted has reached the
+bound". The quote of 910 reaches it at 1030, which is then the outage's start. -/
+@[req "LDG-59"]
+theorem oldest_quote_ends_the_rate :
+    Rate.rate (agedQuoteRow Rate.current) 1029 = some 100 ∧
+    Rate.rate (agedQuoteRow Rate.current) 1030 = none ∧
+    Rate.outageStart [agedQuoteRow Rate.current] 1200 = some 1030 := by decide
+
+/-- The stamp until 2026-12-27, "the whole bound in force": the quote of 910 is still in use at
+1119, 209 old under a bound of 120. -/
+@[req "LDG-59"]
+theorem whole_bound_outlives_its_quotes :
+    let old := { Rate.current with stampFromOldestQuote := false }
+    Rate.rate (agedQuoteRow old) 1030 = some 100 ∧ Rate.rate (agedQuoteRow old) 1119 = some 100 := by
+  decide
+
+/-- An outage with no stored row and a maximum of 360, for a machine last charged through 600: its
+deadline read at `now`, after what the meter wrote in between. -/
+def lostHistoryDeadline (g : Rate.Guards) (writes : List Rate.DarkWrite) (now : Nat) : Option Nat :=
+  Rate.deadline g [] (some (writes.foldl Rate.Meter.write ⟨600, none⟩)) 360 now
+
+/-- `LDG-64` counts "from the machine's last charged instant where that history gives no start".
+Two postings, an exit and a re-entry move the mark to 840 and the deadline not at all. -/
+@[req "LDG-64"]
+theorem lost_history_counts_from_the_last_charge :
+    lostHistoryDeadline Rate.current [] 700 = some 960 ∧
+    lostHistoryDeadline Rate.current [.posting 720, .posting 780, .posting 810, .seed 840] 900 =
+      some 960 := by decide
+
+/-- Without that rule the outage has no start and no deadline, and the bound cancels nobody. -/
+@[req "LDG-64"]
+theorem lost_history_cancels_nobody_without_the_last_charge :
+    lostHistoryDeadline { Rate.current with startFromLastCharge := false } [] 700 = none := by decide
 
 /-- Expired evidence never yields a fictional returned interval; equal timestamps retain
 acceptance order, and a transaction clock rollback is clamped. These snapshots do not prove

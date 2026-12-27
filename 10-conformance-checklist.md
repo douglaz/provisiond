@@ -35,6 +35,13 @@ seed under a unit of some seconds is `CNF-318`'s.
 
 **Stored offer listings in the items below** (2026-10-26): An item that asserts or relies on a create being admitted or succeeding, including a create used to show a release, without specifying the stored listing's age, runs on a stored listing that contains the named offer and has a `read_at` no older than the stated offer-listing age at the admitting transaction (see `OVR-19`). This default qualifies only the admission or success assertion and any create used to reach it; an item asserting a refusal without specifying the stored listing's age asserts it whatever that age. For the stale-listing refusal case, see `CNF-166`.
 
+**Source quote times in the items below** (2026-12-27, `ADR-0061`): unless an item says otherwise,
+every source dates its quote at the pass's `observed_at`, so the bound `LDG-59` stamps on the
+observation is the whole staleness bound. For quotes already aged when read, see `CNF-139`.
+
+**Solvency check age in the items below** (2026-12-27, `ADR-0062`): unless an item says otherwise,
+the last counted check (`LDG-40`) is inside its maximum age. For an older one, see `CNF-390`.
+
 ## Build and gate
 
 - [ ] **CNF-1** — CI builds the project from a clean checkout, with no network-dependent
@@ -1486,6 +1493,31 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       and assert it sets `funding_health.solvency_halt` to `false`.
       (*Amended 2026-10-04, `pv-gip.42`.*)
       (`LDG-40`, `LDG-20`, `WIR-15`, `OPS-15`)
+- [ ] **CNF-390** — **A solvency check past its maximum age stops new sales and nothing else**
+      (*added 2026-12-27, `ADR-0062`*). Start covered, with no halt, a funded tenant with a running
+      machine, and an unexpired deposit whose Lightning invoice is unsettled. Then make one balance
+      unreadable while the check keeps running. While `funding_health.solvency_checked_at` is not
+      older than the maximum age, assert a deposit mints and a create and an extension are
+      admitted. Once it is older, assert each is refused `503` `halted` with gate
+      `solvency_check_stale`, `retryable: true` and `retry_after_ms`, and commits nothing. Assert
+      also that `solvency_halt` is `false`, the deposit read reports `gate: null` and
+      `lightning.cancelled: false`, the invoice can be paid and is credited, the meter posts, reads
+      answer, and a delete is accepted and completes. Let the check use a balance kept from an
+      earlier check and assert the time does not move. Restore the read and hold a check, after its
+      first read, for longer than the maximum age: when it counts, assert the time is the one from
+      before that read and the requests are still refused. Then let a check count whose time is
+      within the maximum age, and assert the refused requests succeed with the same keys. Repeat
+      from a store whose `solvency_checked_at` is null.
+      **An incomplete check keeps sales open.** With both balances readable, one account not
+      declared `bitcoin_direct` and one currency without a rate, run past the maximum age. Assert
+      each check is incomplete and advances the time, a deposit mints, and a create in a currency
+      with a rate is admitted.
+      **One snapshot decides the order.** Hold a create after it has taken the snapshot that
+      supplies the verdict, commit a halt from a failing check, and release the create: a halt
+      committed after that snapshot does not refuse it, and the next check runs with its commitment
+      open. Then hold another create of the tenant waiting for `LDG-35`'s lock, commit a halt, and
+      release the lock: it is refused `halted` with gate `solvency`.
+      (`LDG-40`, `LDG-20`, `LDG-35`, `STO-27`, `API-7`, `OVR-19`, `WIR-9a`, `WIR-15`)
 - [ ] **CNF-307** — **Rich purchase-tail refusals.** Exercise create and extend-runway after
       the common pipeline, with a fresh key each time. For each fault alone assert a singleton
       `details.refusals` whose singleton is exactly a `WIR-9` inner object, matching
@@ -1493,8 +1525,8 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       `conflict` (reason `state` or `cancellation_committed`); unsellable create offer
       `400` `invalid_request` (`reason: offer_not_sellable`, no cap or balance amount);
       closed create ordering channel `429` `rate_limited` (`retry_after_ms`);
-      solvency halt or absent rate `503`
-      `halted` (gate `solvency` or `rate_unavailable`); cap exceeded `400` `invalid_request`
+      solvency halt, a solvency check past its maximum age or absent rate `503`
+      `halted` (gate `solvency`, `solvency_check_stale` or `rate_unavailable`); cap exceeded `400` `invalid_request`
       (`max_commitment_sats`, `required_sats`); balance short `402` `insufficient_balance`
       (`available_sats`, `required_sats`). Assert `WIR-9a`'s per-refusal retryability and required pacing, including each
       recoverable account status (`true`) and a terminated account (`false`), each from the
@@ -1526,7 +1558,9 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       pacing. Solvency + short balance with a rate: HTTP `503`, envelope `retryable: false`,
       entries solvency (`retryable: true`) then balance (`retryable: false`), with the balance's
       amounts only in the balance entry; solvency's own pacing appears at the top level and in
-      the solvency entry. Give the subordinate
+      the solvency entry. Solvency + a check past its maximum age + absent rate: entries in that
+      order, each once; with the rate present, the old check skips neither cap nor balance (*added
+      2026-12-27, `ADR-0062`*). Give the subordinate
       rate entry a longer delay in a solvency+rate case and assert headline pacing is unchanged.
       Cap + short balance: HTTP `400`, cap before balance, envelope false and `not_checked: []`.
       An unhealthy create account + sellable offer + solvency halt with a supplied cap: `409`, state then solvency, cap and balance
@@ -1734,7 +1768,17 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       (*amended 2026-10-04, `pv-gip.28`*), and there is no
       last-known-good fallback anywhere. Asserted by removing every source for longer than the
       staleness bound and confirming the affected currency reports *no rate* rather than a number. (*Amended
-      2026-09-23, `ADR-0027`, as `CNF-138`.*) (`LDG-59`)
+      2026-09-23, `ADR-0027`, as `CNF-138`.*)
+      **A quote's age counts from its own time** (*added 2026-12-27, `ADR-0061`*). With a
+      120-second staleness bound and a window that yields a rate, let a pass read at `T` count
+      quotes the sources date at `T − 90`, `T − 10` and `T`, and accept it at once, with no later
+      pass accepting. Assert the row carries `observed_at` `T` and a stamped bound of 30 seconds;
+      a create is priced at `T + 29`; at `T + 30` there is no rate; and the outage starts at
+      `T + 30`. A build that stamps the whole bound still prices at `T + 119`. Repeat with two
+      more sources outside `LDG-60`'s band and dated `T − 100`: they are not counted and the stamp
+      stays 30. Repeat with the three sources alone under a quorum of three, first giving one
+      quote no time, then a time after `T`, then a time of `T − 120`: each time that source is
+      excluded and the pass accepts nothing. (`LDG-58`, `LDG-59`, `STO-49`)
 - [ ] **CNF-140** — One source returning an extreme price does not move the rate, and that source is
       excluded rather than averaged in. (`LDG-60`)
 - [ ] **CNF-141** — Exclusions count against the quorum: with three sources, one stale and one
@@ -2345,7 +2389,8 @@ rather than acquiring a default.
       `PRV-44`, `PRV-13b`)
 - [ ] **CNF-184** — A rate outage bills the customer **nothing** for the window: no deferred
       satoshi debit is posted when the rate returns, the native accrual appears as an operator
-      deficiency, and machines are cancelled at the stated maximum outage if no rate comes back.
+      deficiency, and machines other than pay-first ones are cancelled at the stated maximum
+      outage if no rate comes back.
       **The bound reaches a machine with no record** (added 2026-10-02, `ADR-0029`, with the next
       two cases): a machine priced in the outage's currency for which the meter opened no
       `rate_outage` record is cancelled at the bound like one that has a record. **The bound is the
@@ -2357,8 +2402,25 @@ rather than acquiring a default.
       any other while the new deadline has not passed, since `OPS-41`'s order holds "whatever
       reason the attempt was enqueued under"; a build that special-cases the reason fails. **The
       cap is per outage**: let the rate return before the deadline and fail again, and assert the
-      second outage's deadline is its own start plus the bound. (`LDG-64`, `LDG-65`, `OPS-41`,
-      `OVR-19`)
+      second outage's deadline is its own start plus the bound.
+      **No start in history** (added 2026-12-27, `ADR-0061`, with the next case): with a six-hour
+      maximum, no restore record open and every source silent, remove every `STO-49` row of the
+      currency. Machine A was last charged through 10:00. B was seeded at 10:30 and never charged.
+      C's first unit is one paid hour and its seed was at 10:00. D is quarantined with its mark at
+      09:00. Before any posting assert `rate_outage_deadline` is 16:00, 16:30, 17:00 and 15:00
+      respectively, and that the operator is alerted. Post the meter at 12:00 and 13:00: A's, B's
+      and C's marks move to 13:00, their rows start at 10:00, 10:30 and 11:00, D has no row, and no
+      deadline moves. Accept one observation, whose window is thin, and restart the engine; then
+      let A stop at 13:30 and be reported running at 14:00: no deadline moves. Assert that the
+      canceller enqueues each machine at its own deadline and not before, and that the worker's
+      `OPS-41` decision uses the same instant. A build that counts from the current mark moves
+      A's deadline to 19:00; a build that needs a start from history cancels nothing.
+      **A pay-first machine is not cancelled at the bound**: let its paid period end after the
+      outage's deadline. Assert its `rate_outage_deadline` is null, nothing is enqueued for it at
+      the deadline, a funding cancellation already queued for it still defers after the deadline,
+      an extension is refused `halted` with `rate_unavailable`, and its meter stops at its paid
+      expiry under `PRV-51`. An `invoiced_later` machine beside it is cancelled at the deadline.
+      (`LDG-64`, `LDG-65`, `OPS-41`, `OVR-19`, `STO-37`, `PRV-51`, `WIR-11`)
 - [ ] **CNF-185** — **AMENDED 2026-09-02 (twice in one day; read the note).** Metering the same period
       at one-minute and one-hour cadence produces the **identical** total charge — **at a constant
       rate and under a moving one alike**. Rounding is cumulative rather than per tick (`LDG-28`),

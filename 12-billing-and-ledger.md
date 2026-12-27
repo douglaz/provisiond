@@ -1394,6 +1394,33 @@ public assurance.
 
 **Stored home (`pv-ca0g`).** The solvency-halt verdict MUST be persisted in the singleton `funding_health.solvency_halt` row (`05-persistence.md`, initialized `false`). A computed failure MUST set `solvency_halt` to `true`; an incomplete passing check MUST leave `solvency_halt` unchanged so an existing halt survives an ordinary process restart; a complete passing check, where every leg is valued, MUST set `solvency_halt` to `false`, and nothing else may clear it. Every `api` replica MUST read `funding_health.solvency_halt` before minting a deposit, rendering a deposit read (`WIR-15`), cancelling unsettled Lightning invoices (`LDG-20`) or admitting a bill-increasing operation (`API-7`).
 
+**The verdict must be recent** (*added 2026-12-27, `ADR-0062`*). A *counted check* used both of
+`LDG-53`'s balances, each read for that check, and evaluated every term it can value under this
+requirement. An incomplete check counts, so a missing rate or an account not declared
+`bitcoin_direct` never stops sales by this rule. A check that could not read both balances, or
+used a balance kept from an earlier check, does not count. Every counted check MUST write its time to
+`funding_health.solvency_checked_at` in the transaction that records its verdict, also where the
+verdict does not change, and no other check may write it. The time is the store's clock before
+the check's first read, of a balance or of a row, and it MUST NOT move backward. Where that time
+is older than the maximum age of the solvency check (`OVR-19`), or there is none, the deployment
+MUST refuse to mint a deposit and MUST refuse a bill-increasing operation, each as `halted` with gate
+`solvency_check_stale` (`API-7`, `WIR-9a`). This refusal is not `LDG-20`'s halt: it MUST NOT set
+`solvency_halt`, cancel an invoice, or stop crediting, metering, a read or a deletion. It ends with
+the next counted check whose time is within the maximum age, and that check's verdict then applies.
+A check that takes longer than the maximum age counts, but its time is already too old when it is
+written, so the refusal stays.
+
+**One snapshot orders a purchase and a halt** (*added 2026-12-27, `ADR-0062`*). An admission MUST
+take `solvency_halt` and `solvency_checked_at` together from the one snapshot its purchase tail
+reads (`API-7`), in the transaction that opens or grows the commitment. It MUST take that snapshot
+after it holds its tenant's lock, the store's per-tenant primitive (`STO-27`, `LDG-35`). A snapshot
+taken before the wait for that lock ended does not serve.
+The instant of that snapshot decides the order, and the age MUST be measured by the store's clock
+at that instant, not at the transaction's start. A halt committed before it refuses the purchase. A
+halt committed after it does not: the purchase stands, and the next check runs with its commitment
+open. A mint takes both from one snapshot in its own transaction, whose instant decides in the same
+way.
+
 **Metering** is `LDG-64`'s row.
 
 **Late attach without a rate** (*added 2026-10-04, `pv-gip.27`, `ADR-0029`*): a correlator
@@ -1473,7 +1500,8 @@ use that pass's stamped verdict. Equal acceptance timestamps are ordered by `acc
 A later-accepted row MUST NOT rewrite the rate history before its `accepted_at`. This is the
 common boundary for rate changes, qualifying returns and thin-window starts, including billing
 splits and restore-grace spans. Freshness still uses the newest applicable observation's
-`observed_at` plus its own stamped bound, over rows accepted by `t`: acceptance MUST NOT
+`observed_at` plus its own stamped bound, over rows accepted by `t`; `LDG-59` holds how that
+stamp is set (*pointer added 2026-12-27, `ADR-0061`*). Acceptance MUST NOT
 rejuvenate old evidence. A verdict already stale at acceptance creates no rate-present span;
 it neither interrupts the continuous outage nor restarts its deadline.
 
@@ -1499,6 +1527,18 @@ because it reads as sound beside `LDG-58`'s window, and `ADR-0027` withdrew exac
 halt: it "handed whoever can disrupt one pass a halt they never had, and the window exists to absorb
 exactly that pass".*
 
+**A price's age counts from the source quote's own time** (*added 2026-12-27, `ADR-0061`*): the
+time the source gives for the quote, never the time the pass read it. A quote is stale once its
+age reaches the bound. A pass MUST also exclude, as it excludes a stale source, a source whose
+quote carries no time or a time later than the pass's `observed_at`: its age is unknown. A
+*counted quote* is one from a source the pass did not exclude, and the oldest counted quote
+decides how long the observation may be used. **An accepting pass MUST stamp on its `STO-49` row
+the time that quote had left**: the bound in force less the quote's age at `observed_at`, in whole
+seconds rounded down. The row's `observed_at` stays the pass's. An observation serves up to, and
+not at, the instant its `observed_at` plus its stamp names, so no rate is used once a quote that
+its newest observation counted has reached the bound. Older observations inside `LDG-58`'s window
+keep their weight in the median.
+
 **A window is the only source of no rate, and one pass never is** (added 2026-09-23, `ADR-0027`).
 `LDG-40`'s matrix is unchanged; these are new inputs to it.
 
@@ -1508,8 +1548,8 @@ exactly that pass".*
   observation uses its own stamped `STO-49` staleness bound, not the current setting or the bound
   of a different row accepted later. The latest accepting pass's stored verdict must also be
   non-null for a rate to exist. **The window's staleness is tested continuously, and no
-  pass is needed for it to produce no rate**: the instant the newest observation is older than the
-  bound there is no rate, whether or not a pass has run, so a feed that falls silent halts between
+  pass is needed for it to produce no rate**: from the instant the newest observation's stamped
+  bound runs out there is no rate, whether or not a pass has run, so a feed that falls silent halts between
   passes rather than holding its last rate — `LDG-58`'s "the rate holds until the next such pass"
   holds only while this window yields one (*added 2026-09-23, `ADR-0027`*).
 - **Fewer than three observations inside the window is no rate**, because a median of one is that
@@ -1578,6 +1618,24 @@ usage cannot be converted to satoshis. A deployment MUST:
   (*amended 2026-10-04, `pv-gip.28`*). A restore that loses `STO-49` rows the start is
   replayed from moves it as well, through the backup; see `STO-54` for possible-loss reporting
   (*amended 2026-10-02, `ADR-0029`*);
+- **count from the machine's last charged instant where that history gives no start** (*added
+  2026-12-27, `ADR-0061`*). The history gives none where its rows show no earlier instant with a
+  rate: the currency has no row, as after a restore that lost them, or no row ever yielded a rate.
+  Each machine's start is then the instant through which it was last charged before the outage:
+  its latest mark (`LDG-72`), which for a machine never charged is the mark its seed wrote
+  (`LDG-38`), the start of its billable time or the end of a paid first unit. **That start MUST
+  NOT move while the outage lasts.** The mark itself does move, because the meter closes
+  increments through the outage and charges nothing for them, but the posting that first moves it
+  also opens the machine's `rate_outage` row at the mark it moved from (`STO-37`). So the start is
+  the `absorbed_from` of the machine's earliest `rate_outage` row, open or closed, with no
+  `usage_debit` for any later time, and the latest mark where there is no such row, both
+  read in one snapshot. A machine that stops and becomes billable again during the outage keeps
+  the start its row holds, and starts at its re-entry seed (`LDG-38`) only where it has none. A
+  quarantine (`LDG-72`) opens no row and removes none, so a row opened before it still holds the
+  start.
+  The meter, the sweep, the worker and the machine view MUST use this one
+  rule, so every metered machine the bound reaches has a deadline and they all compute the same
+  one. The deployment MUST alert the operator while a currency's outage has no start in history;
 - **keep the outage deficiency's historical record native-only** (*amended 2026-10-04,
   `pv-gip.39`*). Current payable valuation is
   `LDG-75`'s; it creates no customer debit and stamps no rate on this record. Its
@@ -1589,10 +1647,16 @@ usage cannot be converted to satoshis. A deployment MUST:
   at any point;
 - **state a maximum tolerated outage**, chosen against how much exposure the operator will carry,
   and **cancel machines at that bound** if no rate has returned. **The bound's cancellation
-  reaches every machine not recorded gone priced in the outage's currency, whether or not the
+  reaches every machine not recorded gone priced in the outage's currency, except a pay-first
+  machine, whether or not the
   meter opened a `rate_outage` record for it** — a machine the meter is not posting for, as under `LDG-72`'s
-  quarantine, can have none and still meets the bound (*added 2026-10-02, `ADR-0029`*).
-  `LDG-74`: "a machine established gone has nothing left to cancel". **The bound
+  quarantine, can have none and still meets the bound (*added 2026-10-02, `ADR-0029`; pay-first
+  exception added 2026-12-27, `ADR-0061`*).
+  `LDG-74`: "a machine established gone has nothing left to cancel". **A pay-first machine
+  (`PRV-51`) has no deadline.** The provider was paid for its whole paid period at an accepted
+  conversion, and `PRV-51` says "with renewal off nothing more is charged for that period", so
+  cancelling it early saves nothing. An extension of it halts without a rate as any other does
+  (`LDG-40`), and the machine ends at its paid expiry under `PRV-51`. **The bound
   MUST be disclosed before purchase (`WIR-30`'s offer) and the live deadline — the computed instant
   above — exposed on the machine view as `rate_outage_deadline`** (`WIR-11` holds the field and
   when it is null):
@@ -2250,7 +2314,7 @@ stress leg (*added 2026-12-24, `ADR-0060`*);
 payment, then draws satoshis. Drawing needed coverage first fails the check until the payment is
 recorded, subject to the retained halt. The accepted working-capital cost is about an invoice cycle.
 
-There is no staleness rule, stale-tab alarm or per-account customer block. An unrecorded invoice
+There is no staleness rule for recorded billing facts, stale-tab alarm or per-account customer block. An unrecorded invoice
 leaves that month's accrual standing in; an unrecorded payment does not extinguish the payable.
 Deployment-wide headroom is `max(0, held_sats − this check's right-hand side)`;
 `WIR-54` owns its read alongside completeness and halt status. Headroom MUST NOT be summed across account reads or,
@@ -2371,7 +2435,9 @@ forward stress term and the provider accounts it covers (*added 2026-12-24, `ADR
 
 **On failure the system MUST halt top-ups first**, then refuse every bill-increasing operation,
 while continuing to permit cancellation and deletion. See `LDG-40` for a check during a currency's
-rate outage, for the transition that retains or lifts a halt, and for the persisted `funding_health.solvency_halt` row (`05-persistence.md`) that survives restart across `api` replicas. `API-7` owns purchase-tail
+rate outage, for the transition that retains or lifts a halt, and for the persisted `funding_health.solvency_halt` row (`05-persistence.md`) that survives restart across `api` replicas. `LDG-40`
+also refuses minting and purchases where the last check is too old, which is not this halt
+(*added 2026-12-27, `ADR-0062`*). `API-7` owns purchase-tail
 refusal collection and ordering.
 
 **AMENDED 2026-08-31 — "halt top-ups" halts minting, and only minting.** Every destination already

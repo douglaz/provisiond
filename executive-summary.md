@@ -291,7 +291,8 @@ its disk destroyed*, disclosed in the terms. Deletion and cancellation therefore
 solvency and rate gates entirely: refusing an exposure-reducing action because exposure is too high
 is the one failure the halt matrix forbids. **A rate outage delays cancellations and denies
 none**: while a currency has no rate a funding cancellation waits for the rate to return or for the outage's stated bound, at which machines are
-cancelled (`LDG-65`, `LDG-64`, `ADR-0029`).
+cancelled, except one whose paid period the provider was already paid for (`LDG-65`, `LDG-64`,
+`ADR-0029`, `ADR-0061`).
 
 **The exchange rate is an attack surface that reaches customer data.** A rate that understates the
 satoshi makes solvent customers look exhausted, after which cancellation destroys their disks.
