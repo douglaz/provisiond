@@ -1094,7 +1094,7 @@ def unrecordedWorld : World := { fundedWorld with rate := none, now := 100 }
 def boundCancellerTrace : List Fence.Event := [.outageBound]
 
 /-- `LDG-64`: "The bound's cancellation reaches every machine not recorded gone priced in the
-outage's currency,
+outage's currency, except a pay-first machine,
 whether or not the meter opened a `rate_outage` record for it". At the deadline the canceller
 opens the machine's episode under `rate_outage_bound`, record or no record, and one second before
 it enqueues nothing. Under the scope `OPS-41`'s note withdrew, "A `rate_outage_bound`

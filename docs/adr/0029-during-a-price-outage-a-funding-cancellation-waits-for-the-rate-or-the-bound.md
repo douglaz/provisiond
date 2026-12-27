@@ -311,7 +311,8 @@ incident obligations."
 
 The deadline makes cancellation eligible; it does not itself cancel. `LDG-64` says "The bound's
 cancellation reaches every machine not recorded gone priced in the outage's currency, whether or
-not the meter opened a `rate_outage` record for it". That includes funded machines. For the returned-rate path,
+not the meter opened a `rate_outage` record for it". That includes funded machines. (*Amended
+2026-12-27, `ADR-0061`: `LDG-64` now excepts pay-first machines.*) For the returned-rate path,
 `OPS-41` step 3 says "If funded, it performs the no-mutation abort and settlement above".
 Preserving the restore victim's opportunity gives it the same outcome available to a funded
 machine when the rate returns before cancellation. Even past the bound, step 5 sends a return to

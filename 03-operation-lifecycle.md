@@ -1096,7 +1096,8 @@ system's own exhaustion cancels means a tenant that hit its destruction limit ke
 machines it cannot pay for, with the operator paying. Pacing MAY delay such a cancellation
 briefly; nothing may deny it. The wait `OPS-41`'s order gives a cancellation while its machine's
 currency has no rate is a delay and not a denial: it ends at the rate's return or at `LDG-64`'s
-bound (*added 2026-10-02, `ADR-0029`*).
+bound or, for a machine that bound does not reach, at the end of its paid period (*added
+2026-10-02, `ADR-0029`; the exception 2026-12-27, `ADR-0061`*).
 
 **System-initiated provider mutations MUST be operations, and the tenant MUST see them.** Exhaustion cancelling a machine (`LDG-14`), `OPS-36`'s attach-then-cancel, and any other
 mutation the deployment performs on a tenant's machine without a caller request MUST go through
@@ -1251,7 +1252,8 @@ Enqueue reason does not substitute for step 2's origin test:
    `now + (one re-derivation interval − accumulated rate-present time)`, the paused end computed
    at this claim." The ordinary short delay replaces that availability.*
 4. **There is no rate, and the outage's deadline has not passed** (`LDG-64` holds how the deadline
-   is computed). The claim defers: the operation is returned to `queued` by `OPS-8`'s ordinary
+   is computed, and which machine has none and so stays in this step; *clarified 2026-12-27,
+   `ADR-0061`*). The claim defers: the operation is returned to `queued` by `OPS-8`'s ordinary
    short delay, and no fence is written.
 5. **There is no rate, and the deadline has passed.** This is `LDG-64`'s bound. The worker MUST, in
    the same fence transaction, conditional-write **this machine's** open `rate_outage` deficiency

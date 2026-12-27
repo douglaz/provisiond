@@ -40,7 +40,7 @@ store it nowhere". The outage's start enters as a given input, the argument of t
 loses the rate, as `rederive` is handed its date; the maximum tolerated outage is the setting in
 force, `World.maxOutage`, which `setMaxOutage` changes mid-outage; and `World.deadline` adds the two
 at each use, so no structure holds the sum. The model proves what the worker does given the
-start, and nothing about the replay that produces it.
+start; `Provisiond.Rate` replays it, and gives a machine its own where the history has none.
 
 `Params` lists the guards dated amendments added to what this module models, each a field so
 that removing it is a one-token change a witness theorem exercises (`ADR-0025`). Hard-wired, and
@@ -246,7 +246,7 @@ rate, the machine carries no open record and the cancellation proceeds as well";
 is the reading withdrawn in the same note, "the machine's own meter stopped (`LDG-74`), there is
 nothing left to cancel, and it settles as the no-mutation case". `boundReachesAll`: `LDG-64`,
 "The bound's cancellation reaches every machine not recorded gone priced in the outage's currency,
-whether or not
+except a pay-first machine, whether or not
 the meter opened a `rate_outage` record for it"; its off position is the scope withdrawn in
 `OPS-41`'s note, "A `rate_outage_bound` cancellation is enqueued only for a machine carrying such
 a record". `sweepNeedsRate`: `LDG-16`, "The exhaustion sweep MUST route a machine where its stored
@@ -410,6 +410,9 @@ structure World where
   /-- The maximum tolerated rate outage (`LDG-64`), as the setting in force: `OVR-19`'s register
   holds it, and `setMaxOutage` is the restart that loads another value. -/
   maxOutage   : Nat
+  /-- A pay-first machine (`PRV-51`), which `LDG-64`'s bound does not reach (2026-12-27,
+  `ADR-0061`). -/
+  payFirst    : Bool := false
   episode     : Option EpisodeRow
   attempt     : Option Attempt
   phase       : Phase
@@ -430,9 +433,10 @@ that replays stored observations. -/
 def World.deadline (w : World) : Nat := w.outageStart + w.maxOutage
 
 /-- `OPS-41`'s fourth and fifth steps turn on whether "the deadline has passed", and `LDG-64`:
-"An instant reached has passed". -/
+"An instant reached has passed". `LDG-64` also says "A pay-first machine (`PRV-51`) has no
+deadline", so none passes for it. -/
 @[req "OPS-41"]
-def World.deadlinePassed (w : World) : Bool := w.deadline ≤ w.now
+def World.deadlinePassed (w : World) : Bool := !w.payFirst && decide (w.deadline ≤ w.now)
 
 /-- `LDG-16`: "The exhaustion sweep MUST route a machine where its stored `runway_until` has
 passed and its currency has a rate (`LDG-59`) and it is not recorded gone, and MUST NOT route it
@@ -1114,7 +1118,7 @@ def setMaxOutage (w : World) (bound : Nat) : World := { w with maxOutage := boun
 `rate_outage_bound` cancellation, once the deadline has passed. The not-gone guard is part of
 `LDG-64`'s population below. Under `boundReachesAll` it reaches the machine with a record or
 without — `LDG-64`: "The bound's cancellation reaches every machine not recorded gone priced
-in the outage's currency, whether or not the meter
+in the outage's currency, except a pay-first machine, whether or not the meter
 opened a `rate_outage` record for it" — and without that guard only a machine carrying one, the
 scope `OPS-41`'s note withdrew. -/
 @[req "LDG-64"]
@@ -1124,7 +1128,7 @@ def outageBound (p : Params) (w : World) : World :=
   else w
 
 /-- `LDG-64`: the bound's cancellation "reaches every machine not recorded gone priced in the
-outage's currency,
+outage's currency, except a pay-first machine,
 whether or not the meter opened a `rate_outage` record for it". With no rate and the deadline
 passed, on a machine not recorded gone, the canceller's step is `enqueue`'s under
 `rate_outage_bound`, whatever the record. What that step then does is `enqueue`'s and not this
@@ -1135,6 +1139,13 @@ theorem bound_reaches_a_machine_without_a_record (p : Params) (hg : p.boundReach
     (w : World) (hr : w.rate = none) (hd : w.deadlinePassed = true) (hgone : w.m.gone = false) :
     outageBound p w = enqueue w .rateOutageBound := by
   simp [outageBound, hr, hd, hg, hgone]
+
+/-- `LDG-64`'s exception: the bound canceller changes nothing for a pay-first machine, whatever the
+outage's length. -/
+@[req "LDG-64"]
+theorem bound_leaves_a_pay_first_machine (p : Params) (w : World) (h : w.payFirst = true) :
+    outageBound p w = w := by
+  simp [outageBound, World.deadlinePassed, h]
 
 inductive Event
   | advance (seconds : Nat)

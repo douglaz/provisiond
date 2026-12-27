@@ -398,9 +398,10 @@ rescue address. `external_id` and raw provider metadata are **absent** on the cu
 response. `last_install` is `DOM-29`'s, and is `null` on a machine nothing has installed; a client
 reading `bytes_verified_by_provisiond: false` is being told this system never saw what reached the
 disk, not that anything is wrong. `abuse_cases` (`WIR-43`) is absent when the machine has none.
-`rate_outage_deadline` is `LDG-64`'s computed deadline for the machine's currency: null while that
-currency has a rate, and otherwise the instant `LDG-64` computes (*added 2026-10-02,
-`ADR-0029`*). *Amended 2026-10-04 (`pv-gip.28`, T1):* the settings-change lever is the
+`rate_outage_deadline` is `LDG-64`'s computed deadline for the machine: null while its
+currency has a rate and on a pay-first machine, which has no deadline, and otherwise the instant
+`LDG-64` computes, which every other metered machine has (*added 2026-10-02, `ADR-0029`;
+amended 2026-12-27, `ADR-0061`*). *Amended 2026-10-04 (`pv-gip.28`, T1):* the settings-change lever is the
 maximum tolerated outage: `OVR-19` says "The maximum tolerated rate outage is read at the value
 in force when `LDG-64`'s deadline is computed, for an outage already open too."
 
@@ -1139,7 +1140,8 @@ against "cloud-init configured with the correct datasource order", which only th
 can guarantee. *Structured what the agent must compute, prose what it must understand.*
 
 `max_rate_outage_seconds` is `LDG-64`'s bound, disclosed before purchase because past it a
-machine is cancelled regardless of its runway. **It is the operator's current limit and not a term
+machine is cancelled regardless of its runway, and null on a pay-first offer, whose machine the
+bound does not reach (*null case added 2026-12-27, `ADR-0061`*). **It is the operator's current limit and not a term
 of the purchase**: it can change during an outage (`OVR-19` holds the rule), `binding: false`
 speaks to the price only, and for a machine the authoritative instant is its view's
 `rate_outage_deadline` (`WIR-11`) (*added 2026-10-02, `ADR-0029`*). Prices are integers of
