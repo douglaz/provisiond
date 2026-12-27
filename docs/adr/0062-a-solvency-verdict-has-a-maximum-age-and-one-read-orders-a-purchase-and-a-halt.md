@@ -17,9 +17,11 @@ when a halt is recorded while a purchase is being admitted (`pv-gnj6`).
 - **What counts.** A check that read both balances and evaluated every term it can value, complete
   or not. A missing rate already has its own rule and must not stop every sale.
 - **What does not stop.** The refusal is not the solvency halt. Invoices stay payable, and crediting,
-  metering, reads and deletion go on. It ends by itself with the next counted check.
-- **Order.** The admission reads the verdict and its time once, in the transaction that opens the
-  commitment, and that read decides.
+  metering, reads and deletion go on. It ends by itself with the next counted check whose time is
+  within the maximum age.
+- **Order.** The admission takes the verdict and its time from one snapshot, after it holds its
+  tenant's lock (`LDG-35`, `STO-27`) and in the transaction that opens the commitment. The instant
+  of that snapshot decides the order and is the one the age is measured at.
 
 The maximum age bounds the time in which a purchase can rely on an old verdict after any event that
 raises the required cover: a rate move, a new payable, a released commitment, or one nobody
@@ -35,12 +37,15 @@ thought of. No list of events is needed.
 - **Only state how often the check runs.** A check that runs on time and cannot read a balance would
   still leave its old verdict in force.
 - **Lock the verdict row for each admission.** Every purchase of every tenant would wait on one row.
-  A purchase that read just before a halt adds one commitment, which the next check sees.
+  A purchase whose snapshot came just before a halt adds one commitment, which the next check sees.
+- **Store the time the check ended.** The balances it used are older than that, so a slow check would
+  look recent.
 
 ## Consequences
 
 - A deployment that cannot read a balance for longer than the maximum age sells nothing until it can.
-- The maximum age has to be longer than the time between checks plus the time one takes.
+- The maximum age has to be longer than the time between checks plus the time one takes. A check that
+  takes longer than the maximum age never ends the refusal.
 - A restored store carries the time its backup held, so sales wait for a fresh check where that time
   is too old.
 - `CNF-390` carries the cases, and `Provisiond.Admission` the refusal's scope. Its purchase tail does

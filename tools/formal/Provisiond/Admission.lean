@@ -323,7 +323,11 @@ reaches the purchase tail.
 
 `listingAgeGuard` (`API-7`, 2026-10-26, `pv-tcs`): `API-7` says
 "If the tail has collected no refusal and the stored listing has a `read_at` older than the stated offer-listing age (`OVR-19`) at the admitting transaction, the create MUST be refused `provider` (`01-domain-model.md`'s error taxonomy) with `retryable: true` before any admission write, committing nothing."
-Off, `createAdmission` returns the former composed result on identical snapshot inputs. -/
+Off, `createAdmission` returns the former composed result on identical snapshot inputs.
+
+`checkAgeGuard` (`LDG-40`, 2026-12-27, `ADR-0062`): "Where that time is older than the maximum age
+of the solvency check (`OVR-19`), or there is none, the deployment MUST refuse to mint a deposit and
+MUST refuse a bill-increasing operation". Off, the last verdict stays in force at any age. -/
 structure Guards where
   listenerSplit            : Bool
   operatorSkipsTenantSteps : Bool
@@ -347,6 +351,7 @@ structure Guards where
   solvencyUsesValuedTerms  : Bool
   orderingCapabilityGuard : Bool
   listingAgeGuard         : Bool
+  checkAgeGuard           : Bool
   deriving DecidableEq, Repr
 
 /-- The pipeline and the two matrices as they stand. `stepTwoReadsSuspension` is the withdrawn
@@ -373,7 +378,8 @@ def current : Guards := {
     completeCheckToLift     := true,
     solvencyUsesValuedTerms  := true,
     orderingCapabilityGuard := true,
-    listingAgeGuard         := true }
+    listingAgeGuard         := true,
+    checkAgeGuard           := true }
 
 /-- `LDG-40`, amended 2026-10-04: "An incomplete passing check MUST preserve
 the existing verdict". The guard's off position retains the defect: omitting a leg lifts a halt.
@@ -713,40 +719,62 @@ def checkedAtAfter (checkedAt : Option Nat) (counted : Bool) (time : Nat) : Opti
 there is none, the deployment MUST refuse to mint a deposit and MUST refuse a bill-increasing
 operation". `none` proceeds. -/
 @[req "LDG-40"]
-def underCheckAge (checkedAt : Option Nat) (maxAge now : Nat) (a : Action) : Option ErrorKind :=
-  if (a.billIncreasing || a.mintsDestination) && !checkedAt.any (fun t => now ≤ t + maxAge) then
-    some .halted
+def underCheckAge (g : Guards) (checkedAt : Option Nat) (maxAge now : Nat) (a : Action) :
+    Option ErrorKind :=
+  if g.checkAgeGuard && (a.billIncreasing || a.mintsDestination) &&
+      !checkedAt.any (fun t => now ≤ t + maxAge) then some .halted
   else none
 
 /-- The rule refuses exactly the purchases and the mint, and exactly while the time is too old or
-absent. -/
+absent. The hypothesis is the guard: `Witnesses.old_check_sells_without_the_age_guard` refutes the
+statement without it. -/
 @[req "LDG-40"]
-theorem check_age_refuses_exactly (checkedAt : Option Nat) (maxAge now : Nat) (a : Action) :
-    underCheckAge checkedAt maxAge now a = some .halted ↔
+theorem check_age_refuses_exactly (g : Guards) (hg : g.checkAgeGuard = true)
+    (checkedAt : Option Nat) (maxAge now : Nat) (a : Action) :
+    underCheckAge g checkedAt maxAge now a = some .halted ↔
       (a.billIncreasing = true ∨ a.mintsDestination = true) ∧
       ∀ t, checkedAt = some t → t + maxAge < now := by
   unfold underCheckAge
-  cases checkedAt <;> cases a.billIncreasing <;> cases a.mintsDestination <;> simp [Nat.not_le]
+  cases checkedAt <;> cases a.billIncreasing <;> cases a.mintsDestination <;>
+    simp [hg, Nat.not_le]
 
 /-- `LDG-20`'s line holds for this refusal too: an old check blocks nothing that reduces exposure. -/
 @[req "LDG-20"]
-theorem check_age_spares_exposure_reduction (checkedAt : Option Nat) (maxAge now : Nat) (a : Action)
-    (h : a.reducesExposure = true) : underCheckAge checkedAt maxAge now a = none := by
+theorem check_age_spares_exposure_reduction (g : Guards) (checkedAt : Option Nat)
+    (maxAge now : Nat) (a : Action) (h : a.reducesExposure = true) :
+    underCheckAge g checkedAt maxAge now a = none := by
   cases a with
   | caller v => cases v <;> simp_all [underCheckAge, Action.reducesExposure, Action.billIncreasing,
       Action.mintsDestination]
   | _ => simp [underCheckAge, Action.billIncreasing, Action.mintsDestination]
 
-/-- `LDG-40`: the refusal "ends with the next counted check", complete or not, and a check that does
-not count changes nothing. -/
+/-- `LDG-40`: the refusal "ends with the next counted check whose time is within the maximum age",
+complete or not, and a check that does not count changes nothing. `recent` is that age;
+`late_check_keeps_the_refusal` is the counted check without it. -/
 @[req "LDG-40"]
-theorem counted_check_ends_the_refusal (checkedAt : Option Nat) (maxAge time now : Nat) (a : Action)
-    (recent : now ≤ time + maxAge) :
-    underCheckAge (checkedAtAfter checkedAt true time) maxAge now a = none ∧
+theorem counted_check_ends_the_refusal (g : Guards) (checkedAt : Option Nat)
+    (maxAge time now : Nat) (a : Action) (recent : now ≤ time + maxAge) :
+    underCheckAge g (checkedAtAfter checkedAt true time) maxAge now a = none ∧
     checkedAtAfter checkedAt false time = checkedAt := by
   refine ⟨?_, rfl⟩
   have fresh : now ≤ max (checkedAt.getD time) time + maxAge := by omega
   simp [underCheckAge, checkedAtAfter, fresh]
+
+/-- `LDG-40`: "A check that takes longer than the maximum age counts, but its time is already too old
+when it is written, so the refusal stays." -/
+@[req "LDG-40"]
+theorem late_check_keeps_the_refusal (g : Guards) (checkedAt : Option Nat)
+    (maxAge time now : Nat) (a : Action) (late : time + maxAge < now)
+    (refused : underCheckAge g checkedAt maxAge now a = some .halted) :
+    underCheckAge g (checkedAtAfter checkedAt true time) maxAge now a = some .halted := by
+  have late' : ¬ now ≤ time + maxAge := by omega
+  cases checkedAt with
+  | none => simpa [underCheckAge, checkedAtAfter, late'] using refused
+  | some t =>
+    by_cases old : now ≤ t + maxAge
+    · simp [underCheckAge, old] at refused
+    · have both : ¬ now ≤ max t time + maxAge := by omega
+      simpa [underCheckAge, checkedAtAfter, old, both] using refused
 
 /-- `LDG-20` as amended 2026-08-31, whose headline reads "halt top-ups" halts minting, and only
 minting. An

@@ -47,8 +47,9 @@ Three rules of the exchange-rate outage left a gap.
 - After a restore, a machine last charged long ago can have a deadline that has already passed. The
   restore grace still holds its cancellation, and the operator is alerted.
 - Machines in one currency can have different deadlines while history gives no start.
-- A quarantined machine's meter opens no row. If it stops and is reported running again during such
-  an outage, its count starts again at that re-entry.
+- A quarantined machine's meter opens no new row, and a row opened before the quarantine still holds
+  the start. Only a machine with no such row starts again at its re-entry, when it stops and is
+  reported running again during such an outage.
 - A pay-first machine keeps running through an outage longer than the bound. If the rate never
   returns, `STO-56`'s closure of a restore record can wait until that machine's paid period ends.
 - `max_rate_outage_seconds` and `rate_outage_deadline` are null for pay-first machines.

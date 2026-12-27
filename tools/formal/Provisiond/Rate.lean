@@ -149,6 +149,24 @@ theorem fresh_reads_stamped_verdict (held : AcceptedPass) (now : Nat)
     (h : held.newest.any (fun o => now < o.observedAt + o.staleness) = true) :
     rate held now = held.verdict := by simp [rate, h]
 
+/-- The rules dated amendments added, one field each, with the pair of each in
+`Provisiond.Witnesses`. `acceptanceBoundary` (Q13, 2026-10-04): the off position dates a verdict by
+its observation evidence instead. `stampFromOldestQuote` (`LDG-59`, 2026-12-27, `ADR-0061`): off, a
+row carries the whole bound in force, whatever the age of its quotes when they were read.
+`startFromLastCharge` (`LDG-64`, 2026-12-27, `ADR-0061`): off, an outage whose history gives no
+start has none, and so no deadline. -/
+structure Guards where
+  acceptanceBoundary   : Bool
+  stampFromOldestQuote : Bool
+  startFromLastCharge  : Bool
+
+@[req "LDG-58"]
+def current : Guards :=
+  {
+    acceptanceBoundary   := true,
+    stampFromOldestQuote := true,
+    startFromLastCharge  := true }
+
 /-! ## The age of a price (2026-12-27, `ADR-0061`) -/
 
 /-- The quote times a pass counts, from what each source gave. `LDG-59` excludes "a source whose
@@ -160,19 +178,23 @@ def countedQuotes (bound observedAt : Nat) (quotes : List (Option Nat)) : List N
     if q ≤ observedAt ∧ observedAt < q + bound then some q else none
 
 /-- `LDG-59`: the row's stamp is "the bound in force less the quote's age at `observed_at`", for the
-oldest counted quote. -/
+oldest counted quote. Without the guard it is the whole bound in force. -/
 @[req "LDG-59"]
-def stampedBound (bound observedAt : Nat) (counted : List Nat) : Nat :=
-  counted.foldr (fun q left => min (q + bound - observedAt) left) bound
+def stampedBound (g : Guards) (bound observedAt : Nat) (counted : List Nat) : Nat :=
+  if g.stampFromOldestQuote then
+    counted.foldr (fun q left => min (q + bound - observedAt) left) bound
+  else bound
 
-theorem stamped_bound_within_each_quote (bound observedAt : Nat) (counted : List Nat) :
-    stampedBound bound observedAt counted ≤ bound ∧
-    ∀ q ∈ counted, stampedBound bound observedAt counted ≤ q + bound - observedAt := by
+theorem stamped_bound_within_each_quote (g : Guards) (hg : g.stampFromOldestQuote = true)
+    (bound observedAt : Nat) (counted : List Nat) :
+    stampedBound g bound observedAt counted ≤ bound ∧
+    ∀ q ∈ counted, stampedBound g bound observedAt counted ≤ q + bound - observedAt := by
   induction counted with
   | nil => simp [stampedBound]
   | cons x xs ih =>
-    have unfolded : stampedBound bound observedAt (x :: xs) =
-        min (x + bound - observedAt) (stampedBound bound observedAt xs) := rfl
+    have unfolded : stampedBound g bound observedAt (x :: xs) =
+        min (x + bound - observedAt) (stampedBound g bound observedAt xs) := by
+      simp [stampedBound, hg]
     rw [unfolded]
     refine ⟨Nat.le_trans (Nat.min_le_right _ _) ih.1, fun q hq => ?_⟩
     rcases List.mem_cons.mp hq with rfl | hq
@@ -181,11 +203,12 @@ theorem stamped_bound_within_each_quote (bound observedAt : Nat) (counted : List
 
 /-- `LDG-59`: "no rate is used once a quote that its newest observation counted has reached the
 bound". The newest observation carries the stamp of its own pass; whichever quote that pass
-counted, a rate in use is younger than the bound measured from that quote's own time. -/
+counted, a rate in use is younger than the bound measured from that quote's own time. The hypothesis
+`hg` is the guard: `Witnesses.whole_bound_outlives_its_quotes` refutes the statement without it. -/
 @[req "LDG-59"]
-theorem no_rate_past_a_counted_quote (held : AcceptedPass) (o : Observation) (bound : Nat)
+theorem no_rate_past_a_counted_quote (g : Guards) (hg : g.stampFromOldestQuote = true) (held : AcceptedPass) (o : Observation) (bound : Nat)
     (quotes : List (Option Nat)) (newest : held.newest = some o)
-    (stamp : o.staleness = stampedBound bound o.observedAt
+    (stamp : o.staleness = stampedBound g bound o.observedAt
       (countedQuotes bound o.observedAt quotes))
     (q : Nat) (counted : q ∈ countedQuotes bound o.observedAt quotes)
     (now : Nat) (inUse : (rate held now).isSome = true) : now < q + bound := by
@@ -195,7 +218,7 @@ theorem no_rate_past_a_counted_quote (held : AcceptedPass) (o : Observation) (bo
     by_cases h : now < o.observedAt + o.staleness
     · exact h
     · simp [h] at inUse
-  have within := (stamped_bound_within_each_quote bound o.observedAt
+  have within := (stamped_bound_within_each_quote g hg bound o.observedAt
     (countedQuotes bound o.observedAt quotes)).2 q counted
   have live : o.observedAt < q + bound := by
     unfold countedQuotes at counted
@@ -218,15 +241,6 @@ def acceptanceTime (clock previous : Nat) : Nat := max clock previous
 @[req "STO-49"]
 theorem acceptance_time_never_regresses (clock previous : Nat) :
     previous ≤ acceptanceTime clock previous := Nat.le_max_right _ _
-
-/-- Q13 (2026-10-04): the off position dates a verdict by its observation evidence instead. -/
-structure Guards where
-  acceptanceBoundary : Bool
-
-@[req "LDG-58"]
-def current : Guards :=
-  {
-    acceptanceBoundary := true }
 
 /-- `LDG-58`: "every pass verdict MUST take effect at its row's `accepted_at`".
 History is supplied in descending acceptance order; no database publication is modelled. -/
@@ -278,23 +292,25 @@ theorem rate_of_live_row (row : AcceptedPass) (now : Nat) (verdict : row.verdict
 /-- The replayed start is one instant for the whole outage: with no rate from `now` up to `later`,
 a reader at either instant computes the same start, or both find none. Rows accepted in between
 are part of the history and change nothing, being themselves without a rate. `STO-37` says "The
-start is a function of that history alone". -/
+start is a function of that history alone". The hypothesis `hg` is the acceptance boundary:
+`Witnesses.observation_boundary_moves_the_start` refutes the statement without it. -/
 @[req "STO-37"]
-theorem outage_start_is_fixed (history : List AcceptedPass) (now later : Nat) (order : now ≤ later)
-    (dark : ∀ t, now ≤ t → t < later → rateAt current history t = none) :
+theorem outage_start_is_fixed (g : Guards) (hg : g.acceptanceBoundary = true)
+    (history : List AcceptedPass) (now later : Nat) (order : now ≤ later)
+    (dark : ∀ t, now ≤ t → t < later → rateAt g history t = none) :
     outageStart history now = outageStart history later := by
   induction history generalizing now later with
   | nil => rfl
   | cons row rest ih =>
     have below : ∀ t, now ≤ t → t < later → t < row.acceptedAt →
-        rateAt current rest t = none := by
+        rateAt g rest t = none := by
       intro t h1 h2 h3
       have h := dark t h1 h2
-      rwa [later_row_preserves_past current rfl row rest t h3] at h
+      rwa [later_row_preserves_past g hg row rest t h3] at h
     have from_row : ∀ t, now ≤ t → t < later → row.acceptedAt ≤ t → rate row t = none := by
       intro t h1 h2 h3
       have h := dark t h1 h2
-      simpa [rateAt, current, h3] using h
+      simpa [rateAt, hg, h3] using h
     have recurse : outageStart rest (min now row.acceptedAt) =
         outageStart rest (min later row.acceptedAt) := by
       refine ih _ _ (by omega) fun t h1 h2 => ?_
@@ -361,36 +377,35 @@ theorem dark_write_keeps_the_start (m : Meter) (w : DarkWrite)
     · obtain ⟨start, hs⟩ := Option.isSome_iff_exists.mp h
       simp [Meter.write, Meter.start, hs]
 
-/-- `LDG-64`'s deadline for one machine. `meter` is `none` before the machine's first seed. -/
+/-- `LDG-64`'s deadline for one machine the bound reaches; `Provisiond.Fence` holds which it does
+not. `meter` is `none` before the machine's first seed. -/
 @[req "LDG-64"]
-def deadline (payFirst : Bool) (history : List AcceptedPass) (meter : Option Meter)
+def deadline (g : Guards) (history : List AcceptedPass) (meter : Option Meter)
     (maxOutage now : Nat) : Option Nat :=
-  if payFirst then none
-  else match outageStart history now with
-    | some start => some (start + maxOutage)
-    | none => meter.map fun m => m.start + maxOutage
+  match outageStart history now with
+  | some start => some (start + maxOutage)
+  | none => if g.startFromLastCharge then meter.map fun m => m.start + maxOutage else none
 
 /-- `LDG-64`: "every metered machine the bound reaches has a deadline", whatever the history holds,
-an empty one included. -/
+an empty one included. The hypothesis is the guard:
+`Witnesses.lost_history_cancels_nobody_without_the_last_charge` refutes the statement without it. -/
 @[req "LDG-64"]
-theorem metered_machine_has_a_deadline (history : List AcceptedPass) (m : Meter)
-    (maxOutage now : Nat) : (deadline false history (some m) maxOutage now).isSome = true := by
+theorem metered_machine_has_a_deadline (g : Guards) (hg : g.startFromLastCharge = true)
+    (history : List AcceptedPass) (m : Meter) (maxOutage now : Nat) :
+    (deadline g history (some m) maxOutage now).isSome = true := by
   unfold deadline
-  cases outageStart history now <;> simp
-
-/-- `LDG-64`: "A pay-first machine (`PRV-51`) has no deadline." -/
-@[req "LDG-64"]
-theorem pay_first_machine_has_no_deadline (history : List AcceptedPass) (meter : Option Meter)
-    (maxOutage now : Nat) : deadline true history meter maxOutage now = none := rfl
+  cases outageStart history now <;> simp [hg]
 
 /-- The deadline does not depend on when it is computed: with no rate from `now` up to `later`, and
-any number of meter postings between the two reads, both reads give one instant. -/
+any number of meter postings between the two reads, both reads give one instant. `hg` is
+`outage_start_is_fixed`'s. -/
 @[req "LDG-64"]
-theorem deadline_is_the_same_throughout (payFirst : Bool) (history : List AcceptedPass) (m : Meter)
+theorem deadline_is_the_same_throughout (g : Guards) (hg : g.acceptanceBoundary = true)
+    (history : List AcceptedPass) (m : Meter)
     (postings : List Nat) (maxOutage now later : Nat) (order : now ≤ later)
-    (dark : ∀ t, now ≤ t → t < later → rateAt current history t = none) :
-    deadline payFirst history (some m) maxOutage now =
-      deadline payFirst history (some (postings.foldl (fun m t => m.write (.posting t)) m))
+    (dark : ∀ t, now ≤ t → t < later → rateAt g history t = none) :
+    deadline g history (some m) maxOutage now =
+      deadline g history (some (postings.foldl (fun m t => m.write (.posting t)) m))
         maxOutage later := by
   have start : (postings.foldl (fun m t => m.write (.posting t)) m).start = m.start := by
     induction postings generalizing m with
@@ -399,25 +414,8 @@ theorem deadline_is_the_same_throughout (payFirst : Bool) (history : List Accept
       rw [List.foldl_cons, ih]
       exact (dark_write_keeps_the_start m (.posting t) (Or.inl ⟨t, rfl⟩)).1
   unfold deadline
-  rw [outage_start_is_fixed history now later order dark]
+  rw [outage_start_is_fixed g hg history now later order dark]
   cases outageStart history later <;> simp [start]
-
-/-- A quote part-way to the bound, and an outage with no history. A pass at `1000` under a bound of
-`120` counts quotes aged 90, 10 and 0 and leaves out one with no time and one as old as the bound:
-the stamp is `30`, the rate is there at `1029` and gone at `1030`, and `1030` is the outage's start.
-With no row, a machine charged through `600` keeps the start `600` through postings at `720` and
-`780`, an exit and a re-entry; reading the mark instead would have moved it. -/
-@[req "LDG-64"]
-theorem aged_quote_and_lost_history :
-    let stamp := stampedBound 120 1000
-      (countedQuotes 120 1000 [some 910, some 990, some 1000, none, some 880])
-    let held : AcceptedPass := ⟨some 100, some ⟨100, 1000, stamp⟩, 1000⟩
-    let m : Meter := ⟨600, none⟩
-    let ran := [DarkWrite.posting 720, .posting 780, .posting 810, .seed 840].foldl Meter.write m
-    stamp = 30 ∧ rate held 1029 = some 100 ∧ rate held 1030 = none ∧
-    outageStart [held] 1100 = some 1030 ∧
-    ran.mark = 840 ∧ deadline false [] (some ran) 360 900 = some 960 ∧
-    deadline false [] (some m) 360 700 = some 960 := by decide
 
 /-! ## The promise -/
 

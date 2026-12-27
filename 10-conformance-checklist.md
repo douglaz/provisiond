@@ -1503,18 +1503,21 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       also that `solvency_halt` is `false`, the deposit read reports `gate: null` and
       `lightning.cancelled: false`, the invoice can be paid and is credited, the meter posts, reads
       answer, and a delete is accepted and completes. Let the check use a balance kept from an
-      earlier check and assert the time does not move. Restore the read, let one check count, and
-      assert the refused requests succeed with the same keys. Repeat from a store whose
-      `solvency_checked_at` is null.
+      earlier check and assert the time does not move. Restore the read and hold a check, after its
+      first read, for longer than the maximum age: when it counts, assert the time is the one from
+      before that read and the requests are still refused. Then let a check count whose time is
+      within the maximum age, and assert the refused requests succeed with the same keys. Repeat
+      from a store whose `solvency_checked_at` is null.
       **An incomplete check keeps sales open.** With both balances readable, one account not
       declared `bitcoin_direct` and one currency without a rate, run past the maximum age. Assert
       each check is incomplete and advances the time, a deposit mints, and a create in a currency
       with a rate is admitted.
-      **One read decides the order.** Hold a create after it has read the verdict, commit a halt
-      from a failing check, and release the create: it is admitted, and the next check runs with
-      its commitment open. Then hold another create of the tenant waiting for `LDG-35`'s lock,
-      commit a halt, and release the lock: it is refused `halted` with gate `solvency`.
-      (`LDG-40`, `LDG-20`, `LDG-35`, `API-7`, `OVR-19`, `WIR-9a`, `WIR-15`)
+      **One snapshot decides the order.** Hold a create after it has taken the snapshot that
+      supplies the verdict, commit a halt from a failing check, and release the create: a halt
+      committed after that snapshot does not refuse it, and the next check runs with its commitment
+      open. Then hold another create of the tenant waiting for `LDG-35`'s lock, commit a halt, and
+      release the lock: it is refused `halted` with gate `solvency`.
+      (`LDG-40`, `LDG-20`, `LDG-35`, `STO-27`, `API-7`, `OVR-19`, `WIR-9a`, `WIR-15`)
 - [ ] **CNF-307** — **Rich purchase-tail refusals.** Exercise create and extend-runway after
       the common pipeline, with a fresh key each time. For each fault alone assert a singleton
       `details.refusals` whose singleton is exactly a `WIR-9` inner object, matching

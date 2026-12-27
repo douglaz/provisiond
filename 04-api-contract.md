@@ -264,6 +264,8 @@ the five classes.** Steps 1–5 are common to every authenticated write:
     On admission, retain the named offer's kind as machine_kind in the create's
     request_summary offer snapshot in the same transaction as the operation and commitment.
     *Amended 2026-12-18 (`ADR-0055`): see `API-69` for unnamed creates.*
+    That snapshot is taken after the tenant's lock is held; `LDG-40` owns the rule and what the
+    snapshot's instant decides (*added 2026-12-27, `ADR-0062`*).
 
 For the non-create tails, capability-check placement and precedence belong to DOM-10.
 
@@ -302,7 +304,7 @@ are closed under `PRV-40`;
 `halted`/`solvency`; `halted`/`solvency_check_stale` (*added 2026-12-27, `ADR-0062`*);
 `halted`/`rate_unavailable`; the commitment-cap refusal (`WIR-17`, `WIR-24`);
 `insufficient_balance`. See `ADR-0030` for the order's rationale and `LDG-40` for halt retention,
-the check's age and the one read that decides both.
+the check's age and the one snapshot whose instant decides both.
 An offer absent from the offers the check reads is an unsellable offer for every rule in this
 tail, including cap and balance suppression and the `WIR-9a` `offer_not_sellable` refusal and
 `not_checked` entries. No additional lookup is made for this verdict.

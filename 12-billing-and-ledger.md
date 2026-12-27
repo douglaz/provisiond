@@ -1406,14 +1406,20 @@ is older than the maximum age of the solvency check (`OVR-19`), or there is none
 MUST refuse to mint a deposit and MUST refuse a bill-increasing operation, each as `halted` with gate
 `solvency_check_stale` (`API-7`, `WIR-9a`). This refusal is not `LDG-20`'s halt: it MUST NOT set
 `solvency_halt`, cancel an invoice, or stop crediting, metering, a read or a deletion. It ends with
-the next counted check, whose verdict then applies.
+the next counted check whose time is within the maximum age, and that check's verdict then applies.
+A check that takes longer than the maximum age counts, but its time is already too old when it is
+written, so the refusal stays.
 
-**One read orders a purchase and a halt** (*added 2026-12-27, `ADR-0062`*). An admission MUST read
-`solvency_halt` and `solvency_checked_at` together and once, in the transaction that opens or grows
-the commitment and after it holds its tenant's serialization (`LDG-35`), and MUST measure the age
-by the store's clock at that read. That read decides the order. A purchase whose read came before
-a halt was committed stands, and the next check runs with its commitment open; one whose read came
-after is refused. A mint reads both the same way in its own transaction.
+**One snapshot orders a purchase and a halt** (*added 2026-12-27, `ADR-0062`*). An admission MUST
+take `solvency_halt` and `solvency_checked_at` together from the one snapshot its purchase tail
+reads (`API-7`), in the transaction that opens or grows the commitment. It MUST take that snapshot
+after it holds its tenant's lock, the store's per-tenant primitive (`STO-27`, `LDG-35`). A snapshot
+taken before the wait for that lock ended does not serve.
+The instant of that snapshot decides the order, and the age MUST be measured by the store's clock
+at that instant, not at the transaction's start. A halt committed before it refuses the purchase. A
+halt committed after it does not: the purchase stands, and the next check runs with its commitment
+open. A mint takes both from one snapshot in its own transaction, whose instant decides in the same
+way.
 
 **Metering** is `LDG-64`'s row.
 
@@ -1624,7 +1630,9 @@ usage cannot be converted to satoshis. A deployment MUST:
   the `absorbed_from` of the machine's earliest `rate_outage` row, open or closed, with no
   `usage_debit` for any later time, and the latest mark where there is no such row, both
   read in one snapshot. A machine that stops and becomes billable again during the outage keeps
-  the start its row holds, and starts at its re-entry seed (`LDG-38`) only where it has none.
+  the start its row holds, and starts at its re-entry seed (`LDG-38`) only where it has none. A
+  quarantine (`LDG-72`) opens no row and removes none, so a row opened before it still holds the
+  start.
   The meter, the sweep, the worker and the machine view MUST use this one
   rule, so every metered machine the bound reaches has a deadline and they all compute the same
   one. The deployment MUST alert the operator while a currency's outage has no start in history;
