@@ -4733,7 +4733,7 @@ theorem whole_bound_outlives_its_quotes :
 /-- An outage with no stored row and a maximum of 360, for a machine last charged through 600: its
 deadline read at `now`, after what the meter wrote in between. -/
 def lostHistoryDeadline (g : Rate.Guards) (writes : List Rate.DarkWrite) (now : Nat) : Option Nat :=
-  Rate.deadline g [] (some (writes.foldl Rate.Meter.write ⟨600, none⟩)) 360 now
+  Rate.deadline g [] (some (writes.foldl (Rate.Meter.write g) ⟨600, none, none⟩)) 360 now
 
 /-- `LDG-64` counts "from the machine's last charged instant where that history gives no start".
 Two postings, an exit and a re-entry move the mark to 840 and the deadline not at all. -/
@@ -4747,6 +4747,29 @@ theorem lost_history_counts_from_the_last_charge :
 @[req "LDG-64"]
 theorem lost_history_cancels_nobody_without_the_last_charge :
     lostHistoryDeadline { Rate.current with startFromLastCharge := false } [] 700 = none := by decide
+
+/-- The same machine through an outage that a return ended at 720, before any later charge. Then the
+history was lost and the rate with it. Its deadline read at `now`, after what the meter wrote in
+between. `startFromLastCharge` is pinned, because the deadline needs it too. -/
+def endedOutageDeadline (g : Rate.Guards) (writes : List Rate.DarkWrite) (now : Nat) : Option Nat :=
+  let g := { g with startFromLastCharge := true }
+  let before := (Rate.Meter.write g ⟨600, none, none⟩ (.posting 700)).returned 720
+  Rate.deadline g [] (some (writes.foldl (Rate.Meter.write g) before)) 360 now
+
+/-- `LDG-64`: "A row of an outage that has ended never gives the start". The start is 720, the end of
+the closed window, before the next posting and after it. -/
+@[req "LDG-64"]
+theorem ended_row_gives_no_start :
+    endedOutageDeadline Rate.current [] 730 = some 1080 ∧
+    endedOutageDeadline Rate.current [.posting 760, .posting 820] 900 = some 1080 := by decide
+
+/-- Without the rule the ended outage's row, from 600, gives the start of the next one, and the
+machine is cancelled 120 early. -/
+@[req "LDG-64"]
+theorem ended_row_cancels_early_without_the_rule :
+    let old := { Rate.current with endedRowGivesNoStart := false }
+    endedOutageDeadline old [] 730 = some 960 ∧
+    endedOutageDeadline old [.posting 760] 900 = some 960 := by decide
 
 /-- Expired evidence never yields a fictional returned interval; equal timestamps retain
 acceptance order, and a transaction clock rollback is clamped. These snapshots do not prove

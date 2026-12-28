@@ -23,7 +23,8 @@ Three rules of the exchange-rate outage left a gap.
   its meaning. A quote with no time, or with one after the pass's reading, is not counted.
 - **Start.** Where history gives no start, each machine's outage starts at its last charged
   instant. The meter's mark moves during an outage, so the `rate_outage` row holds the instant the
-  first such posting moved it from, and the start does not move with the mark.
+  first such posting moved it from, and the start does not move with the mark. *Amended 2026-12-28 by
+  `ADR-0064`: a row whose outage is recorded as ended no longer gives the start.*
 - **Pay-first machines.** The bound does not reach them. They have no deadline and end at their
   paid expiry. This is a default that may be switched later, and `LDG-64` is its only home.
 

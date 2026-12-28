@@ -1598,7 +1598,9 @@ usage cannot be converted to satoshis. A deployment MUST:
   **The posting exception:** a posting discovering a completed outage inserts the subject's
   row already closed by that same rule, using the mark before the posting, or closes an
   existing open row by it. Neither path may reopen a closed row or overwrite an earlier
-  closure. No other event closes the window. The same write supplies `absorbed_seconds` and
+  closure. No other event closes the window. The accepting write of a qualifying return and the
+  posting exception also record that the outage ended, in `STO-37`'s `outage_ended_at` (*added
+  2026-12-28, `ADR-0064`*). The same write supplies `absorbed_seconds` and
   `native_minor` under `STO-37`'s column rule, including insertion already closed.
   A thin or already-stale accepted verdict supplies no qualifying return (`LDG-58`, `LDG-59`).
   *Withdrawn 2026-10-04:* "written with that observation's instant, by that observation's own
@@ -1627,9 +1629,18 @@ usage cannot be converted to satoshis. A deployment MUST:
   NOT move while the outage lasts.** The mark itself does move, because the meter closes
   increments through the outage and charges nothing for them, but the posting that first moves it
   also opens the machine's `rate_outage` row at the mark it moved from (`STO-37`). So the start is
-  the `absorbed_from` of the machine's earliest `rate_outage` row, open or closed, with no
-  `usage_debit` for any later time, and the latest mark where there is no such row, both
-  read in one snapshot. A machine that stops and becomes billable again during the outage keeps
+  the `absorbed_from` of the machine's earliest `rate_outage` row, open or closed, whose outage is
+  not known to have ended. **A row of an outage that has ended never gives the start** (*added
+  2026-12-28, `ADR-0064`*). The outage has ended where the row carries `outage_ended_at` (`STO-37`)
+  or the machine has a `usage_debit` for any later time. A closed row alone does not show it, since an
+  exit closes a row too. Where no row gives the start, it is the latest mark, or the end of the
+  machine's latest closed window where that is later, because that time is already absorbed. All of
+  this is read in one snapshot.
+  **A row that shows neither sign counts as the present outage's**, because the return may have been
+  lost with the history. The machine can then be cancelled too early. The other choice would start
+  the count again at each such loss, and the operator could carry one maximum after another for one
+  machine; this way the time from that row to the deadline is one maximum.
+  A machine that stops and becomes billable again during the outage keeps
   the start its row holds, and starts at its re-entry seed (`LDG-38`) only where it has none. A
   quarantine (`LDG-72`) opens no row and removes none, so a row opened before it still holds the
   start.

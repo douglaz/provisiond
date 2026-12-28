@@ -987,7 +987,9 @@ jobs:
       #     a quote is used past it -- oldest_quote_ends_the_rate on agedQuoteRow;
       #   startFromLastCharge (LDG-64, 2026-12-27, ADR-0061): the lost history gives no start and
       #     no machine a deadline -- lost_history_counts_from_the_last_charge on
-      #     lostHistoryDeadline.
+      #     lostHistoryDeadline;
+      #   endedRowGivesNoStart (LDG-64, 2026-12-28, ADR-0064): the row of an ended outage gives the
+      #     start of the next one -- ended_row_gives_no_start on endedOutageDeadline.
       # The loop reads its rows from stdin, so the build runs with stdin closed and the step
       # counts the rows it passed: a child that swallowed the rest of the list would otherwise
       # exit green having tested one. `set -uo` without `-e`: each row records its own verdict.
@@ -1130,6 +1132,7 @@ jobs:
           Rate|acceptanceBoundary|true|false|delayedAcceptanceTrace
           Rate|stampFromOldestQuote|true|false|agedQuoteRow
           Rate|startFromLastCharge|true|false|lostHistoryDeadline
+          Rate|endedRowGivesNoStart|true|false|endedOutageDeadline
           Fence|graceAtClaim|true|false|graceTrace
           Fence|pauseFundingGrace|true|false|pausedGraceReturn
           Fence|pausedGraceInFence|true|false|pausedGraceRace

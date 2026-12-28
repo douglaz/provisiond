@@ -2432,12 +2432,22 @@ rather than acquiring a default.
       canceller enqueues each machine at its own deadline and not before, and that the worker's
       `OPS-41` decision uses the same instant. A build that counts from the current mark moves
       A's deadline to 19:00; a build that needs a start from history cancels nothing.
+      **An outage that already ended** (*added 2026-12-28, `ADR-0064`*): with the same maximum, let
+      E and F be charged through 10:00, when an outage starts, and keep every source silent. Post
+      the meter at 11:00, let F stop at 11:10, and accept a qualifying return at 11:30. Assert that
+      both rows carry
+      `outage_ended_at` 11:30 and that F's closure did not move. Let F be reported running at 11:40.
+      Before the next posting for either machine, remove every `STO-49` row of the currency and keep the sources silent. Assert that `rate_outage_deadline` is 17:30 for E and
+      17:40 for F, that a posting at 12:00 opens rows from 11:30 and 11:40 and moves neither
+      deadline, and that the sweep and the worker use the same instants. A build that reads the ended
+      rows answers 16:00. Then clear `outage_ended_at` on E's first row, as in a store restored to a
+      time before the return: assert that E's deadline is 16:00.
       **A pay-first machine is not cancelled at the bound**: let its paid period end after the
       outage's deadline. Assert its `rate_outage_deadline` is null, nothing is enqueued for it at
       the deadline, a funding cancellation already queued for it still defers after the deadline,
       an extension is refused `halted` with `rate_unavailable`, and its meter stops at its paid
       expiry under `PRV-51`. An `invoiced_later` machine beside it is cancelled at the deadline.
-      (`LDG-64`, `LDG-65`, `OPS-41`, `OVR-19`, `STO-37`, `PRV-51`, `WIR-11`)
+      (`LDG-64`, `LDG-65`, `OPS-41`, `OVR-19`, `STO-37`, `STO-49`, `PRV-51`, `WIR-11`)
 - [ ] **CNF-185** — **AMENDED 2026-09-02 (twice in one day; read the note).** Metering the same period
       at one-minute and one-hour cadence produces the **identical** total charge — **at a constant
       rate and under a moving one alike**. Rounding is cumulative rather than per tick (`LDG-28`),
