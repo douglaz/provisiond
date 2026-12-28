@@ -615,7 +615,8 @@ flowchart TD
     V -- "present with required<br/>settlement evidence" --> F["Resolved-observed"]
     V -- "present without required<br/>pay-first settlement evidence" --> M
     V -- "not_found inside window<br/>or failed read" --> WAIT
-    V -- "not_found past<br/>visibility window" --> K
+    V -- "not_found past<br/>visibility window,<br/>no unpaid pay-first order" --> K
+    V -- "not_found past<br/>visibility window,<br/>unpaid pay-first order, PRV-51" --> M
     F --> F1{"Was the commitment<br/>already released by OPS-33?"}
     F1 -- "no" --> G["Attach. It becomes the<br/>machine's running commitment"]
     F1 -- "yes" --> H["OPS-36: attach, then route<br/>straight to exhaustion"]
@@ -628,6 +629,7 @@ flowchart TD
 
     E -- "zero, matched order<br/>still in progress, OPS-33" --> WAIT
     E -- "zero, no in-progress match,<br/>authoritative, past the negative window,<br/>no unpaid pay-first order" --> K["Resolved-absent.<br/>Close and release in full"]
+    E -- "zero, no in-progress match,<br/>authoritative, past the negative window,<br/>unpaid pay-first order, PRV-51" --> M
     E -- "zero, no in-progress match,<br/>window not elapsed" --> WAIT
     E -- "more than one" --> L["Duplicate. MUST NOT auto-attach either.<br/>OPS-38, operator remediates"]
     E -- "cannot be made<br/>authoritative" --> M["Unresolved. OPS-31's verbs<br/>are the only road"]
@@ -664,8 +666,9 @@ Before settle-time success or resolution `observed` on a pay-first channel, the 
 apply `PRV-51`'s **Customer settlement** rule.
 
 The second row below never applies by itself to a pay-first create that the provider's record does
-not show paid (*added 2026-12-28, `ADR-0063`*). `PRV-51` says "Only an operator resolves such a
-create `absent`", so that create stays unresolved here and goes to an operator (`OPS-31`).
+not show paid, neither on an empty search nor on a direct read (*added 2026-12-28, `ADR-0063`*).
+`PRV-51` says "Only an operator resolves such a create `absent`", so that create stays unresolved
+here and goes to an operator (`OPS-31`).
 
 | Finding | Resolution | Effect on the commitment |
 |---|---|---|
@@ -686,11 +689,16 @@ finds the machine and the required settlement evidence is complete, the first ro
 visibility window, the operation stays unresolved and resolution retries on its next pass** — a
 Robot order reports `ready` with a server number before the server API lists the machine, and a
 read inside that window is not evidence of absence. **Where it returns `not_found` past the
-window, the operation resolves *absent* — the second row's outcome, reached without waiting for
+window, the operation resolves *absent* (except an unpaid pay-first create, below) — the second
+row's outcome, reached without waiting for
 `OPS-33`'s negative window, because a direct read past the visibility window is authoritative
 where a listing was not**: no machine is attached and the commitment is released in full — with one addition to `LDG-39`, that a setup fee or prepaid first unit (*the unit since 2026-10-08,
 `ADR-0033`*) the provider's own transaction shows was charged becomes the deficiency `LDG-39`'s
 absent row names for it rather than being pretended away.
+**That read does not resolve a pay-first create that the provider's record does not show paid**
+(*added 2026-12-28, `ADR-0063`*): the create stays unresolved and goes to an operator, as stated
+before the table, and the read is evidence for that operator. `OPS-33` still releases the commitment
+on its own terms.
 *Added 2026-09-05, and corrected the same day: a first form invented an "accepted-but-gone"
 outcome, which had no value in `WIR-35`'s closed `resolution` set, no settled status, no `LDG-39`
 row, and ignored the visibility window — so the ordinary Robot create resolved as gone and came

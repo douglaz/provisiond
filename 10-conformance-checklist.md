@@ -1147,9 +1147,9 @@ to strand satoshis that do.
       asked about each address, assert it is asked about neither after the expiry, and neither is
       credited before the operator's recovery. (`LDG-57`, `LDG-51`, `STO-32`)
 - [ ] **CNF-131** — The funding response states, in words a customer would understand, that an
-      expired address still accepts payments the operator will not see, and that paying twice
-      credits twice with no refund. **The disclosure is the control** — there is no mechanism
-      behind it. (`LDG-54`, `LDG-56`, `API-44`)
+      expired address still accepts a payment and, as `API-44` says, "that payment may be lost",
+      and that paying twice credits twice with no refund. **The disclosure is the control** — there
+      is no mechanism behind it. (`LDG-54`, `LDG-56`, `API-44`)
 
 ## Key custody
 
@@ -2292,10 +2292,11 @@ rather than acquiring a default.
 - [ ] **CNF-282** — **An authoritative-empty search is an empty result, not an error.** Present the
       driver with the provider's empty-listing response — for Robot a `404` carrying
       `no transactions found` — and assert it reaches `OPS-27`'s resolved-absent and releases the
-      commitment, and is never surfaced as `DOM-17`'s `not_found`. Both failures end with a
-      customer's satoshis committed behind an order that never landed — which `OPS-31`'s `absent`
-      verb undoes, so the operator can recover it and would see it in the listing. (`PRV-39`,
-      `OPS-27`, `LDG-32`)
+      commitment (for an unpaid pay-first create, only that it is read as an empty result, since
+      `CNF-375` has that create wait for an operator; *added 2026-12-28*), and is never surfaced as
+      `DOM-17`'s `not_found`. Both failures end with a customer's satoshis committed behind an order
+      that never landed — which `OPS-31`'s `absent` verb undoes, so the operator can recover it and
+      would see it in the listing. (`PRV-39`, `OPS-27`, `LDG-32`)
 - [ ] **CNF-283** — **Robot's reported throttle closes the local channel.** Return
       `403 RATE_LIMIT_EXCEEDED` with `interval` on one account's auction order request.
       During the reported interval, each subsequent create there is refused by the
@@ -5280,8 +5281,11 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       shows delivered (*added 2026-12-28*): assert that no resolution pass and no operator verb
       resolves either `observed`, attaches a machine or starts a meter, and that no resolution pass
       resolves an unpaid create `absent`, also where every search is authoritative and returns
-      nothing (`OPS-27`). Restart the engine between a recorded invoice and its payment and assert
-      the payment is accounted for before the create is resolved. Make the provider mark an
+      nothing (`OPS-27`). On a channel with a verified correlator, let the unpaid order name a
+      machine that a direct read past `PRV-36`'s window no longer finds: assert that the pass leaves
+      the create `needs_reconciliation`, and its commitment open until `OPS-33` releases it or an
+      operator resolves the create. Restart the engine between a recorded invoice and its payment and
+      assert the payment is accounted for before the create is resolved. Make the provider mark an
       invoice paid and deliver no machine: assert no second payment, `needs_reconciliation`, no
       customer debit, and the amount paid as an operator deficiency on resolution. Compare a
       paid order first observed delivered at expiry or later with a matching delivery observed
