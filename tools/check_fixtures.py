@@ -161,7 +161,6 @@ REQUIREMENT_RE = re.compile(r"^\*\*([A-Z]+-\d+[a-z]?)\*\*", re.M)
 # These existing literal elisions are not complete inputs. Scope by source and
 # owner as well as exact text; a placeholder in any complete input still fails.
 INLINE_ELISIONS = {
-    ("13-wire-contract.md", "WIR-43", '{"body": "..."}'),
     ("05-persistence.md", "STO-52", '{"operator_ref": "..."}'),
     ("docs/adr/0038-a-network-restriction-is-positive-evidence-from-either-source.md",
      None, '{"status": "restricted", "operator_ref": "..."}'),
