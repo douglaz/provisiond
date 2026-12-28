@@ -336,11 +336,38 @@ operation before the next step begins:
    payer's record shows no payment to any of their hashes pending or succeeded. Here `absent` means
    the unpaid order bought nothing and no machine can come from it; the operator deletes the unpaid
    order where the provider's API can. A new invoice for the same purchase comes only from a new
-   create after that resolution.
+   create after that resolution. Only an operator resolves such a create `absent`: the engine cannot
+   read the payer's record. Where the provider's record stops listing a recorded invoice before such
+   a read was made, an empty listing proves nothing, and only the rule below for an order the
+   provider removed applies (*both added 2026-12-28, `ADR-0063`*).
 7. **Paid but unavailable.** If an invoice is paid but qualifying delivery is missing, the
    create MUST take `needs_reconciliation` and MUST NOT be paid again. A provider action that
    delivers without another payment MAY be used. If the order is resolved absent or abandoned,
    see `LDG-39` for the operator deficiency.
+
+**An unpaid order the provider removed** (*added 2026-12-28, `ADR-0063`*). A provider may remove an
+unpaid order before anyone reads its invoice as expired. Where the provider's record no longer lists
+the order, an operator MAY then resolve the create `absent` (`OPS-31`, `WIR-35`) on evidence from the
+operator's own paying node. All of these are required:
+
+- **Hash.** The evidence names the payment hash the service recorded for the order (`STO-61`), and no
+  recorded provider read lists an invoice with another hash.
+- **Expired.** The invoice's recorded expiry is past by more than the clock margin when the node's
+  record is read. The clock margin is the largest clock difference the deployment accepts between
+  itself and the issuer of an invoice.
+- **No authorization.** The payer holds no open authorization for that hash. The operator withdraws
+  an open one first and reads the node's record after that.
+- **No payment.** The node's complete record holds no payment of that hash that succeeded or can
+  still succeed: none was made, or every one has finally failed. A record that was pruned, restored
+  from an older copy or not read in full leaves the state unknown.
+- **No machine.** The provider's reads, successful, made after the same expiry and margin and past
+  `PRV-36`'s window, show no machine for the order on any ordering channel.
+
+A payment that succeeded, is in flight or has an unknown state refuses the resolution, and so does
+an invoice the provider's record has shown paid. The service MUST NOT resolve such a create by
+itself. The restricted record keeps the evidence with who decided and when. The resolution releases
+the reserve in full and charges nothing. Where the service recorded no invoice there is no hash, and
+this rule is not available.
 
 **Customer settlement.** Settlement or resolution `observed` requires the provider's record of
 the matching invoice paid and retained evidence that delivery was observed strictly before the

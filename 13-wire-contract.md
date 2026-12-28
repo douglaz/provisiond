@@ -955,6 +955,15 @@ the reconciliation verbs `OPS-31` mandates and no endpoint carried (this was the
 (`OPS-27`);
 `{"resolution": "absent", "operator_ref": "opref-7d41ca"}` records that nothing was created and releases
 the commitment (`LDG-32`); `{"resolution": "abandoned", "operator_ref": "opref-7d41cb"}` gives up.
+**`absent` takes one optional member, `payer_evidence`** (*added 2026-12-28, `ADR-0063`*), only for a
+pay-first create whose unpaid order the provider removed; `PRV-51` owns the conditions. For example
+`{"resolution": "absent", "operator_ref": "opref-7d41ce", "payer_evidence": {"payment_hash": "4b1f0c6de2a97358b0c4d1e6f7a8093b5c2d4e6f8091a3b5c7d9e0f1a2b3c4d5", "payment": "none", "no_authorization_since": "2026-12-28T10:00:00Z", "read_at": "2026-12-28T10:05:00Z"}}`.
+All four members are required. `payment` is what the node's complete record shows for that hash:
+`none`, `failed`, `in_flight`, `succeeded` or `unknown`. `no_authorization_since` is the instant from
+which the payer held no open authorization, and `read_at` the instant the node's record was read,
+which MUST NOT be before it or in the future. Where a condition of `PRV-51` is not met, with or
+without this member, the resolution is refused `409` `conflict`, `details.reason: "state"`, and
+changes nothing.
 **AMENDED 2026-09-02 — two more members, for the kinds that act on a machine that already exists —
 install, rescue inventory, power, reverse DNS and delete** (`OPS-31`, `OPS-45`; *this sentence
 omitted rescue inventory until 2026-09-03, four lines above the closed-set paragraph that carries it

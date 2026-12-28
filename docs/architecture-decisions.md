@@ -70,6 +70,7 @@ that followed from them.** They live in `docs/adr/`, and each records what was r
 | `0060` | The forward stress term covers provider accounts the operator declares as paid directly in bitcoin. `LDG-76` owns the calculation and `OVR-19` the declaration |
 | `0061` | A price's age counts from the source quote's own time; an outage with no start in history counts from each machine's last charged instant; the outage bound leaves pay-first machines to end at their paid expiry |
 | `0062` | A solvency check older than a stated maximum age stops minting and purchases until a counted check whose own time is within that age; one snapshot, taken under the tenant's lock, orders a purchase and a halt |
+| `0063` | An operator may end an unpaid pay-first order that the provider removed, on evidence from the paying node; the service resolves no unpaid pay-first create `absent` by itself. `PRV-51` owns the rule |
 
 **Read `ADR-0002` through `ADR-0004` before `12-billing-and-ledger.md`**, and read `ADR-0003`'s
 dissent before treating satoshi denomination as settled. The credential question is settled:

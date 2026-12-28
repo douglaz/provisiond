@@ -627,7 +627,7 @@ flowchart TD
     I --> J["Tenant may still extend-runway subject to LDG-40<br/>LDG-62, until OPS-42's fence"]
 
     E -- "zero, matched order<br/>still in progress, OPS-33" --> WAIT
-    E -- "zero, no in-progress match,<br/>authoritative, past the negative window" --> K["Resolved-absent.<br/>Close and release in full"]
+    E -- "zero, no in-progress match,<br/>authoritative, past the negative window,<br/>no unpaid pay-first order" --> K["Resolved-absent.<br/>Close and release in full"]
     E -- "zero, no in-progress match,<br/>window not elapsed" --> WAIT
     E -- "more than one" --> L["Duplicate. MUST NOT auto-attach either.<br/>OPS-38, operator remediates"]
     E -- "cannot be made<br/>authoritative" --> M["Unresolved. OPS-31's verbs<br/>are the only road"]
@@ -662,6 +662,10 @@ outcomes below:
 
 Before settle-time success or resolution `observed` on a pay-first channel, the system MUST
 apply `PRV-51`'s **Customer settlement** rule.
+
+The second row below never applies by itself to a pay-first create that the provider's record does
+not show paid (*added 2026-12-28, `ADR-0063`*). `PRV-51` says "Only an operator resolves such a
+create `absent`", so that create stays unresolved here and goes to an operator (`OPS-31`).
 
 | Finding | Resolution | Effect on the commitment |
 |---|---|---|

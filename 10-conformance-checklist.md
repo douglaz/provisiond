@@ -5266,7 +5266,11 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       invoice request's reply and assert it is not repeated, the create takes
       `needs_reconciliation`, and resolution `absent` is refused until a provider read after the
       latest expiry of every invoice listed for the order and the payer's record both show them
-      unable to settle. Restart the engine between a recorded invoice and its payment and assert
+      unable to settle. Give an unpaid create an order row that the provider lists and one that it
+      shows delivered (*added 2026-12-28*): assert that no resolution pass and no operator verb
+      resolves either `observed`, attaches a machine or starts a meter, and that no resolution pass
+      resolves an unpaid create `absent`, also where every search is authoritative and returns
+      nothing (`OPS-27`). Restart the engine between a recorded invoice and its payment and assert
       the payment is accounted for before the create is resolved. Make the provider mark an
       invoice paid and deliver no machine: assert no second payment, `needs_reconciliation`, no
       customer debit, and the amount paid as an operator deficiency on resolution. Compare a
@@ -5296,8 +5300,21 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       abandonment creates no deficiency. Then independently establish a payment from retained
       evidence after an uncertain abandonment, at an amount below the parked amount. Assert
       no customer debit, exactly one actual cost through replay and retention, and no duplicate
-      payable or coverage of another charge in the same UTC month. (`PRV-51`, `DOM-19`,
-      `LDG-4`, `LDG-32`, `LDG-39`, `LDG-75`)
+      payable or coverage of another charge in the same UTC month.
+
+      **An unpaid order the provider removed** (*added 2026-12-28, `ADR-0063`*). Record a payable
+      invoice, stop the engine before the invoice's end, and start it once the provider has removed
+      the order with its invoice. Assert that resolution passes leave the create
+      `needs_reconciliation` with its reserve held, and that `absent` without `payer_evidence` is
+      refused. Send `absent` with evidence that shows no payment of the recorded hash: assert that the
+      reserve is released in full, nothing is charged, no deficiency is recorded, and the restricted
+      record holds the evidence, the operator and the time. Repeat once with a payment that finally
+      failed. In fresh runs send the same command for an order the provider's record showed paid, for
+      a payment that succeeded, for one in flight and for one of unknown state; then with another
+      hash, with a node read inside the clock margin, with a node read before the authorization was
+      withdrawn, with a provider read that fails, and with one that shows a machine. Assert each is
+      refused `409` `conflict` with `details.reason: "state"` and changes nothing. (`PRV-51`,
+      `WIR-35`, `STO-61`, `OPS-31`, `OPS-27`, `DOM-19`, `LDG-4`, `LDG-32`, `LDG-39`, `LDG-75`)
 
 ## First-contact account record (`ADR-0051`, added 2026-12-13)
 
