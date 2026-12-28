@@ -686,7 +686,13 @@ not optional hardening — they are the only structural defence there is.
       window elapses, even though the operation remains open, and the sweep keeps searching
       afterwards. (`OPS-33`)
 - [ ] **CNF-88** — The account-wide sweep reports an unrecorded machine to the operator and attaches
-      it to no tenant. (`OPS-32`)
+      it to no tenant. For a pay-first channel whose provider lists an unpaid order as a machine
+      (*added 2026-12-28*), run a complete pass while the create is at work and again while it waits
+      in `needs_reconciliation` with no payment shown: the order is not reported, and a solvency
+      check with nothing else missing is complete. Let only the payer report success: still not
+      reported. Then let the provider's record show the invoice paid while the create stays
+      stopped: it is reported. In a separate run, release the commitment under `OPS-33` with the
+      unpaid order still listed: it is reported. (`OPS-32`, `OPS-33`, `PRV-51`)
 - [ ] **CNF-89** — Resolution columns are write-once; a second resolution of the same record is
       refused. (`STO-19`)
 - [ ] **CNF-90** — **REWRITTEN 2026-08-13** — the old item tested the case `PRV-27` calls
@@ -1098,7 +1104,10 @@ to strand satoshis that do.
 - [ ] **CNF-121** — Two funding requests from one tenant produce two distinct on-chain addresses;
       the same request retried with the same idempotency key produces **one deposit** — same
       invoice, same address. Both halves must hold — the first is the privacy rule, the second is
-      the double-payment rule. (`LDG-50`, `API-45`)
+      the double-payment rule. Make each rail unreachable in turn (*added 2026-12-28*): the request is
+      refused `502` `network` with `retryable: true`, names neither rail and leaves no deposit and
+      no idempotency record, and the same request and key succeed once the rail answers.
+      (`LDG-50`, `API-45`, `API-7`)
 - [ ] **CNF-122** — A payment observed at an expired deposit's address, for a live tenant, is
       credited rather than refused. Expiry ends watching, not resolution. (`LDG-51`, `LDG-54`)
 - [ ] **CNF-123** — Deleting a pending tenant at its time-to-live leaves its deposits intact, and a
@@ -1127,12 +1136,20 @@ to strand satoshis that do.
 - [ ] **CNF-129** — The watch set survives a restart: deposits minted before the process died are
       still being watched after it comes back, and a payment to one of them is credited. Asserted
       by killing the process, not by reading the start-up code. (`STO-32`)
-- [ ] **CNF-130** — The watch set contains no expired deposit. Minting deposits at the rate limit
-      for longer than the expiry window leaves the set bounded rather than growing. (`LDG-57`)
+- [ ] **CNF-130** — The watch set contains no expired deposit: after a deposit's expiry the service
+      makes no request, holds no subscription and keeps no polling entry for it. Minting deposits at
+      the rate limit for longer than the expiry window leaves the set bounded rather than growing.
+      **A late payment that the rail reports without such work is credited** (*added 2026-12-28*).
+      Pay one address on-chain after its deposit expired. Pay another before its expiry while both
+      processes are down, and start them after it. Where one read covers every address of the
+      wallet, assert each payment is credited once to its binding at the stated depth, and that
+      neither deposit's `expires_at` nor its place outside the watch set changes. Where the rail is
+      asked about each address, assert it is asked about neither after the expiry, and neither is
+      credited before the operator's recovery. (`LDG-57`, `LDG-51`, `STO-32`)
 - [ ] **CNF-131** — The funding response states, in words a customer would understand, that an
-      expired address still accepts payments the operator will not see, and that paying twice
-      credits twice with no refund. **The disclosure is the control** — there is no mechanism
-      behind it. (`LDG-54`, `LDG-56`, `API-44`)
+      expired address still accepts a payment and, as `API-44` says, "that payment may be lost",
+      and that paying twice credits twice with no refund. **The disclosure is the control** — there
+      is no mechanism behind it. (`LDG-54`, `LDG-56`, `API-44`)
 
 ## Key custody
 
@@ -2275,10 +2292,11 @@ rather than acquiring a default.
 - [ ] **CNF-282** — **An authoritative-empty search is an empty result, not an error.** Present the
       driver with the provider's empty-listing response — for Robot a `404` carrying
       `no transactions found` — and assert it reaches `OPS-27`'s resolved-absent and releases the
-      commitment, and is never surfaced as `DOM-17`'s `not_found`. Both failures end with a
-      customer's satoshis committed behind an order that never landed — which `OPS-31`'s `absent`
-      verb undoes, so the operator can recover it and would see it in the listing. (`PRV-39`,
-      `OPS-27`, `LDG-32`)
+      commitment (for an unpaid pay-first create, only that it is read as an empty result, since
+      `CNF-375` has that create wait for an operator; *added 2026-12-28*), and is never surfaced as
+      `DOM-17`'s `not_found`. Both failures end with a customer's satoshis committed behind an order
+      that never landed — which `OPS-31`'s `absent` verb undoes, so the operator can recover it and
+      would see it in the listing. (`PRV-39`, `OPS-27`, `LDG-32`)
 - [ ] **CNF-283** — **Robot's reported throttle closes the local channel.** Return
       `403 RATE_LIMIT_EXCEEDED` with `interval` on one account's auction order request.
       During the reported interval, each subsequent create there is refused by the
@@ -2415,12 +2433,22 @@ rather than acquiring a default.
       canceller enqueues each machine at its own deadline and not before, and that the worker's
       `OPS-41` decision uses the same instant. A build that counts from the current mark moves
       A's deadline to 19:00; a build that needs a start from history cancels nothing.
+      **An outage that already ended** (*added 2026-12-28, `ADR-0064`*): with the same maximum, let
+      E and F be charged through 10:00, when an outage starts, and keep every source silent. Post
+      the meter at 11:00, let F stop at 11:10, and accept a qualifying return at 11:30. Assert that
+      both rows carry
+      `outage_ended_at` 11:30 and that F's closure did not move. Let F be reported running at 11:40.
+      Before the next posting for either machine, remove every `STO-49` row of the currency and keep the sources silent. Assert that `rate_outage_deadline` is 17:30 for E and
+      17:40 for F, that a posting at 12:00 opens rows from 11:30 and 11:40 and moves neither
+      deadline, and that the sweep and the worker use the same instants. A build that reads the ended
+      rows answers 16:00. Then clear `outage_ended_at` on E's first row, as in a store restored to a
+      time before the return: assert that E's deadline is 16:00.
       **A pay-first machine is not cancelled at the bound**: let its paid period end after the
       outage's deadline. Assert its `rate_outage_deadline` is null, nothing is enqueued for it at
       the deadline, a funding cancellation already queued for it still defers after the deadline,
       an extension is refused `halted` with `rate_unavailable`, and its meter stops at its paid
       expiry under `PRV-51`. An `invoiced_later` machine beside it is cancelled at the deadline.
-      (`LDG-64`, `LDG-65`, `OPS-41`, `OVR-19`, `STO-37`, `PRV-51`, `WIR-11`)
+      (`LDG-64`, `LDG-65`, `OPS-41`, `OVR-19`, `STO-37`, `STO-49`, `PRV-51`, `WIR-11`)
 - [ ] **CNF-185** — **AMENDED 2026-09-02 (twice in one day; read the note).** Metering the same period
       at one-minute and one-hour cadence produces the **identical** total charge — **at a constant
       rate and under a moving one alike**. Rounding is cumulative rather than per tick (`LDG-28`),
@@ -5249,8 +5277,15 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       invoice request's reply and assert it is not repeated, the create takes
       `needs_reconciliation`, and resolution `absent` is refused until a provider read after the
       latest expiry of every invoice listed for the order and the payer's record both show them
-      unable to settle. Restart the engine between a recorded invoice and its payment and assert
-      the payment is accounted for before the create is resolved. Make the provider mark an
+      unable to settle. Give an unpaid create an order row that the provider lists and one that it
+      shows delivered (*added 2026-12-28*): assert that no resolution pass and no operator verb
+      resolves either `observed`, attaches a machine or starts a meter, and that no resolution pass
+      resolves an unpaid create `absent`, also where every search is authoritative and returns
+      nothing (`OPS-27`). On a channel with a verified correlator, let the unpaid order name a
+      machine that a direct read past `PRV-36`'s window no longer finds: assert that the pass leaves
+      the create `needs_reconciliation`, and its commitment open until `OPS-33` releases it or an
+      operator resolves the create. Restart the engine between a recorded invoice and its payment and
+      assert the payment is accounted for before the create is resolved. Make the provider mark an
       invoice paid and deliver no machine: assert no second payment, `needs_reconciliation`, no
       customer debit, and the amount paid as an operator deficiency on resolution. Compare a
       paid order first observed delivered at expiry or later with a matching delivery observed
@@ -5271,13 +5306,29 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       stopped reading in grace, the meter
       stops at the recorded expiry, and any remaining commitment releases only on confirmed
       absence and attachment release. Assert credit returned on delete reduces no recorded cost
-      and credits no tenant. Release a create commitment while its invoice is still payable,
+      and credits no tenant. Lose the reply of a delete the provider did not act on and keep the
+      machine listed past `PRV-36`'s window (*added 2026-12-28*): assert the delete stays
+      `needs_reconciliation`, no second delete request is sent, and only an operator's resolution
+      and a new delete request end the machine (`PRV-13`). Release a create commitment while its invoice is still payable,
       abandon the create and confirm the original operation can retire. Assert an unpaid
       abandonment creates no deficiency. Then independently establish a payment from retained
       evidence after an uncertain abandonment, at an amount below the parked amount. Assert
       no customer debit, exactly one actual cost through replay and retention, and no duplicate
-      payable or coverage of another charge in the same UTC month. (`PRV-51`, `DOM-19`,
-      `LDG-4`, `LDG-32`, `LDG-39`, `LDG-75`)
+      payable or coverage of another charge in the same UTC month.
+
+      **An unpaid order the provider removed** (*added 2026-12-28, `ADR-0063`*). Record a payable
+      invoice, stop the engine before the invoice's end, and start it once the provider has removed
+      the order with its invoice. Assert that resolution passes leave the create
+      `needs_reconciliation` with its reserve held, and that `absent` without `payer_evidence` is
+      refused. Send `absent` with evidence that shows no payment of the recorded hash: assert that the
+      reserve is released in full, nothing is charged, no deficiency is recorded, and the restricted
+      record holds the evidence, the operator and the time. Repeat once with a payment that finally
+      failed. In fresh runs send the same command for an order the provider's record showed paid, for
+      a payment that succeeded, for one in flight and for one of unknown state; then with another
+      hash, with a node read inside the clock margin, with a node read before the authorization was
+      withdrawn, with a provider read that fails, and with one that shows a machine. Assert each is
+      refused `409` `conflict` with `details.reason: "state"` and changes nothing. (`PRV-51`,
+      `WIR-35`, `STO-61`, `OPS-31`, `OPS-27`, `DOM-19`, `LDG-4`, `LDG-32`, `LDG-39`, `LDG-75`)
 
 ## First-contact account record (`ADR-0051`, added 2026-12-13)
 

@@ -2354,14 +2354,14 @@ theorem second_rail_suppressed_by_deposit_key :
     w.entries.length = 1 ∧ sumFor t1 w.entries = 60000 ∧
     w.tenants = [{ id := t1, status := .pending }] := by decide
 
-/-- The deposit expires at 100; at 100 the watcher sees a settlement and then the same payment
-is brought to the operator's attention. -/
+/-- The deposit expires at 100; at 100 the deposit's own watch would see a settlement, and then the
+same payment is found late, by a read of the whole wallet or by the operator. -/
 def expiryTrace : List Funding.Event :=
   [.enrol t1, .mint d1 t1 100, .advance 100, .settle d1 ⟨31⟩ .onchain 5000,
    .lateOnchain d1 ⟨31⟩ 5000]
 
-/-- Expiry in its two senses: the watcher credits nothing at the expired deposit (`LDG-57`), and
-the same payment noticed later is credited to the tenant the binding names (`LDG-51`). -/
+/-- Expiry in its two senses: no work for the expired deposit credits it (`LDG-57`), and
+the same payment noticed without that work is credited to the tenant the binding names (`LDG-51`). -/
 @[req "LDG-51"]
 theorem expiry_ends_watching_not_binding :
     (Funding.run Funding.current fundWorld (expiryTrace.take 4)).entries.length = 0 ∧
@@ -4733,20 +4733,53 @@ theorem whole_bound_outlives_its_quotes :
 /-- An outage with no stored row and a maximum of 360, for a machine last charged through 600: its
 deadline read at `now`, after what the meter wrote in between. -/
 def lostHistoryDeadline (g : Rate.Guards) (writes : List Rate.DarkWrite) (now : Nat) : Option Nat :=
-  Rate.deadline g [] (some (writes.foldl Rate.Meter.write ⟨600, none⟩)) 360 now
+  Rate.deadline g [] (some (writes.foldl (Rate.Meter.write g) ⟨600, none, none⟩)) 360 now
 
 /-- `LDG-64` counts "from the machine's last charged instant where that history gives no start".
 Two postings, an exit and a re-entry move the mark to 840 and the deadline not at all. -/
 @[req "LDG-64"]
 theorem lost_history_counts_from_the_last_charge :
     lostHistoryDeadline Rate.current [] 700 = some 960 ∧
-    lostHistoryDeadline Rate.current [.posting 720, .posting 780, .posting 810, .seed 840] 900 =
+    lostHistoryDeadline Rate.current [.posting 720, .posting 780, .exit 810, .seed 840] 900 =
       some 960 := by decide
 
 /-- Without that rule the outage has no start and no deadline, and the bound cancels nobody. -/
 @[req "LDG-64"]
 theorem lost_history_cancels_nobody_without_the_last_charge :
     lostHistoryDeadline { Rate.current with startFromLastCharge := false } [] 700 = none := by decide
+
+/-- The same machine through an outage that a return ended at 690, before any later charge. Then the
+history was lost and the rate with it. `during` is what the meter wrote in the outage that ended,
+`after` what it wrote since. Its deadline read at `now`. `startFromLastCharge` is pinned, because the
+deadline needs it too. -/
+def endedOutageDeadline (g : Rate.Guards) (during after : List Rate.DarkWrite) (now : Nat) :
+    Option Nat :=
+  let g := { g with startFromLastCharge := true }
+  let before := (during.foldl (Rate.Meter.write g) ⟨600, none, none⟩).returned 690
+  Rate.deadline g [] (some (after.foldl (Rate.Meter.write g) before)) 360 now
+
+/-- `LDG-64`: "A row of an outage that has ended never gives the start". For a machine that ran through
+the return the start is 690, the end of the window the return closed, before the next posting and
+after it. A machine that stopped at 670 keeps that as its window's end, so the start is 670 until it
+runs again at 700, and 700 from then on. -/
+@[req "LDG-64"]
+theorem ended_row_gives_no_start :
+    endedOutageDeadline Rate.current [.posting 660] [] 695 = some 1050 ∧
+    endedOutageDeadline Rate.current [.posting 660] [.posting 720, .posting 780] 800 = some 1050 ∧
+    endedOutageDeadline Rate.current [.posting 660, .exit 670] [] 695 = some 1030 ∧
+    endedOutageDeadline Rate.current [.posting 660, .exit 670] [.seed 700] 710 = some 1060 ∧
+    endedOutageDeadline Rate.current [.posting 660, .exit 670] [.seed 700, .posting 720] 800 =
+      some 1060 := by decide
+
+/-- Without the rule the ended outage's row, from 600, gives the start of the next one, and both
+machines are cancelled early, at 960. -/
+@[req "LDG-64"]
+theorem ended_row_cancels_early_without_the_rule :
+    let old := { Rate.current with endedRowGivesNoStart := false }
+    endedOutageDeadline old [.posting 660] [] 695 = some 960 ∧
+    endedOutageDeadline old [.posting 660] [.posting 720] 800 = some 960 ∧
+    endedOutageDeadline old [.posting 660, .exit 670] [.seed 700, .posting 720] 800 = some 960 := by
+  decide
 
 /-- Expired evidence never yields a fictional returned interval; equal timestamps retain
 acceptance order, and a transaction clock rollback is clamped. These snapshots do not prove
@@ -5526,6 +5559,30 @@ theorem unsettleable_invoice_resolves_absent :
     (payFirstRun payFirstGuardsOn (toRecordedInvoice ++
       [.decideInvoice true 90, .restart, .resolve .absent [⟨7, 400, false⟩] 400 []])).resolution =
       none := by decide
+
+/-- An unpaid order the provider removed: the invoice for hash 7 expired at 400, the provider lists
+nothing, and the operator resolves `absent` with this evidence. The resolution, whether the
+commitment is still open, the ledger and the deficiency. -/
+def removedOrder (node : Option PayFirst.NodeEvidence) :
+    Option PayFirstPilot.Resolution × Bool × Int × Nat :=
+  let s := payFirstRun payFirstGuardsOn (toRecordedInvoice ++
+    [.decideInvoice true 90, .restart, .resolve .absent [] 700 [] none node])
+  (s.resolution, s.commitmentOpen, s.ledger, s.deficiencyMsat)
+
+/-- `PRV-51`: "The resolution releases the reserve in full and charges nothing." No payment and a
+finally failed one both resolve. No evidence, a payment that succeeded, is in flight or is unknown,
+another hash, a read inside the clock margin, a read before the authorization was withdrawn and a
+provider read that shows a machine each change nothing. -/
+@[req "PRV-51"]
+theorem removed_order_resolves_only_on_node_evidence :
+    let ok : PayFirst.NodeEvidence := ⟨7, .none, 500, 600, 100, true⟩
+    removedOrder (some ok) = (some .absent, false, 0, 0) ∧
+    removedOrder (some { ok with payment := .failed }) = (some .absent, false, 0, 0) ∧
+    ([none, some { ok with payment := .succeeded }, some { ok with payment := .inFlight },
+      some { ok with payment := .unknown }, some { ok with hash := 8 },
+      some { ok with readAt := 500 }, some { ok with noAuthorizationSince := 601 },
+      some { ok with machineAbsent := false }].all
+        fun e => removedOrder e == (none, true, 0, 0)) = true := by decide
 
 /-- A paid, delivered and settled create whose machine is deleted, with 5,000 satoshis of unused
 paid time returned as provider credit. The tenant's ledger. -/

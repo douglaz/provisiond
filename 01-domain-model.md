@@ -632,7 +632,7 @@ One closed set of error kinds, used by drivers, the rescue engine, and the API a
 | `authentication` | Caller or provider credential rejected | 401 |
 | `rate_limited` | Caller or provider throttled | 429 |
 | `provider` | Provider returned an error response | 502 |
-| `network` | Transport failure reaching the provider | 502 |
+| `network` | Transport failure reaching the provider, or a payment rail while a deposit is minted (`API-7`; the second *added 2026-12-28*) | 502 |
 | `timeout` | Operation exceeded its deadline | 502 |
 | `integrity` | Digest or host-key verification failed | 422 |
 | `internal` | Defect in this system | 500 |

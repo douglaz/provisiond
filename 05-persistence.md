@@ -1197,7 +1197,9 @@ from the deposit, which may legitimately produce two credits (`LDG-55`).
 **STO-32** The **watch set MUST be derived by query, not maintained by hand** — the unexpired rows
 of `deposits`, re-derived on start-up. A watch list assembled incrementally as deposits are minted
 loses its contents on restart, and the failure is silent: payments to forgotten addresses simply
-never arrive, and no error is raised by anything.
+never arrive, and no error is raised by anything. The set holds the deposits that get work of their
+own, which is what `LDG-57` bounds; one read of the whole wallet is not an entry in it
+(*clarified 2026-12-28*).
 
 ### `funding_health`
 
@@ -1285,6 +1287,13 @@ placement of that absorbed window in time**, required wherever `absorbed_seconds
 read by `LDG-38` to
 apportion a window that straddles a period or increment boundary; `LDG-38` holds why `LDG-64`'s
 deadline cannot serve as its end),
+`outage_ended_at` (**nullable**; *added 2026-12-28, `ADR-0064`*; the `accepted_at` of the qualifying
+return that ended the row's outage, null while none is recorded and on every other cause. The
+accepting write of a qualifying return MUST set it on every `rate_outage` row of its currency where
+it is null and `absorbed_from` is earlier, including a row an exit already closed. A posting that
+inserts or closes a row under `LDG-64`'s posting exception sets it on that row in the same write. It is
+written once and changes no other column. A migration that adds it MUST set it where the stored
+history shows the return, and otherwise leave it null; `LDG-64` owns what a null means to a reader),
 `rate_num`, `rate_den` (**nullable**; the rate in force
 when the record was opened; per-record presence and permanent nullability are owned by
 `LDG-66`; pointer amended 2026-10-04, `pv-gip.39`, T8),
@@ -1318,7 +1327,9 @@ deployment-wide. Open means what `OPS-41`'s guard says: `absorbed_until IS NULL`
 increment, including a completed outage when a rate exists at posting time. Its first posting
 that finds such a span without that subject's row for that outage and billable span, including
 an exit posting (`LDG-38`), opens it as a **conditional insert guarded on that absence**.
-The guard includes already closed rows: a repeat posting MUST NOT duplicate or reopen one.
+The guard includes already closed rows: a repeat posting MUST NOT duplicate or reopen one. Where the
+history gives no start, a row that carries `outage_ended_at` belongs to an earlier outage and does
+not prevent a new one (*added 2026-12-28, `ADR-0064`*).
 Concurrent postings for the same span use the same row, including one computing staleness and
 one after a pass found the window thin. For insertion already closed and for a posting discovering a qualifying return on stamped
 history, see `LDG-64`'s close bullet.
@@ -1351,8 +1362,9 @@ outage — the newest goes stale, and a later pass accepts one observation into 
 the replay returns the first instant, which those per-writer formulas did not. A late opening
 changes no bill: `LDG-38`'s apportioning reads the persisted `absorbed_from`, not the moment it was
 written. **The subject row starts at `max(currency outage start, the subject's latest mark)`**
-(`LDG-72`; amended 2026-10-08, `ADR-0033`), and at the latest mark alone where the history gives
-no currency outage start (`LDG-64`; *added 2026-12-27, `ADR-0061`*). For the seed value, `LDG-38` owns the rule:
+(`LDG-72`; amended 2026-10-08, `ADR-0033`). Where the history gives no currency outage start, it
+starts at the latest mark, or at the end of the subject's latest closed window where that is later
+(`LDG-64`; *added 2026-12-27, `ADR-0061`; the closed window added 2026-12-28, `ADR-0064`*). For the seed value, `LDG-38` owns the rule:
 "an unpaid first seed MUST write it at the seed instant" and "No mark is ever written ahead of
 now except an eligible first seed's mark at the paid unit's end". For example, with a currency
 outage starting at 10, an unpaid machine attached and seeded at 30 has mark 30: a tick at 60

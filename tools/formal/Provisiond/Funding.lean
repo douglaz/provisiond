@@ -29,9 +29,10 @@ first credit — the case the ledger key cannot see, since the target tenant's l
 The `.deposit` key is the one the record does not save: the second rail's reference is new.
 
 Expiry, in its two senses. `LDG-57`: "A deployment MUST watch only unexpired deposits'
-addresses" — `Deposit.watched`, what `settle` (the watcher) reads. `LDG-51`: "Expiry ends
-watching; the binding outlives it" — `lateOnchain` is a payment "brought to the operator's
-attention" after expiry, credited through the same binding. `LDG-54`: "A Lightning invoice
+addresses" — `Deposit.watched`, what `settle`, the work done for one deposit, reads. `LDG-51`:
+"Expiry ends watching; the binding outlives it" — `lateOnchain` is a payment after expiry, "brought
+to the operator's attention" or found by a read that covers the whole wallet, credited through the
+same binding. `LDG-54`: "A Lightning invoice
 enforces its own expiry: after it, the payment cannot be made" — so no late Lightning event
 exists, and `lightning_paid_before_expiry` is the invariant.
 
@@ -625,9 +626,10 @@ inductive Event
   | enrol (t : TenantId)
   /-- `LDG-46`: one deposit, for a live tenant, with its expiry. -/
   | mint (d : DepositId) (t : TenantId) (expiresAt : Nat)
-  /-- The watcher observed a settlement at a watched deposit. -/
+  /-- The work done for one deposit observed a settlement at it while it was watched. -/
   | settle (d : DepositId) (ref : PaymentRef) (rail : Rail) (sats : Int)
-  /-- `LDG-51`: an on-chain payment at an expired deposit, "brought to the operator's attention". -/
+  /-- `LDG-51`: an on-chain payment at an expired deposit, "brought to the operator's attention" or
+  found by a read that covers the whole wallet (`LDG-57`). -/
   | lateOnchain (d : DepositId) (ref : PaymentRef) (sats : Int)
   /-- `API-34`'s time-to-live reached the tenant. -/
   | reap (t : TenantId)
@@ -920,7 +922,10 @@ theorem settle_idempotent (p : Params) (hp : p.keyFrom = .payment) (w : World) (
 
 /-! ## Expiry: watching ends, the binding does not -/
 
-/-- `LDG-57`: the watcher credits nothing at an expired deposit — the settlement is not observed. -/
+/-- `LDG-57`: no work is done for an expired deposit, so that work observes no settlement at it. An
+on-chain payment the rail reports without such work is `lateOnchain`'s. A Lightning settlement from
+before the expiry can also be replayed after it, since `STO-31` says "a node replays invoice
+settlements on reconnect", and the model does not have that case. -/
 @[req "LDG-57"]
 theorem settle_only_while_watched (p : Params) (w : World) (d : DepositId) (dep : Deposit)
     (hd : w.findDeposit d = some dep) (h : dep.watched w.now = false)

@@ -320,7 +320,10 @@ operation before the next step begins:
    submission. An uncertain submission
    remains pending until the payer establishes whether it settled or can still settle. The
    operator retains the authorization and payment evidence outside the engine and references it
-   on operator resolution. The operator pays the invoice and routing fee with business funds.
+   on operator resolution. The payer, the program or person that pays the invoice, MUST keep its own
+   record of each payment: the operation, the payment hash, the amount approved, the amount paid, the
+   fee and the time. That record is outside the service's ledger; it is evidence and never a posting
+   (*added 2026-12-28*). The operator pays the invoice and routing fee with business funds.
 5. **Paid.** The create treats the invoice as paid only on the provider's record showing it paid;
    the payer's report alone does not.
 6. **No second invoice.** The engine never requests a second invoice for an order. After step 1's
@@ -333,11 +336,38 @@ operation before the next step begins:
    payer's record shows no payment to any of their hashes pending or succeeded. Here `absent` means
    the unpaid order bought nothing and no machine can come from it; the operator deletes the unpaid
    order where the provider's API can. A new invoice for the same purchase comes only from a new
-   create after that resolution.
+   create after that resolution. Only an operator resolves such a create `absent`: the engine cannot
+   read the payer's record. Where the provider's record stops listing a recorded invoice before such
+   a read was made, an empty listing proves nothing, and only the rule below for an order the
+   provider removed applies (*both added 2026-12-28, `ADR-0063`*).
 7. **Paid but unavailable.** If an invoice is paid but qualifying delivery is missing, the
    create MUST take `needs_reconciliation` and MUST NOT be paid again. A provider action that
    delivers without another payment MAY be used. If the order is resolved absent or abandoned,
    see `LDG-39` for the operator deficiency.
+
+**An unpaid order the provider removed** (*added 2026-12-28, `ADR-0063`*). A provider may remove an
+unpaid order before anyone reads its invoice as expired. Where the provider's record no longer lists
+the order, an operator MAY then resolve the create `absent` (`OPS-31`, `WIR-35`) on evidence from the
+operator's own paying node. All of these are required:
+
+- **Hash.** The evidence names the payment hash the service recorded for the order (`STO-61`), and no
+  recorded provider read lists an invoice with another hash.
+- **Expired.** The invoice's recorded expiry is past by more than the clock margin when the node's
+  record is read. The clock margin is the largest clock difference the deployment accepts between
+  itself and the issuer of an invoice.
+- **No authorization.** The payer holds no open authorization for that hash. The operator withdraws
+  an open one first and reads the node's record after that.
+- **No payment.** The node's complete record holds no payment of that hash that succeeded or can
+  still succeed: none was made, or every one has finally failed. A record that was pruned, restored
+  from an older copy or not read in full leaves the state unknown.
+- **No machine.** The provider's reads, successful, made after the same expiry and margin and past
+  `PRV-36`'s window, show no machine for the order on any ordering channel.
+
+A payment that succeeded, is in flight or has an unknown state refuses the resolution, and so does
+an invoice the provider's record has shown paid. The service MUST NOT resolve such a create by
+itself. The restricted record keeps the evidence with who decided and when. The resolution releases
+the reserve in full and charges nothing. Where the service recorded no invoice there is no hash, and
+this rule is not available.
 
 **Customer settlement.** Settlement or resolution `observed` requires the provider's record of
 the matching invoice paid and retained evidence that delivery was observed strictly before the
@@ -418,6 +448,15 @@ API call is a business error, not a missing feature.
 *Amended 2026-12-13 (`ADR-0050`): a pay-first machine's paid expiry is its effective cancellation
 date in the second shape, and a provider that queues a delete has not completed it until a read
 shows the machine absent; `PRV-51` owns both, and its credit-on-delete rule.*
+
+**The service does not complete a pay-first delete whose reply was lost** (*added 2026-12-28*). A
+provider that queues a delete can go on showing the machine, so a read that shows it does not say
+what became of the request, and `PRV-36`'s "Beyond the window, a read still showing the pre-mutation
+state resolves the mutation as *not applied*" does not settle this delete. While the machine is
+there the delete MUST stay `needs_reconciliation`, and the service sends no second request
+(`OPS-12`). To end the machine before its paid expiry takes an operator's resolution (`OPS-31`) and
+then a second delete request. A read that shows the machine absent is evidence as it is for any
+delete. The meter runs meanwhile as `LDG-38` has it.
 
 **Amended 2026-10-11 (`ADR-0037`, Q22).** After an accepted cancellation returns an effective
 date, the driver MUST read that machine once on its known provider account and external identity.
@@ -1342,7 +1381,8 @@ reply arrives. **A read showing the post-mutation state is evidence at any time,
 reverted by a later
 contrary read** — reads flap in both directions, and a resolution already reached on absence is not
 undone by a stale read. Beyond the window, a read still showing the pre-mutation state resolves
-the mutation as *not applied*.
+the mutation as *not applied*. For the one exception, a pay-first delete whose reply was lost, see
+`PRV-13` (*added 2026-12-28*).
 
 *Amended 2026-10-09 (`ADR-0037`, Q13): the visibility clock starts when the mutation call's
 wait ends, including the lost-reply deadline, while `STO-53` retains its dispatch-to-observation

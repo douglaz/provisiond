@@ -605,7 +605,7 @@ flowchart TD
     C1 -- "mutation history<br/>for this id" --> DONE2["settle on the action record"]
     C1 -- "resource read only" --> C2{"Has PRV-36's visibility<br/>window elapsed?"}
     C2 -- "no" --> WAIT["Not evidence.<br/>Stay pending, do not read again yet"]
-    C2 -- "yes, still present" --> NOTAPPLIED["not applied"]
+    C2 -- "yes, still present" --> NOTAPPLIED["not applied, except a pay-first<br/>delete with a lost reply, PRV-13"]
     C2 -- "post-mutation state seen" --> DONE3["applied.<br/>Never reverted by a later read"]
 
     B -- "yes" --> D["Search the correlator on<br/>EVERY ordering channel, PRV-38.<br/>Union over channels"]
@@ -615,7 +615,8 @@ flowchart TD
     V -- "present with required<br/>settlement evidence" --> F["Resolved-observed"]
     V -- "present without required<br/>pay-first settlement evidence" --> M
     V -- "not_found inside window<br/>or failed read" --> WAIT
-    V -- "not_found past<br/>visibility window" --> K
+    V -- "not_found past<br/>visibility window,<br/>no unpaid pay-first order" --> K
+    V -- "not_found past<br/>visibility window,<br/>unpaid pay-first order, PRV-51" --> M
     F --> F1{"Was the commitment<br/>already released by OPS-33?"}
     F1 -- "no" --> G["Attach. It becomes the<br/>machine's running commitment"]
     F1 -- "yes" --> H["OPS-36: attach, then route<br/>straight to exhaustion"]
@@ -627,7 +628,8 @@ flowchart TD
     I --> J["Tenant may still extend-runway subject to LDG-40<br/>LDG-62, until OPS-42's fence"]
 
     E -- "zero, matched order<br/>still in progress, OPS-33" --> WAIT
-    E -- "zero, no in-progress match,<br/>authoritative, past the negative window" --> K["Resolved-absent.<br/>Close and release in full"]
+    E -- "zero, no in-progress match,<br/>authoritative, past the negative window,<br/>no unpaid pay-first order" --> K["Resolved-absent.<br/>Close and release in full"]
+    E -- "zero, no in-progress match,<br/>authoritative, past the negative window,<br/>unpaid pay-first order, PRV-51" --> M
     E -- "zero, no in-progress match,<br/>window not elapsed" --> WAIT
     E -- "more than one" --> L["Duplicate. MUST NOT auto-attach either.<br/>OPS-38, operator remediates"]
     E -- "cannot be made<br/>authoritative" --> M["Unresolved. OPS-31's verbs<br/>are the only road"]
@@ -663,6 +665,11 @@ outcomes below:
 Before settle-time success or resolution `observed` on a pay-first channel, the system MUST
 apply `PRV-51`'s **Customer settlement** rule.
 
+The second row below never applies by itself to a pay-first create that the provider's record does
+not show paid, neither on an empty search nor on a direct read (*added 2026-12-28, `ADR-0063`*).
+`PRV-51` says "Only an operator resolves such a create `absent`", so that create stays unresolved
+here and goes to an operator (`OPS-31`).
+
 | Finding | Resolution | Effect on the commitment |
 |---|---|---|
 | Exactly one resource across every channel, confirmed and with the required settlement evidence | **Resolved-observed.** Attach it and complete the operation as though it had succeeded. | Becomes the machine's running commitment (`OPS-36` where it was already released) |
@@ -682,11 +689,16 @@ finds the machine and the required settlement evidence is complete, the first ro
 visibility window, the operation stays unresolved and resolution retries on its next pass** — a
 Robot order reports `ready` with a server number before the server API lists the machine, and a
 read inside that window is not evidence of absence. **Where it returns `not_found` past the
-window, the operation resolves *absent* — the second row's outcome, reached without waiting for
+window, the operation resolves *absent* (except an unpaid pay-first create, below) — the second
+row's outcome, reached without waiting for
 `OPS-33`'s negative window, because a direct read past the visibility window is authoritative
 where a listing was not**: no machine is attached and the commitment is released in full — with one addition to `LDG-39`, that a setup fee or prepaid first unit (*the unit since 2026-10-08,
 `ADR-0033`*) the provider's own transaction shows was charged becomes the deficiency `LDG-39`'s
 absent row names for it rather than being pretended away.
+**That read does not resolve a pay-first create that the provider's record does not show paid**
+(*added 2026-12-28, `ADR-0063`*): the create stays unresolved and goes to an operator, as stated
+before the table, and the read is evidence for that operator. `OPS-33` still releases the commitment
+on its own terms.
 *Added 2026-09-05, and corrected the same day: a first form invented an "accepted-but-gone"
 outcome, which had no value in `WIR-35`'s closed `resolution` set, no settled status, no `LDG-39`
 row, and ignored the visibility window — so the ordinary Robot create resolved as gone and came
@@ -1815,6 +1827,18 @@ a 100% false-positive rate on the dedicated product line this specification exis
 unrecorded machine MUST NOT be auto-attached to any tenant (`OPS-29`); it is reported to the
 operator. *The word was "unclaimed" until 2026-09-12; "claim" now names the queue take (`OPS-5`),
 and this is the adopt sense `CONTEXT.md` flags.*
+
+**A pay-first order that shows no payment is not an unrecorded machine** (*added 2026-12-28*). A
+provider can list an order as a machine before the order is paid (`PRV-51`). While the commitment of
+the order's create is open, a listed machine that the create's record names is left out of the report
+in two cases: the create is still at work, or it waits in `needs_reconciliation` with nothing that
+shows a payment. The commitment holds the cost, and the order makes no solvency check incomplete
+(`LDG-40`). An order *shows a payment* where the evidence retained under `PRV-51` has any of these: the
+provider's record of an invoice of that order paid, an observed delivery, or a settlement outside the
+approved payer. `PRV-51` says "the payer's report alone does not" make an invoice paid, and it does
+not here. **An order that shows a payment while its create has stopped MUST be reported**: the
+operator has paid for a machine that no row records. So MUST an order still listed after `OPS-33`
+released its commitment.
 
 It was raised from SHOULD because `OPS-33` releases a customer's commitment on the promise that a
 late-appearing machine will be *detected as the operator's own problem*. A MUST that gives money

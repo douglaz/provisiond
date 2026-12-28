@@ -1598,7 +1598,9 @@ usage cannot be converted to satoshis. A deployment MUST:
   **The posting exception:** a posting discovering a completed outage inserts the subject's
   row already closed by that same rule, using the mark before the posting, or closes an
   existing open row by it. Neither path may reopen a closed row or overwrite an earlier
-  closure. No other event closes the window. The same write supplies `absorbed_seconds` and
+  closure. No other event closes the window. The accepting write of a qualifying return and the
+  posting exception also record that the outage ended, in `STO-37`'s `outage_ended_at` (*added
+  2026-12-28, `ADR-0064`*). The same write supplies `absorbed_seconds` and
   `native_minor` under `STO-37`'s column rule, including insertion already closed.
   A thin or already-stale accepted verdict supplies no qualifying return (`LDG-58`, `LDG-59`).
   *Withdrawn 2026-10-04:* "written with that observation's instant, by that observation's own
@@ -1627,9 +1629,18 @@ usage cannot be converted to satoshis. A deployment MUST:
   NOT move while the outage lasts.** The mark itself does move, because the meter closes
   increments through the outage and charges nothing for them, but the posting that first moves it
   also opens the machine's `rate_outage` row at the mark it moved from (`STO-37`). So the start is
-  the `absorbed_from` of the machine's earliest `rate_outage` row, open or closed, with no
-  `usage_debit` for any later time, and the latest mark where there is no such row, both
-  read in one snapshot. A machine that stops and becomes billable again during the outage keeps
+  the `absorbed_from` of the machine's earliest `rate_outage` row, open or closed, whose outage is
+  not known to have ended. **A row of an outage that has ended never gives the start** (*added
+  2026-12-28, `ADR-0064`*). The outage has ended where the row carries `outage_ended_at` (`STO-37`)
+  or the machine has a `usage_debit` for any later time. A closed row alone does not show it, since an
+  exit closes a row too. Where no row gives the start, it is the latest mark, or the end of the
+  machine's latest closed window where that is later, because that time is already absorbed. All of
+  this is read in one snapshot.
+  **A row that shows neither sign counts as the present outage's**, because the return may have been
+  lost with the history. The machine can then be cancelled too early. The other choice would start
+  the count again at each such loss, and the operator could carry one maximum after another for one
+  machine; this way the time from that row to the deadline is one maximum.
+  A machine that stops and becomes billable again during the outage keeps
   the start its row holds, and starts at its re-entry seed (`LDG-38`) only where it has none. A
   quarantine (`LDG-72`) opens no row and removes none, so a row opened before it still holds the
   start.
@@ -1803,7 +1814,17 @@ funding affordable.** A deployment MUST watch only unexpired deposits' addresses
 bounded by *mint rate × expiry window* regardless of how long an attacker persists. Retaining the
 expired binding is a storage question and a cheap one (`STO-29`); **watching is the expensive
 obligation, and the expiry is what bounds it.** An implementation that watches every address ever
-issued has re-created an unbounded, un-reclaimable commitment minted by a free action.
+issued, by work of its own for each, has re-created an unbounded, un-reclaimable commitment minted
+by a free action.
+
+**What the expiry bounds is the work for each deposit** (*added 2026-12-28*). After it the service
+MUST make no request, hold no subscription and keep no polling entry for that deposit. This does not
+order the service to ignore a payment that the rail reports without any such work. Where one read
+covers every address of the wallet, that read finds an on-chain payment that arrives late, or that
+arrived while both processes were down, and the payment MUST be credited to its binding under
+`LDG-51`. Where the rail must be asked about each address, nothing asks after the expiry, and the
+payment waits for the operator's incident recovery. A late payment never reopens the deposit and
+never changes what the customer was told (`LDG-54`).
 
 **LDG-47** **Credit what arrived, never what was intended.** One rule, both rails. On-chain the
 payer bears the network fee, so the credit is the received output value; on Lightning the invoice
@@ -2237,7 +2258,7 @@ to `STO-57`.
 cost attribution. A confirmed full payment discharges that invoice and removes only that
 order's matched first-unit and setup cost from uncovered accrual. This pair contributes zero
 to B and supplies no month coverage. It MUST NOT be re-entered as a monthly invoice and
-payment. A payable but unsettled pay-first invoice is exposure in the payer's record. A
+payment; the payer's own record of it is `PRV-51` step 4's. A payable but unsettled pay-first invoice is exposure in the payer's record. A
 payer routing fee is an operator cost outside provider payables.
 
 Accrual MUST be derived at check/read time, never separately stored. Each eligible recorded
