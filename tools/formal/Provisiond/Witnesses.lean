@@ -97,6 +97,76 @@ theorem exhaustion_after_lost_reply :
       ({ row := { status := .succeeded, claim := ⟨1⟩, record := 7, revision := 1 },
          ledger := 100 }, none) := by decide
 
+/-- One settlement of 100 under a bound of 3, over the tries given: the money it posted and how the
+loop ended. -/
+def retryLoop (g : RetryGuards) (tries : List RetryTry) : Int × RetryEnding :=
+  let (s, ending) := retryBounded g 3 current
+    { row := { status := .running, claim := ⟨1⟩, record := 0, revision := 0 }, ledger := 0 }
+    { status := { written := .succeeded, record := 7, mine := ⟨1⟩ }, money := [40, 60] } tries
+  (s.ledger, ending)
+
+/-- A store error that spends the whole bound, then a try that would commit. -/
+def storeErrorPastBound (g : RetryGuards) : Int × RetryEnding :=
+  retryLoop g [{ result := .storeError, elapsed := 3 }, { result := .acknowledged }]
+
+/-- `OPS-49`'s bound: the loop exits and the second try never runs. -/
+@[req "OPS-49"]
+theorem spent_bound_exits_witness :
+    storeErrorPastBound currentRetry = (0, .exited) := by decide
+
+/-- Without the bound it runs, so a stuck store repeats without end or alarm. -/
+@[req "OPS-49"]
+theorem spent_bound_repeats_without_guard :
+    storeErrorPastBound { currentRetry with bounded := false } = (100, .acknowledged) := by decide
+
+/-- A COMMIT that waited 4 of its 5 units for the synchronous standby, committed, and lost its
+reply; then the repeat. -/
+def standbyWaitThenRepeat (g : RetryGuards) : Int × RetryEnding :=
+  retryLoop g [{ result := .lostReply true, elapsed := 5, standby := 4 },
+    { result := .acknowledged }]
+
+/-- The observed standby wait is not charged, so the repeat runs and finds the money posted once. -/
+@[req "OPS-49"]
+theorem standby_wait_not_charged_witness :
+    standbyWaitThenRepeat currentRetry = (100, .acknowledged) := by decide
+
+/-- Charged, the wait alone spends the bound and the engine exits over a commit that landed. -/
+@[req "OPS-49"]
+theorem standby_wait_exits_without_guard :
+    standbyWaitThenRepeat { currentRetry with bounded := true, excludeStandby := false } =
+      (100, .exited) := by decide
+
+/-- A serialization failure longer than the whole bound, then a try that commits. -/
+def serializationThenCommit (g : RetryGuards) : Int × RetryEnding :=
+  retryLoop g [{ result := .serialization, elapsed := 5 }, { result := .acknowledged }]
+
+/-- `OPS-49` says "A serialization failure is repeated at once", and it does not consume the
+bound. -/
+@[req "OPS-49"]
+theorem serialization_repeat_free_witness :
+    serializationThenCommit currentRetry = (100, .acknowledged) := by decide
+
+/-- Handled as a store error, it spends the bound and the outcome in hand is thrown away. -/
+@[req "OPS-49"]
+theorem serialization_exits_without_guard :
+    serializationThenCommit { currentRetry with bounded := true, freeSerialization := false } =
+      (0, .exited) := by decide
+
+/-- A refused generation check with time left, then a try that would commit. -/
+def supersededThenCommit (g : RetryGuards) : Int × RetryEnding :=
+  retryLoop g [{ result := .superseded }, { result := .acknowledged }]
+
+/-- `OPS-50`'s refusal ends the loop at once. -/
+@[req "OPS-49"]
+theorem generation_refusal_exits_witness :
+    supersededThenCommit currentRetry = (0, .exited) := by decide
+
+/-- Handled as a store error, a superseded engine begins another transaction. -/
+@[req "OPS-49"]
+theorem generation_refusal_repeats_without_guard :
+    supersededThenCommit { currentRetry with generationRefusal := false } =
+      (100, .acknowledged) := by decide
+
 /-- `F52` #1 (`LDG-38`, 2026-09-12): 0.4 sat consumed in each of two periods posts `1, 0`
 carrying the credit and `1, 1` resetting it. The sentence that said the reset was "in the
 customer's favour" was backwards. -/

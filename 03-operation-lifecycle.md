@@ -2154,7 +2154,8 @@ formal layer's claim model exhibits this trace, 2026-09-14*). A periodic compone
 repeated write affects no row under a write-once guard — `STO-3`'s resolution write, `STO-52`'s
 episode index — has seen its earlier attempt land, and moves on. **`api`'s components do not run
 this loop**: a failed request transaction is the caller's `internal` error, and a failed credit
-is `STO-31`'s next replay.
+is `STO-31`'s next replay. `Provisiond.Claim.retryDecision` is the decision this loop
+takes after each try.
 
 Ordinary checkout, connection and connection-check failures are store errors for this loop.
 They consume the same bound and do not prove rollback of a previously sent COMMIT or
