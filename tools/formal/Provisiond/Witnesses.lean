@@ -2354,14 +2354,14 @@ theorem second_rail_suppressed_by_deposit_key :
     w.entries.length = 1 ∧ sumFor t1 w.entries = 60000 ∧
     w.tenants = [{ id := t1, status := .pending }] := by decide
 
-/-- The deposit expires at 100; at 100 the watcher sees a settlement and then the same payment
-is brought to the operator's attention. -/
+/-- The deposit expires at 100; at 100 the deposit's own watch would see a settlement, and then the
+same payment is found late, by a read of the whole wallet or by the operator. -/
 def expiryTrace : List Funding.Event :=
   [.enrol t1, .mint d1 t1 100, .advance 100, .settle d1 ⟨31⟩ .onchain 5000,
    .lateOnchain d1 ⟨31⟩ 5000]
 
-/-- Expiry in its two senses: the watcher credits nothing at the expired deposit (`LDG-57`), and
-the same payment noticed later is credited to the tenant the binding names (`LDG-51`). -/
+/-- Expiry in its two senses: no work for the expired deposit credits it (`LDG-57`), and
+the same payment noticed without that work is credited to the tenant the binding names (`LDG-51`). -/
 @[req "LDG-51"]
 theorem expiry_ends_watching_not_binding :
     (Funding.run Funding.current fundWorld (expiryTrace.take 4)).entries.length = 0 ∧

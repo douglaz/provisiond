@@ -686,7 +686,13 @@ not optional hardening — they are the only structural defence there is.
       window elapses, even though the operation remains open, and the sweep keeps searching
       afterwards. (`OPS-33`)
 - [ ] **CNF-88** — The account-wide sweep reports an unrecorded machine to the operator and attaches
-      it to no tenant. (`OPS-32`)
+      it to no tenant. For a pay-first channel whose provider lists an unpaid order as a machine
+      (*added 2026-12-28*), run a complete pass while the create is at work and again while it waits
+      in `needs_reconciliation` with no payment shown: the order is not reported, and a solvency
+      check with nothing else missing is complete. Let only the payer report success: still not
+      reported. Then let the provider's record show the invoice paid while the create stays
+      stopped: it is reported. In a separate run, release the commitment under `OPS-33` with the
+      unpaid order still listed: it is reported. (`OPS-32`, `OPS-33`, `PRV-51`)
 - [ ] **CNF-89** — Resolution columns are write-once; a second resolution of the same record is
       refused. (`STO-19`)
 - [ ] **CNF-90** — **REWRITTEN 2026-08-13** — the old item tested the case `PRV-27` calls
@@ -1098,7 +1104,10 @@ to strand satoshis that do.
 - [ ] **CNF-121** — Two funding requests from one tenant produce two distinct on-chain addresses;
       the same request retried with the same idempotency key produces **one deposit** — same
       invoice, same address. Both halves must hold — the first is the privacy rule, the second is
-      the double-payment rule. (`LDG-50`, `API-45`)
+      the double-payment rule. Make each rail unreachable in turn (*added 2026-12-28*): the request is
+      refused `502` `network` with `retryable: true`, names neither rail and leaves no deposit and
+      no idempotency record, and the same request and key succeed once the rail answers.
+      (`LDG-50`, `API-45`, `API-7`)
 - [ ] **CNF-122** — A payment observed at an expired deposit's address, for a live tenant, is
       credited rather than refused. Expiry ends watching, not resolution. (`LDG-51`, `LDG-54`)
 - [ ] **CNF-123** — Deleting a pending tenant at its time-to-live leaves its deposits intact, and a
@@ -1127,8 +1136,16 @@ to strand satoshis that do.
 - [ ] **CNF-129** — The watch set survives a restart: deposits minted before the process died are
       still being watched after it comes back, and a payment to one of them is credited. Asserted
       by killing the process, not by reading the start-up code. (`STO-32`)
-- [ ] **CNF-130** — The watch set contains no expired deposit. Minting deposits at the rate limit
-      for longer than the expiry window leaves the set bounded rather than growing. (`LDG-57`)
+- [ ] **CNF-130** — The watch set contains no expired deposit: after a deposit's expiry the service
+      makes no request, holds no subscription and keeps no polling entry for it. Minting deposits at
+      the rate limit for longer than the expiry window leaves the set bounded rather than growing.
+      **A late payment that the rail reports without such work is credited** (*added 2026-12-28*).
+      Pay one address on-chain after its deposit expired. Pay another before its expiry while both
+      processes are down, and start them after it. Where one read covers every address of the
+      wallet, assert each payment is credited once to its binding at the stated depth, and that
+      neither deposit's `expires_at` nor its place outside the watch set changes. Where the rail is
+      asked about each address, assert it is asked about neither after the expiry, and neither is
+      credited before the operator's recovery. (`LDG-57`, `LDG-51`, `STO-32`)
 - [ ] **CNF-131** — The funding response states, in words a customer would understand, that an
       expired address still accepts payments the operator will not see, and that paying twice
       credits twice with no refund. **The disclosure is the control** — there is no mechanism
@@ -5271,7 +5288,10 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       stopped reading in grace, the meter
       stops at the recorded expiry, and any remaining commitment releases only on confirmed
       absence and attachment release. Assert credit returned on delete reduces no recorded cost
-      and credits no tenant. Release a create commitment while its invoice is still payable,
+      and credits no tenant. Lose the reply of a delete the provider did not act on and keep the
+      machine listed past `PRV-36`'s window (*added 2026-12-28*): assert the delete stays
+      `needs_reconciliation`, no second delete request is sent, and only an operator's resolution
+      and a new delete request end the machine (`PRV-13`). Release a create commitment while its invoice is still payable,
       abandon the create and confirm the original operation can retire. Assert an unpaid
       abandonment creates no deficiency. Then independently establish a payment from retained
       evidence after an uncertain abandonment, at an amount below the parked amount. Assert

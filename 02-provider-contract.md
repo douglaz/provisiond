@@ -320,7 +320,10 @@ operation before the next step begins:
    submission. An uncertain submission
    remains pending until the payer establishes whether it settled or can still settle. The
    operator retains the authorization and payment evidence outside the engine and references it
-   on operator resolution. The operator pays the invoice and routing fee with business funds.
+   on operator resolution. The payer, the program or person that pays the invoice, MUST keep its own
+   record of each payment: the operation, the payment hash, the amount approved, the amount paid, the
+   fee and the time. That record is outside the service's ledger; it is evidence and never a posting
+   (*added 2026-12-28*). The operator pays the invoice and routing fee with business funds.
 5. **Paid.** The create treats the invoice as paid only on the provider's record showing it paid;
    the payer's report alone does not.
 6. **No second invoice.** The engine never requests a second invoice for an order. After step 1's
@@ -418,6 +421,15 @@ API call is a business error, not a missing feature.
 *Amended 2026-12-13 (`ADR-0050`): a pay-first machine's paid expiry is its effective cancellation
 date in the second shape, and a provider that queues a delete has not completed it until a read
 shows the machine absent; `PRV-51` owns both, and its credit-on-delete rule.*
+
+**The service does not complete a pay-first delete whose reply was lost** (*added 2026-12-28*). A
+provider that queues a delete can go on showing the machine, so a read that shows it does not say
+what became of the request, and `PRV-36`'s "Beyond the window, a read still showing the pre-mutation
+state resolves the mutation as *not applied*" does not settle this delete. While the machine is
+there the delete MUST stay `needs_reconciliation`, and the service sends no second request
+(`OPS-12`). To end the machine before its paid expiry takes an operator's resolution (`OPS-31`) and
+then a second delete request. A read that shows the machine absent is evidence as it is for any
+delete. The meter runs meanwhile as `LDG-38` has it.
 
 **Amended 2026-10-11 (`ADR-0037`, Q22).** After an accepted cancellation returns an effective
 date, the driver MUST read that machine once on its known provider account and external identity.
@@ -1342,7 +1354,8 @@ reply arrives. **A read showing the post-mutation state is evidence at any time,
 reverted by a later
 contrary read** — reads flap in both directions, and a resolution already reached on absence is not
 undone by a stale read. Beyond the window, a read still showing the pre-mutation state resolves
-the mutation as *not applied*.
+the mutation as *not applied*. For the one exception, a pay-first delete whose reply was lost, see
+`PRV-13` (*added 2026-12-28*).
 
 *Amended 2026-10-09 (`ADR-0037`, Q13): the visibility clock starts when the mutation call's
 wait ends, including the lost-reply deadline, while `STO-53` retains its dispatch-to-observation

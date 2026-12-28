@@ -401,7 +401,8 @@ theorem cleanup_is_idempotent (g : Guards) (rp : Reconcile.Params) (w : World) (
 
 /-- `OPS-32`: an unrecorded machine "MUST NOT be auto-attached to any tenant (`OPS-29`); it is
 reported to the operator". Whatever the guard, a listed billable resource that no `machines` row
-records is reported by a complete pass, stays at the provider and is not queued. -/
+records is reported by a complete pass, stays at the provider and is not queued. A pay-first
+order that shows no payment is no unrecorded machine (`OPS-32`), so it is none of these resources. -/
 @[req "OPS-32"]
 theorem unowned_billable_resource_is_reported (g : Guards) (rp : Reconcile.Params) (w : World)
     (seen : List Resource) (listed : Bool) (answer : Reconcile.Answer) (c : Candidate)

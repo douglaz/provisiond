@@ -1197,7 +1197,9 @@ from the deposit, which may legitimately produce two credits (`LDG-55`).
 **STO-32** The **watch set MUST be derived by query, not maintained by hand** — the unexpired rows
 of `deposits`, re-derived on start-up. A watch list assembled incrementally as deposits are minted
 loses its contents on restart, and the failure is silent: payments to forgotten addresses simply
-never arrive, and no error is raised by anything.
+never arrive, and no error is raised by anything. The set holds the deposits that get work of their
+own, which is what `LDG-57` bounds; one read of the whole wallet is not an entry in it
+(*clarified 2026-12-28*).
 
 ### `funding_health`
 

@@ -1803,7 +1803,17 @@ funding affordable.** A deployment MUST watch only unexpired deposits' addresses
 bounded by *mint rate × expiry window* regardless of how long an attacker persists. Retaining the
 expired binding is a storage question and a cheap one (`STO-29`); **watching is the expensive
 obligation, and the expiry is what bounds it.** An implementation that watches every address ever
-issued has re-created an unbounded, un-reclaimable commitment minted by a free action.
+issued, by work of its own for each, has re-created an unbounded, un-reclaimable commitment minted
+by a free action.
+
+**What the expiry bounds is the work for each deposit** (*added 2026-12-28*). After it the service
+MUST make no request, hold no subscription and keep no polling entry for that deposit. This does not
+order the service to ignore a payment that the rail reports without any such work. Where one read
+covers every address of the wallet, that read finds an on-chain payment that arrives late, or that
+arrived while both processes were down, and the payment MUST be credited to its binding under
+`LDG-51`. Where the rail must be asked about each address, nothing asks after the expiry, and the
+payment waits for the operator's incident recovery. A late payment never reopens the deposit and
+never changes what the customer was told (`LDG-54`).
 
 **LDG-47** **Credit what arrived, never what was intended.** One rule, both rails. On-chain the
 payer bears the network fee, so the credit is the received output value; on Lightning the invoice
@@ -2237,7 +2247,7 @@ to `STO-57`.
 cost attribution. A confirmed full payment discharges that invoice and removes only that
 order's matched first-unit and setup cost from uncovered accrual. This pair contributes zero
 to B and supplies no month coverage. It MUST NOT be re-entered as a monthly invoice and
-payment. A payable but unsettled pay-first invoice is exposure in the payer's record. A
+payment; the payer's own record of it is `PRV-51` step 4's. A payable but unsettled pay-first invoice is exposure in the payer's record. A
 payer routing fee is an operator cost outside provider payables.
 
 Accrual MUST be derived at check/read time, never separately stored. Each eligible recorded

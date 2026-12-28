@@ -605,7 +605,7 @@ flowchart TD
     C1 -- "mutation history<br/>for this id" --> DONE2["settle on the action record"]
     C1 -- "resource read only" --> C2{"Has PRV-36's visibility<br/>window elapsed?"}
     C2 -- "no" --> WAIT["Not evidence.<br/>Stay pending, do not read again yet"]
-    C2 -- "yes, still present" --> NOTAPPLIED["not applied"]
+    C2 -- "yes, still present" --> NOTAPPLIED["not applied, except a pay-first<br/>delete with a lost reply, PRV-13"]
     C2 -- "post-mutation state seen" --> DONE3["applied.<br/>Never reverted by a later read"]
 
     B -- "yes" --> D["Search the correlator on<br/>EVERY ordering channel, PRV-38.<br/>Union over channels"]
@@ -1815,6 +1815,18 @@ a 100% false-positive rate on the dedicated product line this specification exis
 unrecorded machine MUST NOT be auto-attached to any tenant (`OPS-29`); it is reported to the
 operator. *The word was "unclaimed" until 2026-09-12; "claim" now names the queue take (`OPS-5`),
 and this is the adopt sense `CONTEXT.md` flags.*
+
+**A pay-first order that shows no payment is not an unrecorded machine** (*added 2026-12-28*). A
+provider can list an order as a machine before the order is paid (`PRV-51`). While the commitment of
+the order's create is open, a listed machine that the create's record names is left out of the report
+in two cases: the create is still at work, or it waits in `needs_reconciliation` with nothing that
+shows a payment. The commitment holds the cost, and the order makes no solvency check incomplete
+(`LDG-40`). An order *shows a payment* where the evidence retained under `PRV-51` has any of these: the
+provider's record of an invoice of that order paid, an observed delivery, or a settlement outside the
+approved payer. `PRV-51` says "the payer's report alone does not" make an invoice paid, and it does
+not here. **An order that shows a payment while its create has stopped MUST be reported**: the
+operator has paid for a machine that no row records. So MUST an order still listed after `OPS-33`
+released its commitment.
 
 It was raised from SHOULD because `OPS-33` releases a customer's commitment on the promise that a
 late-appearing machine will be *detected as the operator's own problem*. A MUST that gives money
