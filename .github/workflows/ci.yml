@@ -576,9 +576,9 @@ jobs:
           tmp="$(mktemp -d)"
           mkdir -p "$tmp/repo" && find . -maxdepth 1 -mindepth 1 ! -name .git -exec cp -a --reflink=auto -t "$tmp/repo" {} +
           cd "$tmp/repo/tools/formal"
-          sed -i 's/^def currentRules : Rules := { goalStateRow := true, markerRule := true, acceptanceRule := true, preStep9Rule := true }$/def currentRules : Rules := { goalStateRow := false, markerRule := true, acceptanceRule := true, preStep9Rule := true }/' \
+          sed -i 's/^def currentRules : Rules := { goalStateRow := true, markerRule := true, acceptanceRule := true, preStep9Rule := true, statedUnsent := true }$/def currentRules : Rules := { goalStateRow := false, markerRule := true, acceptanceRule := true, preStep9Rule := true, statedUnsent := true }/' \
             Provisiond/Tables.lean
-          grep -q 'goalStateRow := false, markerRule := true, acceptanceRule := true, preStep9Rule := true' Provisiond/Tables.lean
+          grep -q 'goalStateRow := false, markerRule := true, acceptanceRule := true, preStep9Rule := true, statedUnsent := true' Provisiond/Tables.lean
           if nix develop "${{ github.workspace }}" --command lake build Provisiond > build.log 2>&1; then
             echo "::error::lake build passed with the goal-state row removed from the classification"
             exit 1
@@ -657,6 +657,8 @@ jobs:
                    'in_progress_order_witness'),
                   ('Tables', 'preStep9Rule := true', 'preStep9Rule := false',
                    'before_step9_failure_witness'),
+                  ('Tables', 'statedUnsent := true', 'statedUnsent := false',
+                   'lost_reply_is_not_unsent_witness'),
                   ('StopRecord', 'recordOnStop := true', 'recordOnStop := false',
                    'stop_recorded_witness'),
                   ('StopRecord', 'shieldRecord := true', 'shieldRecord := false',

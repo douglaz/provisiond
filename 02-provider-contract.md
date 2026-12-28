@@ -49,6 +49,15 @@ request's own failure mapped as above (`network`, `timeout`, or `provider` with 
 of the mutating request's own, omit `details.accepted`, or substitute `false` for unknown
 acceptance. Known acceptance MUST remain `true` on every later error, whatever its kind.
 Robot's `403 RATE_LIMIT_EXCEEDED` MUST map to `rate_limited`, retaining `details.status: 403`.
+**Added 2026-12-28 (`ADR-0065`): a driver MAY state that the request never left.** The statement is
+`details.never_sent: true`: no byte of the operation's mutating request was sent. A driver MUST state
+it only where it knows it: the connection was never established, or a wait for something local, such
+as the account's credential, ended before the request was written. A byte handed to the connection
+counts as sent. For a create the statement is about the ordering request, whatever became of a
+preceding key upload. Where an operation needs more than one mutating request, it covers them all.
+The error still carries `details.accepted: false`, which is not this statement: a deletion the
+provider answered `404` carries that too. A driver that does not know omits the field. `OPS-11` owns
+what the statement changes.
 **Amended 2026-10-12 (`ADR-0037`, Q28): every Robot `403 RATE_LIMIT_EXCEEDED` MUST
 raise a monitorable alarm naming the provider account and request path, for reads and
 writes alike.** An absorbed read-back failure still raises this alarm; it does not change
@@ -1302,7 +1311,8 @@ bounded by **operator response time**, not by an automatic lookup, and `OPS-26`'
 determines how long a customer's balance stays committed behind a stuck order.
 
 A create failure recorded before step 9 is not an ambiguous create here: it settles `failed`
-under `OPS-11`'s create row and never waits for an operator.
+under `OPS-11`'s create row and never waits for an operator. Nor is one whose order request never left
+(`OPS-11`, `ADR-0065`).
 *Amended 2026-10-18 (`pv-qga`; panel r57, `docs/research/panels-2026-10/r57/`; `ADR-0043`): scoped the ambiguous create to the create row.*
 
 **PRV-35** **A driver MUST report positive network-restriction evidence where the provider exposes

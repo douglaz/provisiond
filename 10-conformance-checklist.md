@@ -245,7 +245,8 @@ not optional hardening — they are the only structural defence there is.
       before acceptance is `failed`; after acceptance a provider 4xx failure is
       `needs_reconciliation`. The former blanket 4xx assertion required the defect.
       A create failure recorded after step 9 begins with a provider 5xx, a network error, or a timeout is
-      `needs_reconciliation`, including without known acceptance; every install
+      `needs_reconciliation`, including without known acceptance, except a network error or timeout
+      whose driver states that the order request never left (`CNF-31b`); every install
       failure that is not a deterministic caller error **and that `OPS-45`'s markers do not clear**
       is `needs_reconciliation`. Getting these
       wrong invites the caller to retry a mutation that already happened. **AMENDED 2026-09-02 —
@@ -266,7 +267,16 @@ not optional hardening — they are the only structural defence there is.
       "`needs_reconciliation` if the failure is *ambiguous*, otherwise `failed`"; assert that a
       pre-send `network` failure (for create, from a step-9 call;
       on the last row, inside a dispatched call with the write-started marker set) yields
-      `needs_reconciliation` despite `details.accepted: false`;
+      `needs_reconciliation` despite `details.accepted: false` where the driver error does not carry
+      `details.never_sent: true` (`PRV-5`), and that the same failure with it yields `failed` with
+      `retryable: true` on both the error and the operation view. Assert the same pair for `timeout`,
+      for each kind on the last row and for a create, once with a per-order key already uploaded.
+      Assert that such a create releases its commitment in full with no setup-fee or first-unit debit,
+      frees the resource-offer exclusion where it holds one, leaves the uploaded key to `PRV-9`'s
+      rules and sends no second order; repeat on a pay-first channel, and assert no order and no
+      invoice exists. Assert that no failed operation is repeated by itself. Assert that the statement
+      changes nothing on `internal`, on `provider` with a 5xx, on a cut-off `conflict`, on a failure
+      with `details.accepted: true`, or on an install or rescue inventory past its marker;
       null supplies no extra classifier condition. On the last row, for each of power, reverse DNS,
       delete and release attachment, assert that a cut-off `conflict` and an engine `internal`
       recorded before the write-started marker write settle `failed`.
@@ -280,6 +290,7 @@ not optional hardening — they are the only structural defence there is.
       *Amended 2026-10-14 (`ADR-0037`, Q31).*
       *Amended 2026-10-18 (`pv-qga`; panel r57, `docs/research/panels-2026-10/r57/`; `ADR-0043`): covered the create boundary and retained step-9 pre-send ambiguity.*
       *Amended 2026-10-23 (`pv-9j6`; panel r64b; owner decision “Yes, settle failed (Recommended)”; `ADR-0046`): scoped the last row's pre-send case to a dispatched call with the marker set, added pre-marker `failed` cases, and limited the ambiguity quotation to the fallback branch.*
+      *Amended 2026-12-28 (`ADR-0065`): a pre-send failure settles by the driver's statement.*
 - [ ] **CNF-32** — **After a lost reply the system repeats two kinds of request and no other.**
       Count the requests that reach the provider and rail fixtures, by kind and by the identifier
       each names. For a create's order, a pay-first invoice request, a machine delete, an attachment
@@ -1970,7 +1981,7 @@ rather than acquiring a default.
       Stop after step 8 is acknowledged and before step 9: assert one guarded settle write
       before exit, `failed` with the column set, full commitment release, no fee or unit debit,
       and no `OPS-27` search.
-      **Controls:** the same timeout on the order request still enters `needs_reconciliation`;
+      **Controls**, none of whose errors carries `details.never_sent`: the same timeout on the order request still enters `needs_reconciliation`;
       an ambiguous key-upload failure still enters `needs_reconciliation`. For each of a null-column
       snapshot taken before step 9 and a stale or cached null `about_to_order_at` read made after
       step 9 begins, record a timeout after step 9 begins and assert `needs_reconciliation`:
@@ -4574,7 +4585,14 @@ Added 2026-08-12 closing `F30`'s list of untested requirements from the commitme
       read, and assert true on that and every later error. Repeat for the mutations
       in `OPS-11`'s last row without requiring a correlator. Inject Robot's
       `403 RATE_LIMIT_EXCEEDED`: assert `rate_limited`, `details.status: 403`, and retained
-      acceptance. Check upstream status retention and redaction on these errors. (`PRV-5`,
+      acceptance. Check upstream status retention and redaction on these errors.
+      *The request that never left (added 2026-12-28, `ADR-0065`).* `PRV-5` says "A byte handed to the
+      connection counts as sent". Refuse the connection, and separately end the wait for the account's
+      credential before the request is written: a driver that makes the statement carries
+      `details.never_sent: true` with accepted false. Then drop the connection after the first byte of
+      the request, answer a deletion `404`, and time out after the whole request: assert the field is
+      absent each time. A driver that states it after any byte was sent fails this item. For a create,
+      upload the key and refuse the connection for the order: the statement is allowed. (`PRV-5`,
       `PRV-7`, `PRV-26`, `DOM-18`)
       *Amended 2026-10-18 (`pv-qga`; panel r57, `docs/research/panels-2026-10/r57/`; `ADR-0043`): updated the reference to the remaining last row.*
 - [ ] **CNF-323** — **A refused read does not erase an accepted mutation.** For create and every kind in
@@ -4587,7 +4605,8 @@ Added 2026-08-12 closing `F30`'s list of untested requirements from the commitme
       Contrast rejection before acceptance, including the ancillary-key case in `CNF-322`,
       with transport failure and unknown acceptance under `PRV-5`'s mapped-cause rule:
       deterministic rejection is `failed`, while a pre-send `network` failure (for create, from a step-9 call) remains ambiguous
-      despite accepted false, and an unknown-acceptance `network`, `timeout`, `provider` 5xx or
+      despite accepted false unless the driver states `details.never_sent: true`, which settles it
+      `failed` and retryable (`CNF-31b`), and an unknown-acceptance `network`, `timeout`, `provider` 5xx or
       unmapped `internal` failure remains ambiguous (for create, recorded after step 9 begins). Run the other classifier
       rows through `CNF-31a`/`CNF-31b` and retain the install-marker demonstrations.
       Timeout polling an accepted order: assert kind `timeout`, acceptance true, the transaction

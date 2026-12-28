@@ -3089,8 +3089,8 @@ row and ledger are untouched. -/
 @[req "OPS-21"]
 theorem stop_recorded_witness :
     let s : Store := ⟨⟨.running, ⟨1⟩, 0, 0, none⟩, 0⟩
-    let r := StopRecord.record ⟨true, true, true, true⟩ .createMachine
-      ⟨.conflict, true, .unrecorded, false, false, true⟩ ⟨false, true⟩ ⟨1⟩ 7 [100]
+    let r := StopRecord.record ⟨true, true, true, true, true⟩ .createMachine
+      ⟨.conflict, true, .unrecorded, false, false, true, false⟩ ⟨false, true⟩ ⟨1⟩ 7 [100]
     let out := StopRecord.trace { StopRecord.current with shieldRecord := true, boundRecord := true }
       ⟨true, true⟩ s r 1 1 [.store (.committed true) false]
     out.recorded = true ∧ out.store.row.status = .failed ∧ out.store.ledger = 100 ∧
@@ -3102,8 +3102,8 @@ without shielding it exits without touching the running row. -/
 @[req "OPS-21"]
 theorem stop_shielded_witness :
     let s : Store := ⟨⟨.running, ⟨1⟩, 0, 0, none⟩, 0⟩
-    let r := StopRecord.record ⟨true, true, true, true⟩ .refresh
-      ⟨.conflict, true, .unrecorded, false, false, false⟩ ⟨false, true⟩ ⟨1⟩ 7 []
+    let r := StopRecord.record ⟨true, true, true, true, true⟩ .refresh
+      ⟨.conflict, true, .unrecorded, false, false, false, false⟩ ⟨false, true⟩ ⟨1⟩ 7 []
     let out := StopRecord.trace { StopRecord.current with recordOnStop := true, boundRecord := true }
       ⟨true, true⟩ s r 1 1 [.store (.committed true) true]
     out.recorded = true ∧ out.store.row.status = .failed ∧
@@ -3115,8 +3115,8 @@ The committing suffix is reached only with the stop bound removed. -/
 @[req "OPS-21"]
 theorem stop_bounded_witness :
     let s : Store := ⟨⟨.running, ⟨1⟩, 0, 0, none⟩, 0⟩
-    let r := StopRecord.record ⟨true, true, true, true⟩ .refresh
-      ⟨.conflict, true, .unrecorded, false, false, false⟩ ⟨false, true⟩ ⟨1⟩ 7 []
+    let r := StopRecord.record ⟨true, true, true, true, true⟩ .refresh
+      ⟨.conflict, true, .unrecorded, false, false, false, false⟩ ⟨false, true⟩ ⟨1⟩ 7 []
     let events := [StopRecord.Event.serialization, .serialization, .store (.committed true) false]
     StopRecord.trace { StopRecord.current with recordOnStop := true, shieldRecord := true }
       ⟨true, true⟩ s r 2 1 events = ⟨s, false, 2⟩ ∧
@@ -3130,7 +3130,7 @@ is `failed`; under the install row as it stood — the kind column alone — it 
 `needs_reconciliation`, "an operator-resolved loss". -/
 @[req "OPS-11"]
 theorem host_key_abort_witness :
-    let abort : Failure := ⟨.integrity, false, .unrecorded, false, false, false⟩
+    let abort : Failure := ⟨.integrity, false, .unrecorded, false, false, false, false⟩
     classify currentRules .install abort ⟨false, true⟩ = some .failed ∧
     classify { currentRules with markerRule := false } .install abort ⟨false, true⟩ =
       some .needsReconciliation := by decide
@@ -3140,7 +3140,7 @@ Under the marker rule it settles `failed`; without it the last row read it as am
 it to an operator. With the marker set it stays `needs_reconciliation`. -/
 @[req "OPS-11"]
 theorem predispatch_cutoff_delete_witness :
-    let cut : Failure := ⟨.conflict, true, .unrecorded, false, false, false⟩
+    let cut : Failure := ⟨.conflict, true, .unrecorded, false, false, false, false⟩
     classify currentRules .deleteMachine cut ⟨false, true⟩ = some .failed ∧
     classify { currentRules with markerRule := false } .deleteMachine cut ⟨false, true⟩ =
       some .needsReconciliation ∧
@@ -3152,7 +3152,7 @@ was "the provider rejected the request and did not act" and the delete that succ
 `failed` — and `LDG-32` then never closed the commitment. -/
 @[req "OPS-11"]
 theorem already_deleted_witness :
-    let rejection : Failure := ⟨.provider, false, .status4xx, true, false, false⟩
+    let rejection : Failure := ⟨.provider, false, .status4xx, true, false, false, false⟩
     classify currentRules .deleteMachine rejection ⟨true, true⟩ = some .succeeded ∧
     classify { currentRules with goalStateRow := false } .deleteMachine rejection ⟨true, true⟩ =
       some .failed := by decide
@@ -3164,7 +3164,7 @@ false deterministic failure. The marker and goal-state rules are retained. -/
 theorem accepted_read_failure_witness :
     ∀ (k : Kind), k.lastRow = true →
       ∀ e ∈ [ErrorKind.rateLimited, .notFound, .authentication, .provider],
-        let f : Failure := ⟨e, false, .status4xx, false, true, false⟩
+        let f : Failure := ⟨e, false, .status4xx, false, true, false, false⟩
         classify currentRules k f ⟨true, true⟩ = some .needsReconciliation ∧
         classify { currentRules with acceptanceRule := false } k f ⟨true, true⟩ =
           some .failed := by decide
@@ -3174,17 +3174,18 @@ confers no acceptance on the create; from step 9 onward transport ambiguity stan
 acceptance, and an unknown-acceptance 5xx keeps the mutating request's mapped `provider` kind. -/
 @[req "OPS-11"]
 theorem rejected_order_witness :
-    classify currentRules .createMachine ⟨.provider, false, .status4xx, false, false, false⟩
+    classify currentRules .createMachine ⟨.provider, false, .status4xx, false, false, false, false⟩
       ⟨true, true⟩ = some .failed ∧
-    classify currentRules .createMachine ⟨.network, false, .unrecorded, false, false, false⟩
+    classify { currentRules with statedUnsent := true } .createMachine
+      ⟨.network, false, .unrecorded, false, false, false, false⟩
       ⟨true, true⟩ = some .needsReconciliation ∧
-    classify currentRules .createMachine ⟨.provider, false, .status5xx, false, false, false⟩
+    classify currentRules .createMachine ⟨.provider, false, .status5xx, false, false, false, false⟩
       ⟨false, true⟩ = some .needsReconciliation := by decide
 
 /-- `OPS-11`: a mutating redirect with unknown acceptance keeps the create or delete unresolved. -/
 @[req "OPS-11"]
 theorem mutating_redirect_witness :
-    let redirect : Failure := ⟨.provider, false, .redirectUnknown, false, false, false⟩
+    let redirect : Failure := ⟨.provider, false, .redirectUnknown, false, false, false, false⟩
     classify currentRules .createMachine redirect ⟨false, true⟩ = some .needsReconciliation ∧
     classify currentRules .deleteMachine redirect ⟨true, true⟩ = some .needsReconciliation ∧
     classify currentRules .deleteMachine { redirect with kind := .conflict } ⟨true, true⟩ =
@@ -3196,11 +3197,12 @@ key upload or order request) MUST settle `failed`, whatever its kind". A step-4 
 cancellation of `execute` both fail; without the rule the timeout remains unresolved. -/
 @[req "OPS-11"]
 theorem before_step9_failure_witness :
-    let timeout : Failure := ⟨.timeout, false, .unrecorded, false, false, true⟩
+    let timeout : Failure := ⟨.timeout, false, .unrecorded, false, false, true, false⟩
     classify currentRules .createMachine timeout ⟨false, true⟩ = some .failed ∧
-    classify currentRules .createMachine ⟨.conflict, true, .unrecorded, false, false, true⟩
+    classify currentRules .createMachine ⟨.conflict, true, .unrecorded, false, false, true, false⟩
       ⟨false, true⟩ = some .failed ∧
-    classify { currentRules with preStep9Rule := false } .createMachine timeout ⟨false, true⟩ =
+    classify { currentRules with preStep9Rule := false, statedUnsent := true } .createMachine
+      timeout ⟨false, true⟩ =
       some .needsReconciliation := by decide
 
 /-- Pins `OPS-11`'s cut-off distinction: "arose from the worker being cut off mid-flight
@@ -3208,13 +3210,26 @@ theorem before_step9_failure_witness :
 cut-off `conflict` is ambiguous; the new switch is fixed on independently of `currentRules`. -/
 @[req "OPS-11"]
 theorem cutoff_conflict_witness :
-    ∀ (goal marker accept : Bool),
-      classify ⟨goal, marker, accept, true⟩ .createMachine
-        ⟨.conflict, true, .unrecorded, false, false, false⟩ ⟨false, true⟩ =
+    ∀ (goal marker accept stated : Bool),
+      classify ⟨goal, marker, accept, true, stated⟩ .createMachine
+        ⟨.conflict, true, .unrecorded, false, false, false, false⟩ ⟨false, true⟩ =
           some .needsReconciliation ∧
-      classify ⟨goal, marker, accept, true⟩ .createMachine
-        ⟨.conflict, false, .unrecorded, false, false, false⟩ ⟨false, true⟩ =
+      classify ⟨goal, marker, accept, true, stated⟩ .createMachine
+        ⟨.conflict, false, .unrecorded, false, false, false, false⟩ ⟨false, true⟩ =
           some .failed := by decide
+
+/-- `ADR-0065`: a deletion whose reply was lost after the request was sent. `PRV-5` has the driver
+report unknown acceptance, which `accepted = false` stands for here, and no statement. With the
+guard it stays unresolved; inferring "never sent" from missing acceptance settles it `failed` though
+the machine may be gone, and settles a create whose order may exist the same way. -/
+@[req "OPS-11"]
+theorem lost_reply_is_not_unsent_witness :
+    let lost : Failure := ⟨.timeout, false, .unrecorded, false, false, false, false⟩
+    classify currentRules .deleteMachine lost ⟨true, true⟩ = some .needsReconciliation ∧
+    classify { currentRules with statedUnsent := false } .deleteMachine lost ⟨true, true⟩ =
+      some .failed ∧
+    classify { currentRules with statedUnsent := false } .createMachine lost ⟨false, true⟩ =
+      some .failed := by decide
 
 /-- `ADR-0021`'s first hole: a machine recorded gone under `API-63`'s termination, its episode
 `stalled` with the fence set. With the gone-write row the episode closes `resource_gone` and the
