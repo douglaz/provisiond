@@ -394,10 +394,18 @@ Subobjects are omitted in prose; `{"machines": []}` is still complete.
 '''
         check("schema-fragments", text, 0, extra=fragments)
         check("broken-beside-schema", text, 1, "Expecting value", extra=fragments + '`{"value": }`\n')
-        # The current WIR-43 elision stays out; other placeholders under that owner do not.
-        submission = '`{"body": "..."}`'
+        # The current STO-52 elision stays out; other placeholders under that owner do not.
+        store = "05-persistence.md"
+        persistence = original[ROOT / store].decode()
+        elision = '`{"operator_ref": "..."}`'
+        assert persistence.count(elision) == 1
+        check("elision-is-exact", text, 1,
+              "(inline JSON STO-52): contains a `...` placeholder (WIR-37)",
+              changes={store: persistence.replace(elision, elision + ' and `{"other": "..."}`')})
+        # The wire contract has no elision: a placeholder in WIR-43's submission is refused.
+        submission = '`{"body": "We stopped the container and rotated the host keys."}`'
         assert text.count(submission) == 1
-        check("elision-is-exact", text.replace(submission, submission + ' and `{"other": "..."}`'),
+        check("no-elision-in-the-wire-contract", text.replace(submission, '`{"body": "..."}`'),
               1, "(inline JSON WIR-43): contains a `...` placeholder (WIR-37)")
         for name, body, diagnostic in [
             ("fenced-json", '```json\n{"x": 1, "x": 2}\n```\n', "(json block 1): duplicate object member 'x'"),

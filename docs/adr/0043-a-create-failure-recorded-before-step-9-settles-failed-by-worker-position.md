@@ -96,7 +96,7 @@ Other precedents for a failed create with retryability true are `OPS-15`'s resta
 The requirement owners above carry the rules; this record carries the decision and rejected
 options. `ADR-0035`'s Q11 order-request rejection stands: "settling a pre-send `network` failure
 as `failed` (a behaviour change beyond the question)" remains rejected for step-9 calls,
-including key upload. `ADR-0035` and `ADR-0042` gain dated pointers.
+including key upload *(2026-12-28: until `ADR-0065`, which settles it on the driver's statement)*. `ADR-0035` and `ADR-0042` gain dated pointers.
 
 The tables model carries the worker-position fact on `Failure`, a dated switch and proofs for
 both sides of the boundary and independence of other kinds. Witnesses pin the switch and the
