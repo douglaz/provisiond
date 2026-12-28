@@ -777,7 +777,7 @@ jobs:
       #     for a machine carrying a record, and one with none never meets the bound --
       #     bound_reaches_every_machine_witness on boundCancellerTrace;
       #   payFirstExempt (LDG-64, 2026-12-27, ADR-0061): the bound reaches a pay-first machine and
-      #     destroys it inside a period the provider was already paid for --
+      #     destroys it, also with a funding cancellation already queued --
       #     pay_first_outlives_the_bound_witness on payFirstBoundTrace;
       #   sweepNeedsRate (LDG-16, 2026-10-02, ADR-0029): the sweep routes on the stored date alone
       #     and opens an episode on a date that passed mid-outage --
@@ -937,8 +937,8 @@ jobs:
       #   listingAgeGuard (2026-10-26, pv-tcs): stale_listing_refused_with_age_guard
       #     on staleListingCreate. Its off position restores the identical snapshot's old result.
       # The solvency check's maximum age, Admission.current:
-      #   checkAgeGuard (LDG-40, 2026-12-27, ADR-0062): a check that stopped keeps every sale open
-      #     -- old_check_refuses_sales on checkAgeAnswers.
+      #   checkAgeGuard (LDG-40, 2026-12-27, ADR-0062): a check that is too old, or never ran,
+      #     refuses no sale -- old_check_refuses_sales on checkAgeAnswers.
       # Exit closure (pv-vwe.34), Funding.current.exitPosts:
       #   LDG-38, 2026-10-03: exit without posting loses a sub-interval life and the tails
       #   around re-entry -- exit_closes_each_tail on exitCases Funding.current. Other
