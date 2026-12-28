@@ -341,81 +341,118 @@ theorem outage_start_is_fixed (g : Guards) (hg : g.acceptanceBoundary = true)
     · simp only [verdict, Bool.false_and, Bool.false_eq_true, if_false]
       exact recurse
 
-/-- A closed `rate_outage` window whose outage has ended: its `absorbed_from` and `absorbed_until`. -/
+/-- A machine's `rate_outage` rows of an outage not known to have ended, one for each billable span
+(`STO-37`). `start` is the `absorbed_from` of the earliest. `closed` is the `absorbed_until` of the
+latest where an exit closed it, and `none` while that row is open. -/
+structure HeldRow where
+  start : Nat
+  closed : Option Nat
+  deriving DecidableEq, Repr
+
+/-- The same rows once their outage has ended: the earliest `absorbed_from` and the latest
+`absorbed_until`. -/
 structure EndedRow where
   start : Nat
   absorbedUntil : Nat
   deriving DecidableEq, Repr
 
 /-- What `LDG-64` reads of a machine where the history gives no start. `mark` is its latest mark.
-`held` is the `absorbed_from` of its earliest `rate_outage` row whose outage is not known to have
-ended. `ended` is its row of an ended outage with no later charge. -/
+`held` is its rows of an outage not known to have ended. `ended` is its rows of an ended outage with
+no later charge. -/
 structure Meter where
   mark : Nat
-  held : Option Nat
+  held : Option HeldRow
   ended : Option EndedRow
   deriving DecidableEq, Repr
 
-/-- `LDG-64`: the start is that row's `absorbed_from`. "Where no row gives the start, it is the latest
-mark, or the end of the machine's latest closed window where that is later". -/
+/-- `LDG-64`: the start is the held row's `absorbed_from`. "Where no row gives the start, it is the
+latest mark, or the end of the machine's latest closed window where that is later". -/
 @[req "LDG-64"]
 def Meter.start (g : Guards) (m : Meter) : Nat :=
-  let present := m.held.getD (max m.mark ((m.ended.map (·.absorbedUntil)).getD 0))
+  let present := (m.held.map (·.start)).getD (max m.mark ((m.ended.map (·.absorbedUntil)).getD 0))
   if g.endedRowGivesNoStart then present else (m.ended.map (·.start)).getD present
 
-/-- What the meter writes while there is no rate: a posting, at an exit too, or a re-entry's seed. -/
+/-- What the meter writes while there is no rate: a posting, the posting of an exit at its meter-stop
+instant, or a re-entry's seed. -/
 inductive DarkWrite
   | posting (at_ : Nat)
+  | exit (at_ : Nat)
   | seed (at_ : Nat)
   deriving DecidableEq, Repr
 
 /-- `LDG-64`: "the posting that first moves it also opens the machine's `rate_outage` row at the
-mark it moved from". An increment ending at or before the mark is discarded (`LDG-38`). A seed
-moves the mark and opens no row. -/
+mark it moved from". An increment ending at or before the mark is discarded (`LDG-38`). A posting
+after a re-entry opens that span's own row, and the earliest row still holds the start. -/
+@[req "LDG-64"]
+def Meter.post (g : Guards) (m : Meter) (t : Nat) : Meter :=
+  if t ≤ m.mark then m else { m with mark := t, held := some ⟨m.start g, none⟩ }
+
+/-- One write. `LDG-64`: "An exit while no qualifying return exists closes at its valid meter-stop
+instant", and no write may "overwrite an earlier closure". A seed moves the mark and opens no row. -/
 @[req "LDG-64"]
 def Meter.write (g : Guards) (m : Meter) : DarkWrite → Meter
-  | .posting t => if t ≤ m.mark then m else { m with mark := t, held := some (m.start g) }
+  | .posting t => m.post g t
+  | .exit t =>
+    let posted := m.post g t
+    { posted with held := posted.held.map fun row => { row with closed := some (row.closed.getD t) } }
   | .seed t => { m with mark := max m.mark t }
 
-/-- `LDG-64`: "That start MUST NOT move while the outage lasts." No posting moves it, and no write
-at all moves it once a row holds it. -/
+/-- `LDG-64`: "That start MUST NOT move while the outage lasts." No posting moves it, an exit's
+included, and no write at all moves it once a row holds it. -/
 @[req "LDG-64"]
 theorem dark_write_keeps_the_start (g : Guards) (m : Meter) (w : DarkWrite)
-    (h : (∃ t, w = .posting t) ∨ m.held.isSome = true) :
+    (h : (∃ t, w = .posting t ∨ w = .exit t) ∨ m.held.isSome = true) :
     (m.write g w).start g = m.start g ∧
       (m.held.isSome = true → (m.write g w).held.isSome = true) := by
   cases w with
   | posting t =>
-    simp only [Meter.write]
+    simp only [Meter.write, Meter.post]
     split
     · simp
     · cases hg : g.endedRowGivesNoStart <;> cases he : m.ended <;> simp [Meter.start, hg, he]
+  | exit t =>
+    simp only [Meter.write, Meter.post]
+    split
+    · cases hs : m.held <;> simp [Meter.start, hs]
+    · cases hg : g.endedRowGivesNoStart <;> cases he : m.ended <;> simp [Meter.start, hg, he]
   | seed t =>
-    rcases h with ⟨t', h⟩ | h
+    rcases h with ⟨t', h | h⟩ | h
+    · cases h
     · cases h
     · obtain ⟨start, hs⟩ := Option.isSome_iff_exists.mp h
       simp [Meter.write, Meter.start, hs]
 
-/-- A qualifying return accepted at `at_`. `STO-37`'s `outage_ended_at` is set on the row that held the
-start, whose window closes at `max(accepted_at, the subject's mark)` (`LDG-64`). -/
+/-- A qualifying return accepted at `at_`. `STO-37`'s `outage_ended_at` is set on the machine's rows,
+"including a row an exit already closed", and "changes no other column". So a row an exit closed
+keeps its `absorbed_until`, and an open one closes at `max(accepted_at, the subject's mark)`
+(`LDG-64`). -/
 @[req "STO-37"]
 def Meter.returned (m : Meter) (at_ : Nat) : Meter :=
   match m.held with
-  | some start => { m with held := none, ended := some ⟨start, max at_ m.mark⟩ }
+  | some row =>
+    { m with held := none, ended := some ⟨row.start, row.closed.getD (max at_ m.mark)⟩ }
   | none => m
 
-/-- `LDG-64`: "A row of an outage that has ended never gives the start". After a return that ended the
-machine's row, the start of a later outage is no earlier than that return and no earlier than the
-last charge. The hypothesis `hg` is the guard: `Witnesses.ended_row_cancels_early_without_the_rule`
-refutes the statement without it. -/
+/-- `LDG-64`: "A row of an outage that has ended never gives the start". After the return, the start of
+a later outage is the machine's last mark or the end of its ended window, whichever is later, and so
+the ended row's own start only where one of those two is that instant. A row an exit closed keeps its
+end, which can be before the return. Only for a row the return itself closed is the start no earlier
+than the return. The hypothesis `hg` is the guard:
+`Witnesses.ended_row_cancels_early_without_the_rule` refutes the statement without it. -/
 @[req "LDG-64"]
 theorem ended_outage_gives_no_start (g : Guards) (hg : g.endedRowGivesNoStart = true) (m : Meter)
-    (at_ : Nat) (h : m.held.isSome = true) :
-    at_ ≤ (m.returned at_).start g ∧ m.mark ≤ (m.returned at_).start g := by
-  obtain ⟨start, hs⟩ := Option.isSome_iff_exists.mp h
-  simp only [Meter.returned, hs, Meter.start, hg, if_true, Option.getD_none, Option.map_some,
-    Option.getD_some]
-  omega
+    (at_ : Nat) (row : HeldRow) (h : m.held = some row) :
+    ∃ window, (m.returned at_).ended = some window ∧
+      (∀ stop, row.closed = some stop → window.absorbedUntil = stop) ∧
+      (row.closed = none → at_ ≤ (m.returned at_).start g) ∧
+      window.absorbedUntil ≤ (m.returned at_).start g ∧ m.mark ≤ (m.returned at_).start g ∧
+      ((m.returned at_).start g = m.mark ∨ (m.returned at_).start g = window.absorbedUntil) := by
+  refine ⟨⟨row.start, row.closed.getD (max at_ m.mark)⟩, by simp [Meter.returned, h], ?_⟩
+  cases hc : row.closed <;>
+    simp only [Meter.returned, h, hc, Meter.start, hg, if_true, Option.map_none, Option.map_some,
+      Option.getD_none, Option.getD_some, Option.some.injEq, reduceCtorEq, false_implies,
+      implies_true, forall_const, forall_eq', true_and] <;>
+    omega
 
 /-- `LDG-64`'s deadline for one machine the bound reaches; `Provisiond.Fence` holds which it does
 not. `meter` is `none` before the machine's first seed. -/
@@ -452,7 +489,7 @@ theorem deadline_is_the_same_throughout (g : Guards) (hg : g.acceptanceBoundary 
     | nil => rfl
     | cons t ts ih =>
       rw [List.foldl_cons, ih]
-      exact (dark_write_keeps_the_start g m (.posting t) (Or.inl ⟨t, rfl⟩)).1
+      exact (dark_write_keeps_the_start g m (.posting t) (Or.inl ⟨t, Or.inl rfl⟩)).1
   unfold deadline
   rw [outage_start_is_fixed g hg history now later order dark]
   cases outageStart history later <;> simp [start]

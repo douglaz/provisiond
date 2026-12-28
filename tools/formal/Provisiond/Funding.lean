@@ -922,8 +922,10 @@ theorem settle_idempotent (p : Params) (hp : p.keyFrom = .payment) (w : World) (
 
 /-! ## Expiry: watching ends, the binding does not -/
 
-/-- `LDG-57`: no work is done for an expired deposit, so that work observes no settlement at it. A
-payment the rail reports without such work is `lateOnchain`'s. -/
+/-- `LDG-57`: no work is done for an expired deposit, so that work observes no settlement at it. An
+on-chain payment the rail reports without such work is `lateOnchain`'s. A Lightning settlement from
+before the expiry can also be replayed after it, since `STO-31` says "a node replays invoice
+settlements on reconnect", and the model does not have that case. -/
 @[req "LDG-57"]
 theorem settle_only_while_watched (p : Params) (w : World) (d : DepositId) (dep : Deposit)
     (hd : w.findDeposit d = some dep) (h : dep.watched w.now = false)

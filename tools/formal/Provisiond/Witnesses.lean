@@ -4740,7 +4740,7 @@ Two postings, an exit and a re-entry move the mark to 840 and the deadline not a
 @[req "LDG-64"]
 theorem lost_history_counts_from_the_last_charge :
     lostHistoryDeadline Rate.current [] 700 = some 960 ∧
-    lostHistoryDeadline Rate.current [.posting 720, .posting 780, .posting 810, .seed 840] 900 =
+    lostHistoryDeadline Rate.current [.posting 720, .posting 780, .exit 810, .seed 840] 900 =
       some 960 := by decide
 
 /-- Without that rule the outage has no start and no deadline, and the bound cancels nobody. -/
@@ -4748,28 +4748,38 @@ theorem lost_history_counts_from_the_last_charge :
 theorem lost_history_cancels_nobody_without_the_last_charge :
     lostHistoryDeadline { Rate.current with startFromLastCharge := false } [] 700 = none := by decide
 
-/-- The same machine through an outage that a return ended at 720, before any later charge. Then the
-history was lost and the rate with it. Its deadline read at `now`, after what the meter wrote in
-between. `startFromLastCharge` is pinned, because the deadline needs it too. -/
-def endedOutageDeadline (g : Rate.Guards) (writes : List Rate.DarkWrite) (now : Nat) : Option Nat :=
+/-- The same machine through an outage that a return ended at 690, before any later charge. Then the
+history was lost and the rate with it. `during` is what the meter wrote in the outage that ended,
+`after` what it wrote since. Its deadline read at `now`. `startFromLastCharge` is pinned, because the
+deadline needs it too. -/
+def endedOutageDeadline (g : Rate.Guards) (during after : List Rate.DarkWrite) (now : Nat) :
+    Option Nat :=
   let g := { g with startFromLastCharge := true }
-  let before := (Rate.Meter.write g ⟨600, none, none⟩ (.posting 700)).returned 720
-  Rate.deadline g [] (some (writes.foldl (Rate.Meter.write g) before)) 360 now
+  let before := (during.foldl (Rate.Meter.write g) ⟨600, none, none⟩).returned 690
+  Rate.deadline g [] (some (after.foldl (Rate.Meter.write g) before)) 360 now
 
-/-- `LDG-64`: "A row of an outage that has ended never gives the start". The start is 720, the end of
-the closed window, before the next posting and after it. -/
+/-- `LDG-64`: "A row of an outage that has ended never gives the start". For a machine that ran through
+the return the start is 690, the end of the window the return closed, before the next posting and
+after it. A machine that stopped at 670 keeps that as its window's end, so the start is 670 until it
+runs again at 700, and 700 from then on. -/
 @[req "LDG-64"]
 theorem ended_row_gives_no_start :
-    endedOutageDeadline Rate.current [] 730 = some 1080 ∧
-    endedOutageDeadline Rate.current [.posting 760, .posting 820] 900 = some 1080 := by decide
+    endedOutageDeadline Rate.current [.posting 660] [] 695 = some 1050 ∧
+    endedOutageDeadline Rate.current [.posting 660] [.posting 720, .posting 780] 800 = some 1050 ∧
+    endedOutageDeadline Rate.current [.posting 660, .exit 670] [] 695 = some 1030 ∧
+    endedOutageDeadline Rate.current [.posting 660, .exit 670] [.seed 700] 710 = some 1060 ∧
+    endedOutageDeadline Rate.current [.posting 660, .exit 670] [.seed 700, .posting 720] 800 =
+      some 1060 := by decide
 
-/-- Without the rule the ended outage's row, from 600, gives the start of the next one, and the
-machine is cancelled 120 early. -/
+/-- Without the rule the ended outage's row, from 600, gives the start of the next one, and both
+machines are cancelled early, at 960. -/
 @[req "LDG-64"]
 theorem ended_row_cancels_early_without_the_rule :
     let old := { Rate.current with endedRowGivesNoStart := false }
-    endedOutageDeadline old [] 730 = some 960 ∧
-    endedOutageDeadline old [.posting 760] 900 = some 960 := by decide
+    endedOutageDeadline old [.posting 660] [] 695 = some 960 ∧
+    endedOutageDeadline old [.posting 660] [.posting 720] 800 = some 960 ∧
+    endedOutageDeadline old [.posting 660, .exit 670] [.seed 700, .posting 720] 800 = some 960 := by
+  decide
 
 /-- Expired evidence never yields a fictional returned interval; equal timestamps retain
 acceptance order, and a transaction clock rollback is clamped. These snapshots do not prove
