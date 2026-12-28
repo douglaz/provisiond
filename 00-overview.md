@@ -705,7 +705,7 @@ Exchange-rate parameters apply where a billing currency needs an exchange rate. 
 | Provider-call deadline | `OVR-19` | finite, positive duration | yes |
 | Resolution-read cadence, per provider account | `OVR-19` | finite, positive duration; maximum wait from a mutation's visibility-window end until its resolution read is issued | yes |
 | Margin | `LDG-24` | basis points | yes |
-| Conversion haircut, per billing currency that needs an exchange rate | `PRV-13b` | basis points, zero or more | yes |
+| Conversion haircut, per billing currency that needs an exchange rate | `PRV-13b` | whole basis points, zero or more | yes |
 | Runway floor | `PRV-13d` | duration | yes |
 | Image host allowlist | `SEC-19` | list of host patterns (`SEC-20`) | yes |
 | Raw-disk single- or two-pass mode | `RSC-30` | enum | yes |
