@@ -1227,7 +1227,7 @@ detail read:
 
 *Case projection fixture amended 2026-10-10 (`ADR-0038`, Q15).*
 
-A submission is `{"body": "..."}` and nothing else, and returns **`201`** with the created statement
+A submission is `{"body": "We stopped the container and rotated the host keys."}` and nothing else, and returns **`201`** with the created statement
 (`id`, `seq`, `submitted_at`) so the caller can tell a retry from a second reply. **The body MUST be
 capped at a stated size** (4096 bytes is the deployment default) and is stored verbatim,
 uninspected: pattern-scrubbing free text is unreliable, untestable, and mangles legitimate replies.

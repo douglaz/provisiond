@@ -1825,7 +1825,10 @@ order the service to ignore a payment that the rail reports without any such wor
 covers every address of the wallet, that read finds an on-chain payment that arrives late, or that
 arrived while both processes were down, and the payment MUST be credited to its binding under
 `LDG-51`. Where the rail must be asked about each address, nothing asks after the expiry, and the
-payment waits for the operator's incident recovery. A late payment never reopens the deposit and
+payment waits for the operator's incident recovery. One read is part of the watch, although it comes
+after the expiry: a Lightning invoice can be paid until its last moment, so where the rail must be
+asked about each invoice, the service MAY ask once more about an invoice that it was watching when it
+expired, repeating that read only until the rail answers it. The answer ends the watch. A late payment never reopens the deposit and
 never changes what the customer was told (`LDG-54`).
 
 **LDG-47** **Credit what arrived, never what was intended.** One rule, both rails. On-chain the

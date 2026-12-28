@@ -1156,7 +1156,11 @@ to strand satoshis that do.
       wallet, assert each payment is credited once to its binding at the stated depth, and that
       neither deposit's `expires_at` nor its place outside the watch set changes. Where the rail is
       asked about each address, assert it is asked about neither after the expiry, and neither is
-      credited before the operator's recovery. (`LDG-57`, `LDG-51`, `STO-32`)
+      credited before the operator's recovery.
+      The one read that `LDG-57` allows after the expiry of a watched invoice is no violation: pay an
+      invoice in its last moment, after the last ordinary read, and assert that it is credited once,
+      that the rail answers one read of it after the expiry and that no other follows; an invoice
+      that expired while no process ran is not asked for. (`LDG-57`, `LDG-51`, `STO-32`)
 - [ ] **CNF-131** — The funding response states, in words a customer would understand, that an
       expired address still accepts a payment and, as `API-44` says, "that payment may be lost",
       and that paying twice credits twice with no refund. **The disclosure is the control** — there
