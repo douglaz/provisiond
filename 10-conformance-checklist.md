@@ -1560,7 +1560,9 @@ external input in this specification that reaches a customer's disk (`LDG-41`, `
       solvency halt, a solvency check past its maximum age or absent rate `503`
       `halted` (gate `solvency`, `solvency_check_stale` or `rate_unavailable`); cap exceeded `400` `invalid_request`
       (`max_commitment_sats`, `required_sats`); balance short `402` `insufficient_balance`
-      (`available_sats`, `required_sats`). Assert `WIR-9a`'s per-refusal retryability and required pacing, including each
+      (`available_sats`, `required_sats`). Extend with a cap of `0` where the computed amount is above `0`
+      and where it is `0`: both are the cap refusal and name that amount (`WIR-24`).
+      Assert `WIR-9a`'s per-refusal retryability and required pacing, including each
       recoverable account status (`true`) and a terminated account (`false`), each from the
       collection snapshot. For the sellable-offer unhealthy-account combinations below,
       repeat with `account_unreachable`, `credentials_rejected` and `terminated`:
