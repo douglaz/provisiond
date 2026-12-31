@@ -853,6 +853,9 @@ AMENDED to include it — recorded there.
 `max_commitment_sats` is optional and caps the additional satoshis reserved by this request,
 including a commitment opened where none exists. If that computed amount exceeds the cap the
 request fails `invalid_request` before any commitment opens or grows; `WIR-9a` owns its details.
+A supplied cap of `0` MUST be refused in the same way whatever the computed amount is, also where it
+is `0`: it asks what the extension would reserve, and `details.required_sats` answers.
+*Amended 2026-12-31: added the cap of `0`.*
 *Amended 2026-10-04 (`ADR-0030`).* `API-7` owns the collection snapshot and ordering of
 tail refusals. `LDG-62` owns the fence-reporting read and the conditional write on admission,
 including the re-derived `runway_until`.
