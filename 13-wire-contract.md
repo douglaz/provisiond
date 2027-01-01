@@ -1110,7 +1110,8 @@ one before the create is refused.
 
 `WIR-2` says "clients MUST ignore unknown response fields". See `API-69` for admission.
 
-**WIR-30** **AMENDED** `GET /v1/providers/{account}/offers` — customer prices only (`LDG-26`), an
+**WIR-30** **AMENDED** `GET /v1/providers/{account}/offers` (the example is the answer to
+`?include_kinds=bare_metal`, see `WIR-29`) — customer prices only (`LDG-26`), an
 unassigned account `404`s (`WIR-36`), and **an account whose `STO-47` status is not `healthy` `404`s
 on this route too** — *added 2026-09-04, because the health filter went onto the collection route
 alone and this one is reachable by any caller that remembers an account name, serving a full price

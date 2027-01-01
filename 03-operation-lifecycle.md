@@ -2309,7 +2309,10 @@ instant is kept in `request_summary` (`STO-50`).
 
 **Before the order** the worker MUST make the same check in the transaction that licenses the order request
 (`OPS-43`'s step 8), against the minimum the create was accepted with. One that fails settles `failed` with
-error `provider`, `details.reason: "not_ready_in_time"`, `retryable: true`, and nothing is sent (`OPS-11`).
+error `provider`, `details.reason: "not_ready_in_time"`, `retryable: false`, and nothing is sent (`OPS-11`): the same request can only
+have less time left. The worker MUST read the clock again immediately before each request of step 9 and send
+none at or after `ready_by`. A worker that stalls between that reading and the request can still
+place an order; what follows covers it.
 
 **At `ready_by`** an order that has not settled ends for the customer. One transaction, with `OPS-50`'s
 check and guarded on the create being unsettled, MUST close the commitment and release it in full and record
@@ -2322,7 +2325,8 @@ this release, the first to commit decides.
 **After it** the create MUST NOT attach a machine or debit anything, and the operation view MUST name no
 machine. The operation stays open, and keeps its place in the account's limits, until the order is known to
 have left nothing: the search goes on as `OPS-33` has it, and a server that is found goes to `cancelling`
-(`OPS-52`). When it is gone the create resolves *absent* and settles `failed` with the recorded error.
+(`OPS-52`). That step, its guards and the recorded identifier apply to every create released here, also
+where the offer's `included_install` is null. When it is gone the create resolves *absent* and settles `failed` with the recorded error.
 An interrupted engine makes the release late and changes none of it.
 
 **OPS-23** Validation that was performed at the API boundary MUST be repeated in the

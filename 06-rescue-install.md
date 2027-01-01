@@ -582,9 +582,10 @@ observed when the provider reports the rescue activation consumed or ended and t
 with a host key that is none of the rescue session's. The key that the installer wrote MUST NOT be expected: the
 first boot may replace it. No such answer within the boot timeout (`RSC-35`) is a failed attempt.
 
-**The installed system MUST start with a right clock.** The engine compares the rescue system's clock with its
-own; a difference of more than ten seconds is a failed attempt. The hardware clock MUST be written in UTC
-before the restart, whatever the installer did, because a first-boot text may act on the time before any
+**The installed system MUST start with a right clock.** The engine compares the rescue system's clock with
+the database's, which decides `ready_by` (`OPS-53`) and which the operator MUST keep synchronised with a
+public time source; a difference of more than ten seconds is a failed attempt. The clock so checked MUST be written to the hardware clock in UTC before the restart,
+whatever the installer did, because a first-boot text may act on the time before any
 synchronisation (*added 2027-01-01, `ADR-0067`*).
 
 A `user_data` that closes the SSH port can make the create fail, if it does so before the answer is seen.

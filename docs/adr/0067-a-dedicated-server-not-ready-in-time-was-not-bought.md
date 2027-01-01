@@ -7,7 +7,7 @@ exception: the customer's wait for an order in progress now has an end that the 
 ## Context
 
 A virtual server is ready in a minute, a dedicated one in most of an hour, and the provider states no limit
-for a delivery. Until now the customer's money stayed held for as long as an order was in progress.
+for a delivery. Until now the customer's money stayed committed for as long as an order was in progress.
 
 A customer can have a limit of its own. The first application that buys here gives each server an introduction
 that is good for a fixed time. A server that comes up later is running and billed, and the application refuses
@@ -18,7 +18,7 @@ create alone comes too late for the person who paid.
 ## Decision
 
 - **Each create of a dedicated server names the instant until which the customer can use it,** `ready_by`. One
-  without it is refused before any money is held and before the provider is asked.
+  without it is refused before any money is committed and before the provider is asked.
 - **Each dedicated offer states the least time it needs,** and a create that leaves less is refused the same way.
   This covers a request that is sent again late.
 - **At that instant an unfinished create ends for the customer:** the whole commitment is released, nothing is
