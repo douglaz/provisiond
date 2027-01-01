@@ -261,6 +261,8 @@ the five classes.** Steps 1–5 are common to every authenticated write:
     the tail. If the offer is absent, run no ordering-capability check and infer no kind from
     the provider account, capability set, offer-id spelling or caller input; continue to the
     ordinary tail's absent-offer verdict. No provider call or admission write is made here.
+    The offer's kind also decides `OPS-53`'s `ready_by` rule, and a refusal under it stops here in the same
+    way (*added 2027-01-01, `ADR-0067`*).
     On admission, retain the named offer's kind as machine_kind in the create's
     request_summary offer snapshot in the same transaction as the operation and commitment.
     *Amended 2026-12-18 (`ADR-0055`): see `API-69` for unnamed creates.*

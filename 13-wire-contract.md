@@ -139,6 +139,7 @@ agent to parse English. Minimum keys:
 | `overloaded` | `retry_after_ms` (`STO-55`; added 2026-09-12) |
 | `gone` | `retained_until` — and the safe reaction is to read machines and balance, never re-issue (`DOM-21`) |
 | `conflict` | `reason` (`"idempotency_mismatch"` \| `"state"` \| `"credential_already_replaced"` (`API-56`) \| `"suspension_in_flight"` (`WIR-41`) \| `"tenant_suspended"` (`API-58`) \| `"case_closed"` (`WIR-43`) \| `"signup_window_closed"` (`API-34`) \| `"deposit_already_attributed"` (`WIR-42`) \| `"cancellation_committed"` (`OPS-42`) \| `"price_moved"` (`OPS-43`; with `shortfall_native` and `currency`) \| `"account_terminated"` (`API-63`) \| `"incomplete_record"` (`OPS-23`) \| `"cut_off"` (`OPS-21`; when entering `needs_reconciliation`, with `attempted`, and with `accepted` and created provider-side identifiers where known, as below) \| `"no_eligible_provider_account"` \| `"ambiguous_offer_identifier"` (both `API-69`)) |
+| `provider` on a create not ready in time | `reason: "not_ready_in_time"` (`OPS-53`; added 2027-01-01, `ADR-0067`) |
 | `unsupported` | `provider_account`, `capability` (`DOM-10`) |
 | `authentication` | `reason` (`"token"` \| `"unknown_principal"`) |
 | `integrity` | `expected`, `observed` where disclosable (`SEC-16`) |
@@ -687,6 +688,7 @@ billable machines including `cancellation_scheduled`, and is `null` when there a
   "labels": {"team": "batch"},
   "runway_seconds": 2592000,
   "max_commitment_sats": 90000,
+  "ready_by": "2026-08-12T15:45:00Z",
   "acknowledge_purchase": true,
   "provider_options": {}
 }
@@ -709,6 +711,11 @@ silently raised — silently reserving more of a caller's money than it asked fo
 fails `invalid_request` (not `insufficient_balance`) **before** any commitment opens, so an agent
 can bound a purchase priced at an attacker-influenceable rate (`LDG-41`). `WIR-9a` owns its
 cap details; `API-7` owns tail combination and ordering.
+
+`ready_by` is the instant until which the caller can use the machine, in `WIR-1`'s form for times. Another form is
+`invalid_request` naming it. It is present on a create of a `bare_metal` offer and on no other, and
+`OPS-53` owns what it does (*added 2027-01-01, `ADR-0067`*). It is part of the body that `WIR-3`
+fingerprints, so a replay carries the same value.
 
 **`provider_account` is optional** (*amended 2026-12-18, `ADR-0055`*). A body that carries the
 member names the provider account. For a body that omits it, see `API-69`. Where present the
@@ -1095,6 +1102,12 @@ customer auth the response also carries `offers`. Include the full per-account o
 for each account in `providers`, using the per-account row shape (see `WIR-30`). Operator auth
 carries no `offers` member.
 
+**`bare_metal` offers are listed only to a caller that asks for them** (*added 2027-01-01, `ADR-0067`*). The
+server MUST leave out every offer whose `kind` is `bare_metal` unless the request carries the query
+parameter `include_kinds=bare_metal`, on this route and on `WIR-30`'s. Another value changes nothing. The
+other offers are listed in both cases. A caller that does not know these offers would take a payment for
+one before the create is refused.
+
 `WIR-2` says "clients MUST ignore unknown response fields". See `API-69` for admission.
 
 **WIR-30** **AMENDED** `GET /v1/providers/{account}/offers` — customer prices only (`LDG-26`), an
@@ -1118,6 +1131,7 @@ list that `WIR-29`'s create refusal then rejects at purchase*:
   "install_strategies": ["rootfs_via_rescue", "raw_disk"],
   "max_image_bytes": 107374182400,
   "included_install": "ubuntu-24.04",
+  "min_ready_seconds": 3600,
   "guest_requirements": "The SSH port must stay reachable during the first boot."
 }]}
 ```
@@ -1154,7 +1168,9 @@ against "cloud-init configured with the correct datasource order", which only th
 can guarantee. *Structured what the agent must compute, prose what it must understand.* It is non-null too
 on an offer with an included installation, for what `RSC-47` asks of the create's `user_data`.
 `included_install` is the system that the create installs (`PRV-44`), or null (*both added 2027-01-01,
-`ADR-0066`*).
+`ADR-0066`*). `min_ready_seconds` is the least time that a create of the offer must leave until its
+`ready_by` (`OPS-53`), or null where the offer takes none (*added 2027-01-01, `ADR-0067`*). `WIR-29` says which
+requests see a `bare_metal` row.
 
 `max_rate_outage_seconds` is `LDG-64`'s bound, disclosed before purchase because past it a
 machine is cancelled regardless of its runway, and null on a pay-first offer, whose machine the

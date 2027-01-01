@@ -1,6 +1,6 @@
 # A failure after the provider accepted a mutation is ambiguous
 
-**Status:** accepted (2026-10-06, owner decision Q4 of the provider-research grill).
+**Status:** accepted (2026-10-06, owner decision Q4 of the provider-research grill). `ADR-0067` adds one exception (2027-01-01).
 
 ## Context
 

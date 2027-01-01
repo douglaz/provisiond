@@ -128,6 +128,9 @@ the offer instead. For a pay-first calendar month use `PRV-51`'s declared bound 
 system that a create of this offer installs before it settles, or explicit `null` where the provider
 delivers a started system; an offer whose server is delivered without one and that declares `null` MUST
 NOT be sold; like the bound it MAY be reported on the offer instead —
+`min_ready_seconds` per offer (`OPS-53`, added 2027-01-01, `ADR-0067`) — a positive integer on every offer
+whose `kind` is `bare_metal`, explicit `null` on every other; a `bare_metal` offer without one MUST NOT be
+sold; like the bound it MAY be reported on the offer instead —
 `rescue_address_family` (`RSC-45`), and `surviving_attachments` (the kinds that survive deletion,
 each with `cleanup: api | manual`, `PRV-13a`). A field with nothing to declare says so explicitly.
 **A value the engine reads MUST come from here and never from `08-provider-notes.md`**, which is
