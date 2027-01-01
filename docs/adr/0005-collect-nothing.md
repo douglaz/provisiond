@@ -1,6 +1,7 @@
 # Collect nothing about customers; keep only what operating the machines requires
 
-**Status:** accepted (2026-08-11)
+**Status:** accepted (2026-08-11); amended by one exception for a create with an included installation
+(2027-01-01, `ADR-0066`)
 
 Privacy is treated as a design constraint of the same rank as correctness, not as a setting.
 `provisiond` collects no customer identity, keeps no caller IP addresses, no analytics and no

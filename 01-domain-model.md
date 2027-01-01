@@ -170,7 +170,8 @@ auction/market listing.
 | `currency`, `recurring_price`, `recurring_period` (`hour` \| `month`), `setup_fee` | Prices are strings to avoid float rounding. **Exactly one recurring price with its period, and one setup fee (`"0"` where the channel charges none), all required** — *until 2026-09-05 this row was two nullable prices and no setup fee, which could not carry Robot's per-location `price_setup` at all and let an offer with neither price pass as legal* |
 | `install_strategies` | The offer's subset of `DOM-13`'s strategies, which **gates** them (`WIR-30`). Present on every offer; empty means no install is available for it |
 | `max_image_bytes` | The ceiling `RSC-40` enforces against a caller-supplied image stream |
-| `guest_requirements` | Prose the caller relays to whoever built the image; null where the strategy imposes none, non-null for `provider_catalogue` (`RSC-43`, `WIR-30`) |
+| `included_install` | The operator's system that a create of this offer installs, or null (`PRV-44`, `OPS-52`) |
+| `guest_requirements` | Prose the caller relays to whoever built the image; null where nothing is imposed, non-null for `provider_catalogue` (`RSC-43`, `WIR-30`) and for an included installation (`RSC-47`) |
 | `min_runway_seconds`, `setup_fee_sats`, `first_unit_sats`, `billing_unit_seconds`, `max_rate_outage_seconds` | `PRV-13d`'s floor, `LDG-39`'s at-cost fee, the prepaid first billing unit's customer price in satoshis and its duration in seconds beside the fee (`ADR-0033`, `PRV-13b`; added 2026-10-08 — the unit's `native_floor` and native rate never reach the customer surface, `LDG-26`), and `LDG-64`'s disclosed bound — the operator's current limit, which can change (`WIR-30`) |
 | `traffic_bound` | The offer's declared traffic bound (`PRV-44`), including a positive integer threshold in GB for `throttled_no_overage_gb`. See `PRV-13b` for sale eligibility and `WIR-30` for customer disclosure. |
 | `metadata` | Raw provider payload |

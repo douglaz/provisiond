@@ -124,6 +124,10 @@ seed writes its mark at the seed instant (`LDG-38`) — and the money minimum on
 in the offer's currency as `DOM-9` carries every price and null where the offer has none; it is the
 per-contract fact `PRV-13c` lists as billing granularity, and like the bound it MAY be reported on
 the offer instead. For a pay-first calendar month use `PRV-51`'s declared bound —
+`included_install` per offer (`OPS-52`, added 2027-01-01, `ADR-0066`) — the identifier of the operator's
+system that a create of this offer installs before it settles, or explicit `null` where the provider
+delivers a started system; an offer whose server is delivered without one and that declares `null` MUST
+NOT be sold; like the bound it MAY be reported on the offer instead —
 `rescue_address_family` (`RSC-45`), and `surviving_attachments` (the kinds that survive deletion,
 each with `cleanup: api | manual`, `PRV-13a`). A field with nothing to declare says so explicitly.
 **A value the engine reads MUST come from here and never from `08-provider-notes.md`**, which is

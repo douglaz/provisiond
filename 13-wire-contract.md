@@ -1117,7 +1117,8 @@ list that `WIR-29`'s create refusal then rejects at purchase*:
   "traffic_bound": "unlimited",
   "install_strategies": ["rootfs_via_rescue", "raw_disk"],
   "max_image_bytes": 107374182400,
-  "guest_requirements": null
+  "included_install": "ubuntu-24.04",
+  "guest_requirements": "The SSH port must stay reachable during the first boot."
 }]}
 ```
 
@@ -1150,7 +1151,10 @@ the image — null where the strategy imposes none, and non-null for `provider_c
 provider converts and boots the image and its own rules decide whether the machine comes up at all
 (`RSC-43`). Prose deliberately: an agent can compute against a byte count and cannot compute
 against "cloud-init configured with the correct datasource order", which only the image's author
-can guarantee. *Structured what the agent must compute, prose what it must understand.*
+can guarantee. *Structured what the agent must compute, prose what it must understand.* It is non-null too
+on an offer with an included installation, for what `RSC-47` asks of the create's `user_data`.
+`included_install` is the system that the create installs (`PRV-44`), or null (*both added 2027-01-01,
+`ADR-0066`*).
 
 `max_rate_outage_seconds` is `LDG-64`'s bound, disclosed before purchase because past it a
 machine is cancelled regardless of its runway, and null on a pay-first offer, whose machine the

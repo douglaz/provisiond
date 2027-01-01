@@ -302,6 +302,7 @@ count in it now.*
 | OPS-27's resolution sweep, including PRV-29's non-create evidence dispatch | engine | Provider evidence reads need the provider credential; resolution writes go through store and money effects through ledger |
 | `OPS-32`'s account sweep | `engine` | Lists resources at a provider, so it needs a provider credential |
 | Offer-listing refresh (`OPS-51`) | `engine`, running in the engine process | See `OPS-50`. |
+| The installation pass (`OPS-52`) | `engine`, running in the engine process | It needs the provider credential and a rescue session. See `OPS-50`. |
 | `OPS-15`'s startup pass and the worker pool | `engine` | Already implied by the table; stated so the list is complete |
 | The settlement watcher (`STO-30`–`STO-32`, `LDG-47`, `LDG-57`) | `api` | It holds the payment-rail material `OVR-10b` keeps away from the lifecycle side, and posts its credits through `ledger` |
 | `API-34`'s time-to-live sweep | `api` | Tenancy records, no provider and no rail |

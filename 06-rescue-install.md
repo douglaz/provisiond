@@ -557,6 +557,34 @@ requirements produces a machine that is running, billing, draining runway and un
 rescue path on this provider to fix it — and the customer's only remedy is delete. *That is a
 residual disclosed rather than solved, in the manner of `RSC-29`.*
 
+## The installation inside a create
+
+**RSC-47** **The installation that a create includes (`OPS-52`) uses the rescue path, and the caller has no
+part in its trust** (*added 2027-01-01, `ADR-0066`*). The system MUST be the one the offer declared when the
+create was accepted. A create whose `image` is neither null nor that identifier MUST be refused at
+admission with `invalid_request` naming `/image`, before any commitment (`API-13`). The session follows `RSC-10`, and only keys or fingerprints that the driver published pin it: a create
+carries no `trust` object, so without them `RSC-3`'s last row applies, "Abort with an `integrity` error".
+`RSC-12` and `RSC-13` hold, with the create's `ssh_public_keys` as the installed keys.
+
+**The create's `user_data` MUST reach the first boot byte for byte**, as a local cloud-init seed in the
+installed system, readable by root alone, with an instance identifier that stays the same over restarts.
+cloud-init MUST be present, MUST read no other source, and MUST leave the installer's network
+configuration alone. The text may hold a secret: it MUST travel on the connection's standard input, and
+MUST NOT appear in a command line, a log, an error or evidence. The copy outside the seed MUST be removed
+before the restart.
+
+**The installer's exit is not evidence that the seed is there.** Before the restart the engine MUST read
+back, from the installed disk, a mark written by the last step of the work and the digest of the seed. A
+missing mark or another digest is a failed attempt.
+
+**The start is observed from outside, and the engine MUST NOT log in to the installed system.** It is
+observed when the provider reports the rescue activation consumed or ended and the SSH port then answers
+with a host key that is none of the rescue session's. The key that the installer wrote MUST NOT be expected: the
+first boot may replace it. No such answer within the boot timeout (`RSC-35`) is a failed attempt.
+
+A `user_data` that closes the SSH port can make the create fail, if it does so before the answer is seen.
+The offer's `guest_requirements` MUST say so (`WIR-30`).
+
 ## Reaching the machine at all
 
 **RSC-45** **A driver MUST NOT assume a newly ordered machine has an IPv4 address, and MUST declare

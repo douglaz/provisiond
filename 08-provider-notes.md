@@ -141,6 +141,15 @@ returned a root password, redacted in the live record (`docs/research/panels-202
 
 **OS installer** — Robot installimage's generated config uses `SSHKEYS_URL` for caller keys and `TAKE_OVER_RESCUE_SYSTEM_SSH_PUBLIC_KEYS no` to exclude rescue keys. **[observed — installimage e15b5ea, 2026-10-06]** `RSC-12`/`RSC-13` own the obligation. The deployed `/root/.oldroot/nfs/install` script was inspected on 2026-10-12: it accepts `TAKE_OVER_RESCUE_SYSTEM_SSH_PUBLIC_KEYS no` to disable takeover and defaults to yes; `robot_user_keys` and `authorized_keys` held exactly the activation key (`docs/research/panels-2026-10/r45/rescue-ssh-session2.txt`). This does not prove an exact upstream commit or an end-to-end installation (batch B, step 7).
 
+**What an auction server starts with** — the reference lists `"dist": ["Rescue system"]` for auction
+products, and its order takes no first-boot text. `POST /boot/{server-number}/linux` takes a distribution, a
+language and keys, and no first-boot text either. **[documented — Robot-WS, read 2027-01-01]** `OPS-52`
+owns the consequence.
+
+**The installer's post-install script** — one script runs inside the new system before its first boot. Its
+failure is logged and the installation goes on; the source does not mention cloud-init.
+**[observed — installimage source 65350f6, 2027-01-01]** No run on a real server is claimed.
+
 **Deletion** — **usually immediate.** Current standard (AX/EX/SX/DX/GEX) and auction dedicated
 servers have **no minimum term**. `POST /server/{server-number}/cancellation` with
 `cancellation_date=now` cancels immediately, and billing is hourly rounded up with a monthly
