@@ -5733,8 +5733,11 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       there, and that no login to the installed system was tried. Stop the engine after each recorded step
       and assert that the create goes on from it with one order in all. Assert that `installation_request` is
       null once the create has settled, and, in a run where the order is never matched, once the negative
-      window released the commitment. Then publish no host key for the
-      rescue session, and assert an `integrity` failure of the attempt with no connection. (`OPS-52`,
+      window released the commitment. Have SSH answer with another
+      key while the provider still reports the rescue activation as active, and assert that the create stays
+      open. Withdraw the offer after the order and assert that the accepted system is installed. Send a
+      create with another `image` and assert `invalid_request` naming `/image`, with no commitment and no
+      order. Then publish no host key for the rescue session, and assert an `integrity` failure of the attempt with no connection. (`OPS-52`,
       `RSC-47`, `OPS-27`, `OPS-33`, `STO-9`, `RSC-3`, `RSC-12`, `RSC-13`, `PRV-44`, `WIR-30`)
 
 - [ ] **CNF-392** **An installation that fails twice leaves no server and costs the customer nothing.** Make
@@ -5743,6 +5746,10 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       silent after its restart. After the second failure assert one cancellation of that server alone, and that
       the create stays open until a direct read shows it gone; then assert that it resolved *absent*, with
       the commitment released in full, no debit, and the operator's deficiency of `LDG-39`'s absent row.
-      In separate runs lose the reply of the cancellation, and have the provider schedule it for a later
-      date, and assert that the create does not settle and the operator is told. (`OPS-52`, `RSC-47`,
-      `OPS-27`, `OPS-26`, `LDG-39`, `PRV-13`)
+      Stop the engine after the step `cancelling` was recorded, before and
+      after the request left, and assert no further installation. Deliver a server only after the negative
+      window released the commitment, and assert one cancellation, no installation and no attached
+      machine. In separate runs lose the reply of the cancellation, and have the provider schedule it for a later
+      date, and assert that it is not repeated, that the create
+      does not settle and that the operator is told. (`OPS-52`, `RSC-47`,
+      `OPS-12`, `OPS-27`, `OPS-26`, `OPS-33`, `LDG-39`, `PRV-13`)

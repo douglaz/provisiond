@@ -352,7 +352,8 @@ other name (no backoff loop, no "safe" re-poll that re-issues the mutation). The
 `retryable` flag on an error is **normative guidance to callers** (`API-51`); what stays
 prohibited is the *system* retrying on its own.
 
-**Exactly two requests are excepted** (*added 2026-12-24, `ADR-0059`*). The system MAY
+**Exactly three requests are excepted** (*two added 2026-12-24, `ADR-0059`; the third 2027-01-01,
+`ADR-0066`*). The system MAY
 automatically repeat a request whose outcome is unknown when it is:
 
 1. the cancellation of an unsettled Lightning invoice (`LDG-20`), named by that invoice's exact
@@ -360,9 +361,11 @@ automatically repeat a request whose outcome is unknown when it is:
 2. the deletion of a temporary SSH key registration at a provider, named by the exact identifier
    the provider gave that registration, while `PRV-9` permits the deletion under its ownership
    rule. `PRV-9` says "A fingerprint names a public key, not a registration", so a deletion that
-   names a key by its fingerprint MUST NOT be repeated.
+   names a key by its fingerprint MUST NOT be repeated; or
+3. the rescue activation, the reset and the installation that `OPS-52` performs on the server its own
+   create bought, before that create settled.
 
-A repeat MUST be the same kind of request naming the same identifier. Neither request can buy or
+A repeat MUST be the same kind of request naming the same identifier. None of them can buy or
 spend, and a repeat leaves the same state as one request. **The list is closed**: every other
 ambiguous mutation, creates and machine deletions included, stays under the prohibition above.
 
@@ -1086,7 +1089,7 @@ last accepted also cap the invoice `PRV-51`'s step 3 may record as payable.*
 
 **OPS-28** Automatic resolution MUST be restricted to searching and MUST NOT mutate. Discovering
 that nothing exists does not authorize creating it; that is a new decision by the caller, and a
-new purchase.
+new purchase. `OPS-52`'s installation pass is not resolution (*added 2027-01-01, `ADR-0066`*).
 
 **OPS-39** **AMENDED 2026-09-08 (`ADR-0017`) — the episode is a row, its index is the dedup, and
 it is never blocked by a caller's ceiling.** A system-detected condition on a machine is an
@@ -2253,21 +2256,36 @@ machine or debit anything on the order's acceptance or the server's delivery; th
 negative window MUST NOT run against a matched order that is still in progress". The create MUST NOT
 resolve *observed* in that time, although a direct read finds the server.
 
-**Each step is recorded before it begins**: delivered, with the server's identifier; installing, with the
-number of the attempt; restarting. After a restart of the engine the create goes on from its recorded
-step: a server found in `installing` is installed again from the start, in the same attempt, because an
-interrupted engine says nothing about the server. `OPS-28` says
-"Automatic resolution MUST be restricted to searching and MUST NOT mutate"; its reason is "a new purchase",
-and this continues on the one server that the create bought, orders nothing, and touches no other. What it
-needs of the request is kept by `STO-9`'s exception. Where `OPS-33` released the commitment before the
-server was found, that is gone: no installation begins, and `OPS-36` applies.
+**The installation pass does the work**, in the engine process, on creates in `needs_reconciliation`
+whose order `OPS-27`'s search matched to a delivered server. The worker that placed the order leaves the
+create in that state, and `OPS-15` puts an interrupted one there, so there is one path and a restart
+adds none. Each step is written to `operations.installation_step`, with `installation_attempt`, before it
+begins:
+
+| Step | What the pass does, also after a restart |
+|---|---|
+| `installing` | installs from the start, in the same attempt: an interrupted engine says nothing about the server |
+| `restarting` | observes the start; it does not install again until the attempt has failed |
+| `cancelling` | reads the server; it never installs again |
+
+Each of these writes MUST be guarded on the operation's identifier, its status, and the step and attempt
+that the pass read, and makes `OPS-50`'s check; a write that affects no row ends the pass for that create. The
+pass sends nothing before its write is acknowledged. `OPS-28` restricts the search and not this pass: it
+acts on the one server that the create bought, orders nothing, and touches no other. What it needs of the
+request is kept by `STO-9`'s exception.
 
 **There are at most two attempts.** Repeating the installation is safe because nobody but the operator has
-had the machine. After the second failure, or where the server cannot enter rescue, the engine MUST cancel
-the server and read until it is gone. The create then resolves *absent*, on `OPS-27`'s "a matched resource
-is read directly and is gone", and `LDG-39`'s absent row settles it. Until that read the create stays open, the
-server counts as the operator's exposure, and the operator is told. A cancellation that fails or is
-scheduled for later MUST NOT settle the create.
+had the machine; `OPS-12` has the exception. The step becomes `cancelling` after the second failure, where
+the server cannot enter rescue, and where `OPS-33` released the commitment before the server was found.
+In the last case nothing is installed, and this rule takes the place of `OPS-36`: a machine without a
+system is not attached to a tenant who no longer pays for it.
+
+**In `cancelling` the engine sends one cancellation of that server and reads until it is gone.** The create
+then resolves *absent*, on `OPS-27`'s "a matched resource is read directly and is gone", and `LDG-39`'s absent
+row settles it. `OPS-12` holds for the cancellation: one whose outcome is unknown is not repeated. Where the
+server still stands past `PRV-36`'s window, or the provider scheduled the end for later, the operator is
+told (`OPS-26`) and may act under `OPS-31`. Until the server is gone the create stays open and the server
+counts as the operator's exposure.
 
 The customer's meter starts at the settlement. What the provider bills before it is the operator's cost.
 An unfinished create that passes the deployment's stated delivery alarm MUST be surfaced to the operator

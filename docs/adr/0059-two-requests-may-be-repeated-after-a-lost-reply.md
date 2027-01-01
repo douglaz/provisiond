@@ -1,6 +1,6 @@
 # Two requests may be repeated after a lost reply
 
-**Status:** accepted specification amendment (2026-12-24). `OPS-12` owns the rule.
+**Status:** accepted specification amendment (2026-12-24). `OPS-12` owns the rule. `ADR-0066` adds a third request (2027-01-01).
 
 ## Context
 

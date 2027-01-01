@@ -1,7 +1,7 @@
 # A dedicated server is created with the operator's system on it
 
 **Status:** accepted specification amendment (2027-01-01). `OPS-52` owns the create and `RSC-47` the
-installation. Amends `ADR-0005` by one exception. Relates to `ADR-0035`, `ADR-0040` and `ADR-0041`, and
+installation. Amends `ADR-0005` and `ADR-0059` by one exception each. Relates to `ADR-0035`, `ADR-0040` and `ADR-0041`, and
 changes none of them.
 
 ## Context
@@ -35,7 +35,8 @@ Three facts about the provider's installer, read in its public source on 2027-01
 - **The start is observed from outside:** the rescue activation is consumed, and the SSH port answers with a
   host key that is none of the rescue system's. The engine does not log in to the installed system.
 - **An order whose installation is unfinished is an order in progress.** Everything `OPS-33` says of one
-  holds. After a restart the create goes on from its recorded step.
+  holds. One pass of the engine does the installation, before and after a restart alike, from a recorded
+  step.
 - **What the installation needs of the request is kept until the create settles.** `ADR-0005` purges a
   request when its operation becomes unresolved, and a dedicated order is unresolved while the provider
   delivers it. This create alone keeps its hostname, its public keys and its `user_data` longer, in a column
@@ -43,6 +44,8 @@ Three facts about the provider's installer, read in its public source on 2027-01
 - **A failed installation is repeated once, from the start.** Until the create settles nobody but the
   operator had the machine. After the second failure the server is cancelled, and once it is seen gone the
   create resolves `absent`, by the rule that exists for an order that landed and left nothing.
+- **A server found after the commitment was released is cancelled and never attached.** It has no system, and
+  nobody is paying for it.
 - **The customer pays from success.** What the provider bills for delivery, installation and a failed machine
   is the operator's cost, and it counts against the operator's own limits while it lasts.
 
@@ -64,7 +67,7 @@ Three facts about the provider's installer, read in its public source on 2027-01
 
 ## Consequences
 
-- A `user_data` that closes the SSH port at the first boot makes the create fail. The offer says so before
+- A `user_data` that closes the SSH port at the first boot can make the create fail. The offer says so before
   the purchase.
 - A customer's first-boot text can stay in the store for as long as a delivery takes. The offer's terms say
   so.

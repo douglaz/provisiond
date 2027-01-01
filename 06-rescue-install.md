@@ -560,8 +560,9 @@ residual disclosed rather than solved, in the manner of `RSC-29`.*
 ## The installation inside a create
 
 **RSC-47** **The installation that a create includes (`OPS-52`) uses the rescue path, and the caller has no
-part in its trust** (*added 2027-01-01, `ADR-0066`*). The system MUST be the one the offer declares. The
-session follows `RSC-10`, and only keys or fingerprints that the driver published pin it: a create
+part in its trust** (*added 2027-01-01, `ADR-0066`*). The system MUST be the one the offer declared when the
+create was accepted. A create whose `image` is neither null nor that identifier MUST be refused at
+admission with `invalid_request` naming `/image`, before any commitment (`API-13`). The session follows `RSC-10`, and only keys or fingerprints that the driver published pin it: a create
 carries no `trust` object, so without them `RSC-3`'s last row applies, "Abort with an `integrity` error".
 `RSC-12` and `RSC-13` hold, with the create's `ssh_public_keys` as the installed keys.
 
@@ -581,8 +582,8 @@ observed when the provider reports the rescue activation consumed or ended and t
 with a host key that is none of the rescue session's. The key that the installer wrote MUST NOT be expected: the
 first boot may replace it. No such answer within the boot timeout (`RSC-35`) is a failed attempt.
 
-A `user_data` that closes the SSH port makes the create fail. The offer's `guest_requirements` MUST say
-so (`WIR-30`).
+A `user_data` that closes the SSH port can make the create fail, if it does so before the answer is seen.
+The offer's `guest_requirements` MUST say so (`WIR-30`).
 
 ## Reaching the machine at all
 
