@@ -2260,7 +2260,11 @@ resolve *observed* in that time, although a direct read finds the server.
 whose order `OPS-27`'s search matched to a delivered server. The worker that placed the order leaves the
 create in that state, and `OPS-15` puts an interrupted one there, so there is one path and a restart
 adds none. Each step is written to `operations.installation_step`, with `installation_attempt`, before it
-begins:
+begins.
+
+The write of the first step also records the server's identifier in `request_summary`, as `STO-50` allows for
+"any provider-side identifiers that were created". From then on the pass names the server by that record
+and never by a new search, so the end of the provider's transaction listing changes nothing.
 
 | Step | What the pass does, also after a restart |
 |---|---|
