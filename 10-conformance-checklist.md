@@ -5756,7 +5756,8 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
 
 - [ ] **CNF-393** **A dedicated server that is not ready in time was not bought.** List the offers without
       `include_kinds` and assert no `bare_metal` row on either route; list them with it and assert the row with
-      its `min_ready_seconds`. Remove that field from the cheaper of two accounts' listings and assert that an
+      its `min_ready_seconds`. On both routes assert that `now` is the database's time, also when no offer is
+      listed. Remove that field from the cheaper of two accounts' listings and assert that an
       unnamed create takes the other. Create from that offer without `ready_by`, and with one a second short of the
       minimum, and assert `invalid_request` naming `/ready_by`, no commitment and no provider call; do the same
       for a `virtual` offer that carries one. Hold an accepted create in the queue until the minimum no longer
