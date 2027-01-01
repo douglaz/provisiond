@@ -20,7 +20,8 @@ any provider call is made, and MUST respond `202 Accepted` with that record.
 **OPS-2** **AMENDED 2026-08-12.** An operation record MUST persist the full request payload
 **while the operation is live**, so a worker can execute it after a process restart without the
 original HTTP request. On entry to any settled state — **and to `needs_reconciliation`**
-(`OPS-3`) — the payload is purged and replaced by a redacted summary (`ADR-0005`, `STO-9`).
+(`OPS-3`) — the payload is purged and replaced by a redacted summary (`ADR-0005`, `STO-9`, which holds
+the one exception).
 
 The original text said "MUST persist the full request payload" without qualification, and
 `ADR-0005` narrowed it in a different document without editing this sentence — leaving two
@@ -673,6 +674,9 @@ Resolution searches the provider
 for the operation's correlator (`PRV-26`, `PRV-27`) on **every ordering channel the driver
 reaches** (`PRV-38`), takes the union of what those searches return, and reaches one of the four
 outcomes below:
+
+A create with an included installation reaches the first row below only after its system was seen to
+start; `OPS-52` owns the rule and the engine's work until then.
 
 Before settle-time success or resolution `observed` on a pay-first channel, the system MUST
 apply `PRV-51`'s **Customer settlement** rule.
@@ -2239,6 +2243,35 @@ deployment; after a restart between a recorded invoice and its payment, the crea
 can order again.*
 
 **OPS-51** A refresh pass MUST read every account declaring `list_offers` at least once per stated offer-listing refresh interval, except while that credential is subject to the authentication stop. `PRV-41` says “A driver MUST therefore treat an `authentication` failure as terminal for that credential, MUST NOT re-attempt it on a schedule, and MUST surface it for an operator (`OPS-26`).”
+
+**OPS-52** **A create whose offer declares `included_install` (`PRV-44`) installs the system before it
+settles** (*added 2027-01-01, `ADR-0066`*). It is one operation. It MUST NOT settle `succeeded`, attach a
+machine or debit anything on the order's acceptance or the server's delivery; the settle-time rules of
+`OPS-27` apply once `RSC-47`'s start was observed.
+
+**An order whose installation is unfinished is a matched order in progress**, and `OPS-33` says "the
+negative window MUST NOT run against a matched order that is still in progress". The create MUST NOT
+resolve *observed* in that time, although a direct read finds the server.
+
+**Each step is recorded before it begins**: delivered, with the server's identifier; installing, with the
+number of the attempt; restarting. After a restart of the engine the create goes on from its recorded
+step: a server found in `installing` is installed again from the start, in the same attempt, because an
+interrupted engine says nothing about the server. `OPS-28` says
+"Automatic resolution MUST be restricted to searching and MUST NOT mutate"; its reason is "a new purchase",
+and this continues on the one server that the create bought, orders nothing, and touches no other. What it
+needs of the request is kept by `STO-9`'s exception. Where `OPS-33` released the commitment before the
+server was found, that is gone: no installation begins, and `OPS-36` applies.
+
+**There are at most two attempts.** Repeating the installation is safe because nobody but the operator has
+had the machine. After the second failure, or where the server cannot enter rescue, the engine MUST cancel
+the server and read until it is gone. The create then resolves *absent*, on `OPS-27`'s "a matched resource
+is read directly and is gone", and `LDG-39`'s absent row settles it. Until that read the create stays open, the
+server counts as the operator's exposure, and the operator is told. A cancellation that fails or is
+scheduled for later MUST NOT settle the create.
+
+The customer's meter starts at the settlement. What the provider bills before it is the operator's cost.
+An unfinished create that passes the deployment's stated delivery alarm MUST be surfaced to the operator
+(`OPS-26`); the alarm ends nothing.
 
 **OPS-23** Validation that was performed at the API boundary MUST be repeated in the
 worker before the driver is called. The record may have been written by an older version

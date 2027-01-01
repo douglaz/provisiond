@@ -73,6 +73,7 @@ that followed from them.** They live in `docs/adr/`, and each records what was r
 | `0063` | An operator may end an unpaid pay-first order that the provider removed, on evidence from the paying node; the service resolves no unpaid pay-first create `absent` by itself. `PRV-51` owns the rule |
 | `0064` | A machine's outage row records when its outage ended, and an ended row never gives a later outage's start; a row with no recorded end counts as the present outage's. `LDG-64` owns the rule and `STO-37` the field; amends `0061` |
 | `0065` | A `network` or `timeout` failure whose driver states that no byte of the mutating request was sent settles `failed` and retryable, on the create row from step 9 on and on the last row of the classifier. `PRV-5` owns the statement and `OPS-11` the classification; amends `0035` and `0043` |
+| `0066` | A create whose offer includes the installation installs the operator's system through the pinned rescue path, writes `user_data` as a local first-boot seed, and settles only when the installed system was seen to start; after two failed attempts the server is cancelled and the create resolves `absent`. `OPS-52` owns the create, `RSC-47` the installation and `STO-9` what is kept for it; amends `0005` |
 
 **Read `ADR-0002` through `ADR-0004` before `12-billing-and-ledger.md`**, and read `ADR-0003`'s
 dissent before treating satoshi denomination as settled. The credential question is settled:

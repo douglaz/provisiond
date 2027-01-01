@@ -5722,3 +5722,27 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       repeat. (`OPS-15`, `OPS-6`, `OPS-32`, `OPS-27`, `OPS-43`, `OPS-50`, `PRV-29`, `PRV-36`,
       `PRV-41`, `PRV-51`, `API-58`, `API-63`, `OVR-20`, `WIR-54`, `LDG-20`, `LDG-40`, `LDG-72`,
       `STO-37`, `STO-51`, `STO-54`, `STO-58`, `STO-59`, `STO-61`)
+
+- [ ] **CNF-391** **A create with an included installation hands over a started system, or nothing.** Buy an
+      offer that declares `included_install`, with a `user_data` that holds a distinctive string. While the
+      order is delivered and installed, past the account's negative window, assert that the create is
+      unresolved, that no machine is attached, that nothing is debited and that the commitment is held.
+      Assert that the seed on the disk has the digest of the text, and that the string is in no
+      command line, log, error or stored row once the create has settled. Assert that success comes only after
+      the SSH port answers with a host key that is none of the rescue session's, that the meter starts
+      there, and that no login to the installed system was tried. Stop the engine after each recorded step
+      and assert that the create goes on from it with one order in all. Assert that `installation_request` is
+      null once the create has settled, and, in a run where the order is never matched, once the negative
+      window released the commitment. Then publish no host key for the
+      rescue session, and assert an `integrity` failure of the attempt with no connection. (`OPS-52`,
+      `RSC-47`, `OPS-27`, `OPS-33`, `STO-9`, `RSC-3`, `RSC-12`, `RSC-13`, `PRV-44`, `WIR-30`)
+
+- [ ] **CNF-392** **An installation that fails twice leaves no server and costs the customer nothing.** Make
+      the script inside the new system fail while the installer exits zero, and assert a failed attempt
+      and a second one from the start. Repeat with a seed of another digest, and with a machine that stays
+      silent after its restart. After the second failure assert one cancellation of that server alone, and that
+      the create stays open until a direct read shows it gone; then assert that it resolved *absent*, with
+      the commitment released in full, no debit, and the operator's deficiency of `LDG-39`'s absent row.
+      In separate runs lose the reply of the cancellation, and have the provider schedule it for a later
+      date, and assert that the create does not settle and the operator is told. (`OPS-52`, `RSC-47`,
+      `OPS-27`, `OPS-26`, `LDG-39`, `PRV-13`)
