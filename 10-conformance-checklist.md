@@ -5753,3 +5753,21 @@ of thirteen until 2026-09-08; it was a second copy of the register, and it had d
       date, and assert that it is not repeated, that the create
       does not settle and that the operator is told. (`OPS-52`, `RSC-47`,
       `OPS-12`, `OPS-27`, `OPS-26`, `OPS-33`, `LDG-39`, `PRV-13`)
+
+- [ ] **CNF-393** **A dedicated server that is not ready in time was not bought.** List the offers without
+      `include_kinds` and assert no `bare_metal` row on either route; list them with it and assert the row with
+      its `min_ready_seconds`. Remove that field from the cheaper of two accounts' listings and assert that an
+      unnamed create takes the other. Create from that offer without `ready_by`, and with one a second short of the
+      minimum, and assert `invalid_request` naming `/ready_by`, no commitment and no provider call; do the same
+      for a `virtual` offer that carries one. Hold an accepted create in the queue until the minimum no longer
+      fits, and assert `failed`, the reason `not_ready_in_time`, a full release and no order. Then pass
+      `ready_by` with an order that no search finds, with one in progress, and with one whose installation
+      runs. Assert each time that the commitment was released in full, that nothing was debited, that the view
+      carries the reason and no machine, and that the create still holds its place in the account's limits.
+      Deliver the first two late and assert one cancellation each, no installation and no attached machine, and
+      `failed` with the same reason once the server is gone; repeat one with an offer whose `included_install` is
+      null. Stall the worker after step 8 until `ready_by` has passed and assert that it sends nothing. Assert
+      `retryable: false` with the reason every time. Let a start be observed just before
+      `ready_by` and assert a settlement or a release, never both. Give the rescue system a wrong clock and assert
+      a failed attempt; assert that the hardware clock was written before the restart. (`OPS-53`, `OPS-52`, `OPS-33`,
+      `OPS-43`, `OPS-11`, `RSC-47`, `PRV-44`, `API-7`, `WIR-9a`, `WIR-17`, `WIR-29`, `WIR-30`, `LDG-39`, `STO-50`, `API-51`, `API-69`)

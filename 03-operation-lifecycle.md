@@ -1891,7 +1891,8 @@ indefinitely afterwards. `OPS-36` governs what happens if the machine then appea
 **Amended 2026-10-08 (`ADR-0035`): the negative window MUST NOT run against a matched order
 that is still in progress.** That positive match is not a negative search, even before it yields
 a resource for a direct read. While it remains in progress, the create stays unresolved and this
-window cannot release its commitment. This adds no timeout on an in-progress order.
+window cannot release its commitment. This adds no timeout on an in-progress order; for a dedicated server
+`OPS-53` has one that the caller chose (*2027-01-01, `ADR-0067`*).
 
 **Where a provider channel has no verified correlator** (`PRV-33` — Hetzner Robot's **standard**
 channel is the live case after `PRV-30` disqualified its `comment` field; its auction channel
@@ -2280,7 +2281,7 @@ request is kept by `STO-9`'s exception.
 
 **There are at most two attempts.** Repeating the installation is safe because nobody but the operator has
 had the machine; `OPS-12` has the exception. The step becomes `cancelling` after the second failure, where
-the server cannot enter rescue, and where `OPS-33` released the commitment before the server was found.
+the server cannot enter rescue, and where `OPS-33` or `OPS-53` released the commitment before the create settled.
 In the last case nothing is installed, and this rule takes the place of `OPS-36`: a machine without a
 system is not attached to a tenant who no longer pays for it.
 
@@ -2292,8 +2293,41 @@ told (`OPS-26`) and may act under `OPS-31`. Until the server is gone the create 
 counts as the operator's exposure.
 
 The customer's meter starts at the settlement. What the provider bills before it is the operator's cost.
+A settlement whose start was observed at or after the create's `ready_by` MUST be refused; `OPS-53` owns the end
+of the customer's wait (*added 2027-01-01, `ADR-0067`*).
 An unfinished create that passes the deployment's stated delivery alarm MUST be surfaced to the operator
 (`OPS-26`); the alarm ends nothing.
+
+**OPS-53** **A create of a dedicated server carries the instant until which the caller can use it, and a
+server that is not ready by then was not bought** (*added 2027-01-01, `ADR-0067`*). The instant is `WIR-17`'s
+`ready_by`. It is required where the named offer's `kind` is `bare_metal`, and refused on every other offer.
+
+**At admission** the instant MUST lie at least the offer's `min_ready_seconds` (`PRV-44`) after the database
+clock of the admitting transaction. A create that breaks either rule is refused at `API-7`'s step 5d with
+`invalid_request` naming `/ready_by`, so nothing is committed and the provider is asked nothing. The
+instant is kept in `request_summary` (`STO-50`).
+
+**Before the order** the worker MUST make the same check in the transaction that licenses the order request
+(`OPS-43`'s step 8), against the minimum the create was accepted with. One that fails settles `failed` with
+error `provider`, `details.reason: "not_ready_in_time"`, `retryable: false`, and nothing is sent (`OPS-11`): the same request can only
+have less time left. The worker MUST read the clock again immediately before each request of step 9 and send
+none at or after `ready_by`. A worker that stalls between that reading and the request can still
+place an order; what follows covers it.
+
+**At `ready_by`** an order that has not settled ends for the customer. One transaction, with `OPS-50`'s
+check and guarded on the create being unsettled, MUST close the commitment and release it in full and record
+that same error on the operation. This holds for an order that is matched and in progress, for one that
+no search has found, and for one whose installation runs: here this rule takes the place of `OPS-33`'s "the
+negative window MUST NOT run against a matched order that is still in progress". The obligations of `LDG-67`
+stay parked. Between a settlement in time (`OPS-52`) and
+this release, the first to commit decides.
+
+**After it** the create MUST NOT attach a machine or debit anything, and the operation view MUST name no
+machine. The operation stays open, and keeps its place in the account's limits, until the order is known to
+have left nothing: the search goes on as `OPS-33` has it, and a server that is found goes to `cancelling`
+(`OPS-52`). That step, its guards and the recorded identifier apply to every create released here, also
+where the offer's `included_install` is null. When it is gone the create resolves *absent* and settles `failed` with the recorded error.
+An interrupted engine makes the release late and changes none of it.
 
 **OPS-23** Validation that was performed at the API boundary MUST be repeated in the
 worker before the driver is called. The record may have been written by an older version

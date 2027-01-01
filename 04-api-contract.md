@@ -266,6 +266,8 @@ the five classes.** Steps 1–5 are common to every authenticated write:
     *Amended 2026-12-18 (`ADR-0055`): see `API-69` for unnamed creates.*
     That snapshot is taken after the tenant's lock is held; `LDG-40` owns the rule and what the
     snapshot's instant decides (*added 2026-12-27, `ADR-0062`*).
+    The offer's kind also decides `OPS-53`'s `ready_by` rule, and a refusal under it stops here in the same
+    way (*added 2027-01-01, `ADR-0067`*).
 
 For the non-create tails, capability-check placement and precedence belong to DOM-10.
 
@@ -1154,14 +1156,14 @@ A provider account is eligible only where all four of these hold in that snapsho
 2. its stored status is `healthy` (see `STO-47`, `WIR-29` and `SEC-46`);
 3. its stored listing has a `read_at` no older than the stated offer-listing age (`OVR-19`) and
    holds an offer with the request's `offer` identifier that is sellable under `PRV-13b` and
-   `PRV-31`; and
+   `PRV-31` and, where its kind is `bare_metal`, states a `min_ready_seconds` (`PRV-44`); and
 4. its descriptor declares both the ordering capability matching that offer's kind and
    `list_offers` under `DOM-10`. See `DOM-16` for `allow_orders` and `OPS-43` step 4 for the
    claim-time `list_offers` check.
 
 Compare the supplied `offer` string against each account's listing. Matching strings can
 identify different offers across driver kinds (see the Offer table in `01-domain-model.md`).
-Test the offer's sale terms. The requested region, image and provider options pass through for
+Test the offer's sale terms. The requested region, image, `ready_by` and provider options pass through for
 the chosen account independently of eligibility. See `PRV-47` for driver validation.
 
 After determining eligibility, compare only the eligible accounts' driver `kind` values (see
