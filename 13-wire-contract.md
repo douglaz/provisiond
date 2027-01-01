@@ -1082,7 +1082,8 @@ land between the two calls, so omission from the listing is not by itself the co
 `OPS-43`'s step 1 and `API-63` govern.
 For an assigned, healthy account with no offer rows:
 `{"providers": [{"account": "hetzner-robot-1", "kind": "hetzner_robot",
-"capabilities": ["provision_bare_metal", "delete_machine", "power_control", "rescue_ssh", "install_rootfs_via_rescue", "install_raw_disk_via_rescue", "list_offers"]}], "offers": []}` (`OVR-2`, `DOM-16`,
+"capabilities": ["provision_bare_metal", "delete_machine", "power_control", "rescue_ssh", "install_rootfs_via_rescue", "install_raw_disk_via_rescue", "list_offers"]}], "offers": [],
+"now": "2026-08-12T14:00:00Z"}` (`OVR-2`, `DOM-16`,
 `DOM-22`). **Render each `providers` entry's `kind` and `capabilities` from the account's
 descriptor.** The customer entry omits other descriptor fields (see `PRV-44` and `ADR-0018`).
 
@@ -1107,6 +1108,12 @@ server MUST leave out every offer whose `kind` is `bare_metal` unless the reques
 parameter `include_kinds=bare_metal`, on this route and on `WIR-30`'s. Another value changes nothing. The
 other offers are listed in both cases. A caller that does not know these offers would take a payment for
 one before the create is refused.
+
+**The customer answer states the service's time** (*added 2027-01-01*). Under customer auth the response MUST
+carry `now`, on this route and on `WIR-30`'s: the database clock when the offers were read, which is also the
+clock that decides a create's `ready_by` (`OPS-53`). A caller computes `ready_by` from its own clock. If that
+clock is wrong, the caller can ask for a server that arrives after it has stopped waiting, and nothing else in
+the answer shows the difference.
 
 `WIR-2` says "clients MUST ignore unknown response fields". See `API-69` for admission.
 
@@ -1134,7 +1141,7 @@ list that `WIR-29`'s create refusal then rejects at purchase*:
   "included_install": "ubuntu-24.04",
   "min_ready_seconds": 3600,
   "guest_requirements": "The SSH port must stay reachable during the first boot."
-}]}
+}], "now": "2026-08-12T14:00:00Z"}
 ```
 
 *Amended 2026-12-18 (`ADR-0055`): each row carries `provider_account`, the account of this
