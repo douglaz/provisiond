@@ -1169,8 +1169,8 @@ can guarantee. *Structured what the agent must compute, prose what it must under
 on an offer with an included installation, for what `RSC-47` asks of the create's `user_data`.
 `included_install` is the system that the create installs (`PRV-44`), or null (*both added 2027-01-01,
 `ADR-0066`*). `min_ready_seconds` is the least time that a create of the offer must leave until its
-`ready_by` (`OPS-53`), or null where the offer takes none (*added 2027-01-01, `ADR-0067`*). `WIR-29` says which
-requests see a `bare_metal` row.
+`ready_by` (`OPS-53`), or null where the offer takes none (*added 2027-01-01, `ADR-0067`*). See
+`WIR-29` for the requests that list a `bare_metal` row.
 
 `max_rate_outage_seconds` is `LDG-64`'s bound, disclosed before purchase because past it a
 machine is cancelled regardless of its runway, and null on a pay-first offer, whose machine the
