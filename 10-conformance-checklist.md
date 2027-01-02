@@ -2626,7 +2626,10 @@ rather than acquiring a default.
 - [ ] **CNF-199** — A late-attach cleanup on a tenant whose balance is **below** the wind-down floor
       opens **no commitment at all**, carries the **whole** wind-down as an operator deficiency
       rather than a shortfall against a partial one, still executes the cancel, and never drives
-      available negative. (`OPS-36`, `LDG-10`, `LDG-66`)
+      available negative. Separately attach late on a tenant whose balance covers the floor, improve the rate
+      before the cleanup is claimed, and assert that `runway_until` stays no later than the meter's mark and that the cancellation
+      reaches the provider. Repeat with an `LDG-62` extension admitted after the rate
+      improved and before the fence, and assert that the machine stays. (`OPS-36`, `OPS-41`, `LDG-10`, `LDG-33`, `LDG-62`, `LDG-66`)
 - [ ] **CNF-200** — On an otherwise-admissible rootfs install, submit `/dev/sda` as
       `layout.drives[0].identifier` against an inventory in which no WWN or serial normalizes
       to that string. Assert admission with `202`, followed by `integrity` at inventory

@@ -840,7 +840,11 @@ idempotent authorization rather than an inference about what it would have wante
 exhaustion sweep reaches it" was the withdrawn wording, and it described a race against something
 that had already happened: the delete is enqueued here, in this same transaction, so there is no
 later sweep to beat. `OPS-41`'s re-check under `OPS-42`'s fence is what makes the deadline real and
-what makes this survival path work at all.* **Where the branch opened no commitment**, `LDG-62` **creates** one, sized as
+what makes this survival path work at all.* **A better rate is no caller action** (*added 2027-01-02*): a commitment this
+requirement opened reserves the end of the exposure and buys no runway. Until an `LDG-62` extension raises it, every re-derivation of that
+machine's `runway_until` (`LDG-33`) MUST take its `reserved_sats` as no more than the wind-down floor at the current rate,
+so a rate that made the wind-down cheaper puts no date in the future, and `OPS-41`'s re-check does not stop the cleanup for it.
+From the extension on, the commitment counts in full. **Where the branch opened no commitment**, `LDG-62` **creates** one, sized as
 `LDG-62` requires — the requested runway at the current rate **plus `protected_sats`** — rather
 than growing an absent record; otherwise the survival path is
 unreachable for exactly the broke tenant this branch is about. **This is the branch that makes
